@@ -1,0 +1,22 @@
+{
+  "name": "@memori/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "echo 'no native build (TS-only)'",
+    "test": "node ../../scripts/run-tests.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@memori/core": "workspace:*",
+    "@memori/policy": "workspace:*",
+    "@memori/retrieval": "workspace:*",
+    "@memori/context": "workspace:*",
+    "@memori/config": "workspace:*",
+    "@memori/audit": "workspace:*",
+    "@memori/api-client": "workspace:*"
+  }
+}

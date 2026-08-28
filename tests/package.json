@@ -1,0 +1,20 @@
+{
+  "name": "@memori/tests",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node ../scripts/run-tests.mjs"
+  },
+  "devDependencies": {
+    "@memori/schema": "workspace:*",
+    "@memori/policy": "workspace:*",
+    "@memori/retrieval": "workspace:*",
+    "@memori/context": "workspace:*",
+    "@memori/vault": "workspace:*",
+    "@memori/audit": "workspace:*",
+    "@memori/core": "workspace:*",
+    "@memori/testkit": "workspace:*",
+    "@memori/portable-memory": "workspace:*"
+  }
+}

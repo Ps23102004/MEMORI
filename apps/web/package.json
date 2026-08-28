@@ -1,0 +1,19 @@
+{
+  "name": "@memori/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "echo 'no native build (TS-only)'",
+    "test": "node ../../scripts/run-tests.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@memori/ui": "workspace:*",
+    "@memori/api-client": "workspace:*",
+    "@memori/brand": "workspace:*",
+    "@memori/config": "workspace:*"
+  }
+}

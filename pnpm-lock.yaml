@@ -1,0 +1,264 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: false
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      zod:
+        specifier: ^4.4.3
+        version: 4.5.1
+    devDependencies:
+      '@types/node':
+        specifier: 22.10.2
+        version: 22.10.2
+      typescript:
+        specifier: 5.7.3
+        version: 5.7.3
+
+  apps/cli:
+    dependencies:
+      '@memori/audit':
+        specifier: workspace:*
+        version: link:../../packages/audit
+      '@memori/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@memori/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@memori/policy':
+        specifier: workspace:*
+        version: link:../../packages/policy
+      '@memori/vault':
+        specifier: workspace:*
+        version: link:../../packages/vault
+
+  apps/daemon:
+    dependencies:
+      '@memori/audit':
+        specifier: workspace:*
+        version: link:../../packages/audit
+      '@memori/brand':
+        specifier: workspace:*
+        version: link:../../packages/brand
+      '@memori/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@memori/context':
+        specifier: workspace:*
+        version: link:../../packages/context
+      '@memori/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@memori/index':
+        specifier: workspace:*
+        version: link:../../packages/index
+      '@memori/inference':
+        specifier: workspace:*
+        version: link:../../packages/inference
+      '@memori/policy':
+        specifier: workspace:*
+        version: link:../../packages/policy
+      '@memori/retrieval':
+        specifier: workspace:*
+        version: link:../../packages/retrieval
+      '@memori/vault':
+        specifier: workspace:*
+        version: link:../../packages/vault
+
+  apps/mcp:
+    dependencies:
+      '@memori/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
+      '@memori/audit':
+        specifier: workspace:*
+        version: link:../../packages/audit
+      '@memori/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@memori/context':
+        specifier: workspace:*
+        version: link:../../packages/context
+      '@memori/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@memori/policy':
+        specifier: workspace:*
+        version: link:../../packages/policy
+      '@memori/retrieval':
+        specifier: workspace:*
+        version: link:../../packages/retrieval
+
+  apps/web:
+    dependencies:
+      '@memori/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
+      '@memori/brand':
+        specifier: workspace:*
+        version: link:../../packages/brand
+      '@memori/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@memori/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+
+  packages/api-client:
+    dependencies:
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/audit:
+    dependencies:
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/brand: {}
+
+  packages/config: {}
+
+  packages/context:
+    dependencies:
+      '@memori/retrieval':
+        specifier: workspace:*
+        version: link:../retrieval
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/core:
+    dependencies:
+      '@memori/brand':
+        specifier: workspace:*
+        version: link:../brand
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/index:
+    dependencies:
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/inference:
+    dependencies:
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/policy:
+    dependencies:
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/portable-memory:
+    dependencies:
+      '@memori/audit':
+        specifier: workspace:*
+        version: link:../audit
+      '@memori/core':
+        specifier: workspace:*
+        version: link:../core
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/retrieval:
+    dependencies:
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/schema:
+    dependencies:
+      '@memori/brand':
+        specifier: workspace:*
+        version: link:../brand
+
+  packages/testkit: {}
+
+  packages/ui:
+    dependencies:
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  packages/vault:
+    dependencies:
+      '@memori/audit':
+        specifier: workspace:*
+        version: link:../audit
+      '@memori/core':
+        specifier: workspace:*
+        version: link:../core
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../schema
+
+  tests:
+    devDependencies:
+      '@memori/audit':
+        specifier: workspace:*
+        version: link:../packages/audit
+      '@memori/context':
+        specifier: workspace:*
+        version: link:../packages/context
+      '@memori/core':
+        specifier: workspace:*
+        version: link:../packages/core
+      '@memori/policy':
+        specifier: workspace:*
+        version: link:../packages/policy
+      '@memori/portable-memory':
+        specifier: workspace:*
+        version: link:../packages/portable-memory
+      '@memori/retrieval':
+        specifier: workspace:*
+        version: link:../packages/retrieval
+      '@memori/schema':
+        specifier: workspace:*
+        version: link:../packages/schema
+      '@memori/testkit':
+        specifier: workspace:*
+        version: link:../packages/testkit
+      '@memori/vault':
+        specifier: workspace:*
+        version: link:../packages/vault
+
+packages:
+
+  '@types/node@22.10.2':
+    resolution: {integrity: sha512-Xxr6BBRCAOQixvonOye19wnzyDiUtTeqldOOmj3CkeblonbccA12PFwlufvRdrpjXxqnmUaeiU5EOA+7s5diUQ==}
+
+  typescript@5.7.3:
+    resolution: {integrity: sha512-84MVSjMEHP+FQRPy3pX9sTVV/INIex71s9TL2Gm5FG/WG1SqXeKyZ0k7/blY/4FdOzI12CBy1vGc4og/eus0fw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+  undici-types@6.20.0:
+    resolution: {integrity: sha512-Ny6QZ2Nju20vw1SRHe3d9jVu6gJ+4e3+MMpqu7pqE5HT6WsTSlce++GQmK5UXS8mzV8DSYHrQH+Xrf2jVcuKNg==}
+
+  zod@4.5.1:
+    resolution: {integrity: sha512-P3GqeAEOEDqKvafVGLezbg+39YW/ze4xrD4qdS0adOY8eoI3zfjv1PQM4UwQzgT8mZKXEbqtVt8K+ZKGqkMFKg==}
+
+snapshots:
+
+  '@types/node@22.10.2':
+    dependencies:
+      undici-types: 6.20.0
+
+  typescript@5.7.3: {}
+
+  undici-types@6.20.0: {}
+
+  zod@4.5.1: {}

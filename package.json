@@ -1,0 +1,35 @@
+{
+  "name": "memori",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @memori/daemon --filter @memori/web run dev",
+    "dev:web": "pnpm --filter @memori/web run dev",
+    "dev:daemon": "pnpm --filter @memori/daemon run dev",
+    "build": "echo 'no native build (TS-only core; web build arrives in Phase 1)'",
+    "start": "echo 'run apps/daemon once built (Phase 5)'",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "lint": "node scripts/lint.mjs",
+    "format:check": "node scripts/format-check.mjs",
+    "test": "node --experimental-strip-types scripts/run-tests.mjs",
+    "test:unit": "node --experimental-strip-types scripts/run-tests.mjs unit",
+    "test:integration": "node --experimental-strip-types scripts/run-tests.mjs integration",
+    "test:security": "node --experimental-strip-types scripts/run-tests.mjs security",
+    "test:e2e": "node --experimental-strip-types scripts/run-tests.mjs e2e",
+    "test:a11y": "node --experimental-strip-types scripts/run-tests.mjs a11y",
+    "benchmark": "node --experimental-strip-types scripts/benchmark.ts",
+    "verify": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "typescript": "5.7.3"
+  },
+  "dependencies": {
+    "zod": "^4.4.3"
+  }
+}

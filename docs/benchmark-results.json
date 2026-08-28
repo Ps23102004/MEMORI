@@ -1,0 +1,24 @@
+{
+  "generatedAt": "2026-08-28T22:53:51.361Z",
+  "fixture": {
+    "memories": 200,
+    "queries": 50
+  },
+  "metrics": {
+    "hit_at_5": 0.64,
+    "precision_at_5": 0.128,
+    "p50_ms": 0.309,
+    "p95_ms": 0.657
+  },
+  "naive_control": {
+    "sensitive_in_top5": 9,
+    "superseded_in_top5": 0
+  },
+  "floors": {
+    "sensitive_leak_above_ceiling": 0,
+    "tombstoned_retrieval": 0,
+    "token_budget_violations": 0,
+    "import_path_traversal_accepted": 0
+  },
+  "floors_pass": true
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@memori/portable-memory",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "echo 'no native build (TS-only)'",
+    "typecheck": "tsc --noEmit",
+    "test": "node ../../scripts/run-tests.mjs"
+  },
+  "dependencies": {
+    "@memori/schema": "workspace:*",
+    "@memori/core": "workspace:*",
+    "@memori/audit": "workspace:*"
+  }
+}
