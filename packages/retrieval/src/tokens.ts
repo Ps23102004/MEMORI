@@ -1,4 +1,3 @@
-
 import type { MemoryRecordV1 } from "@memori/schema";
 
 /**
@@ -7,24 +6,30 @@ import type { MemoryRecordV1 } from "@memori/schema";
  * tokenizer involved. A pluggable Tokenizer interface can replace this.
  */
 export interface Tokenizer {
-   readonly id: string;
-   estimate(tokens: string): number;
+  readonly id: string;
+  estimate(tokens: string): number;
 }
 
 export const conservativeTokenizer: Tokenizer = {
-   id: "chars4-est",
-   estimate(text: string): number {
-      const lines = text.split("\n");
-      const chars = text.length;
-      const perLineOverhead = Math.ceil(lines.length * 0.5);
-      return Math.ceil(chars / 4) + perLineOverhead;
-   },
+  id: "chars4-est",
+  estimate(text: string): number {
+    const lines = text.split("\n");
+    const chars = text.length;
+    const perLineOverhead = Math.ceil(lines.length * 0.5);
+    return Math.ceil(chars / 4) + perLineOverhead;
+  },
 };
 
-export function estimateTokens(text: string, tokenizer: Tokenizer = conservativeTokenizer): number {
-   return tokenizer.estimate(text);
+export function estimateTokens(
+  text: string,
+  tokenizer: Tokenizer = conservativeTokenizer,
+): number {
+  return tokenizer.estimate(text);
 }
 
-export function recordTokens(rec: MemoryRecordV1, tokenizer: Tokenizer = conservativeTokenizer): number {
-   return tokenizer.estimate(`${rec.title}\n${rec.canonicalText}`);
+export function recordTokens(
+  rec: MemoryRecordV1,
+  tokenizer: Tokenizer = conservativeTokenizer,
+): number {
+  return tokenizer.estimate(`${rec.title}\n${rec.canonicalText}`);
 }

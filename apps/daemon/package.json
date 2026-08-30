@@ -3,11 +3,22 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "main": "src/index.ts",
+  "main": "dist/index.js",
   "types": "src/index.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "memori-daemon": "dist/server.js"
+  },
   "scripts": {
-    "build": "echo 'no native build (TS-only)'",
-    "test": "node ../../scripts/run-tests.mjs",
+    "build": "node ../../scripts/build.mjs daemon",
+    "start": "node dist/server.js",
+    "test": "node --conditions=source --experimental-strip-types ../../scripts/run-tests.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -20,6 +31,8 @@
     "@memori/context": "workspace:*",
     "@memori/config": "workspace:*",
     "@memori/brand": "workspace:*",
-    "@memori/inference": "workspace:*"
+    "@memori/inference": "workspace:*",
+    "@memori/schema": "workspace:*",
+    "zod": "^4.4.3"
   }
 }

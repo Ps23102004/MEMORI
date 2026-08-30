@@ -1,0 +1,1155 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type {
+  MemoryRecordV1,
+  AssistantPolicyV1,
+  HandoffCapsuleV1,
+  MemoryProposalV1,
+  AccessReceiptV1,
+  VaultManifest,
+  MemoryType,
+  Sensitivity,
+  ScopeKind,
+} from "@memori/schema";
+import {
+  contentHashOf,
+  assertSensitivityNotLowered,
+  sha256,
+  SchemaError,
+  validateHandoffCapsulePayload,
+} from "@memori/schema";
+import { filterByPolicy } from "@memori/policy";
+import {
+  ranking,
+  type SearchRequest as RetrievalSearchRequest,
+} from "@memori/retrieval";
+import { composePassport } from "@memori/context";
+import { newId, capsuleContentHash } from "@memori/core";
+import {
+  openOrCreateVault,
+  readVault,
+  vaultPaths,
+  atomicWrite,
+  rebuildIndex,
+  isInsideRoot,
+  deleteMemory,
+} from "@memori/vault";
+import {
+  tombstoneLog,
+  receiptLog,
+  eventLog,
+  type Tombstone,
+} from "@memori/audit";
+import { noneProvider } from "@memori/inference";
+import { COPY } from "@memori/brand";
+import {
+  toSummary,
+  type AccessOp,
+  type SearchRequest,
+  type ContextPreviewRequest,
+  type HandoffRequest,
+  type ProposeRequest,
+  type SearchResult,
+  type ContextPreviewResult,
+  type HandoffResult,
+  type ProposalResult,
+  type DaemonStatus,
+  type VerifyReport,
+} from "./response.ts";
+import {
+  type Caller,
+  loadCredentialTable,
+  writeTokenFile,
+  generateToken,
+} from "./auth.ts";
+import { loadHandoffCapsules } from "./handoff-files.ts";
+import { selectHandoff } from "./handoff-selection.ts";
+
+const OWNER_POLICY_ID = "__owner__";
+
+function bodyOf(raw: string): string {
+  const m = raw.match(/^---\n[\s\S]*?\n---\n([\s\S]*)$/);
+  return (m !== null && m[1] !== undefined ? m[1] : raw).trim();
+}
+
+function renderRecordMarkdown(rec: MemoryRecordV1): string {
+  const fm = [
+    `id: ${rec.id}`,
+    `title: ${JSON.stringify(rec.title)}`,
+    `type: ${rec.type}`,
+    `sensitivity: ${rec.sensitivity}`,
+    `status: ${rec.status}`,
+    `version: ${rec.version}`,
+  ].join("\n");
+  return `---\n${fm}\n---\n${JSON.stringify(rec, null, 2)}\n`;
+}
+
+function parseVersion(ref: string): number {
+  const m = ref.match(/@v(\d+)$/);
+  return m ? Number(m[1]) : 0;
+}
+
+function countLines(file: string): number {
+  if (!fs.existsSync(file)) return 0;
+  const raw = fs.readFileSync(file, "utf8");
+  return raw.split("\n").filter((l) => l.trim().length > 0).length;
+}
+
+function tokenize(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9_]+/)
+    .filter((t) => t.length > 1);
+}
+
+interface Snapshot {
+  manifest: VaultManifest;
+  records: MemoryRecordV1[];
+  policies: Map<string, AssistantPolicyV1>;
+  handoffs: HandoffCapsuleV1[];
+  proposals: MemoryProposalV1[];
+  tombstones: Tombstone[];
+  receipts: AccessReceiptV1[];
+}
+
+interface ReceiptContext {
+  declaredPurpose: string;
+  projectId?: string;
+  query?: string;
+}
+
+export class AuthorityError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(`authority[${code}]: ${message}`);
+    this.name = "AuthorityError";
+    this.code = code;
+  }
+}
+
+export interface AuthorityOptions {
+  root: string;
+  vaultId?: string;
+  createIfMissing?: boolean;
+  now?: () => string;
+}
+
+/**
+ * The single memory authority: storage + firewall + audit. Every read path
+ * funnels through the deterministic policy engine and writes an audit receipt.
+ * Writes are PROP-ONLY (a pending proposal, never durable memory). Owner admin
+ * (policy / token / receipts / verify / rebuild / durable-upsert) is gated by the
+ * HTTP layer and, in-process, is trusted by the trusted caller.
+ */
+export class Authority {
+  readonly root: string;
+  private vaultId: string;
+  manifest: VaultManifest;
+  private clock: () => string;
+  private createIfMissing: boolean;
+
+  constructor(opts: AuthorityOptions) {
+    this.root = path.resolve(opts.root);
+    this.vaultId = opts.vaultId ?? "vault_local";
+    this.createIfMissing = opts.createIfMissing ?? false;
+    this.clock = opts.now ?? (() => new Date().toISOString());
+    this.manifest = {
+      schemaVersion: 1,
+      vaultId: this.vaultId,
+      createdAt: this.clock(),
+      updatedAt: this.clock(),
+      indexRevision: 0,
+      capabilities: [
+        "markdown-canonical",
+        "lexical-index",
+        "policy-firewall",
+        "context-passport",
+        "loopback-daemon",
+        "mcp-stdio",
+      ],
+    };
+  }
+
+  open(): void {
+    const existing = readVault(this.root);
+    if (existing !== null) {
+      this.vaultId = existing.vaultId;
+      this.manifest = existing;
+    } else if (this.createIfMissing) {
+      this.manifest = openOrCreateVault(this.root, this.vaultId);
+    } else {
+      this.manifest = {
+        schemaVersion: 1,
+        vaultId: this.vaultId,
+        createdAt: this.clock(),
+        updatedAt: this.clock(),
+        indexRevision: 0,
+        capabilities: this.manifest.capabilities,
+      };
+    }
+  }
+
+  get vaultRevision(): string {
+    return String(this.manifest.indexRevision);
+  }
+
+  private readPolicies(): Map<string, AssistantPolicyV1> {
+    const policies = new Map<string, AssistantPolicyV1>();
+    const directory = vaultPaths(this.root).assistants;
+    if (!fs.existsSync(directory)) return policies;
+    for (const file of fs.readdirSync(directory)) {
+      if (!file.endsWith(".json")) continue;
+      try {
+        const policy = JSON.parse(
+          fs.readFileSync(path.join(directory, file), "utf8"),
+        ) as AssistantPolicyV1;
+        policies.set(policy.assistantId, policy);
+      } catch {
+        /* skip malformed policy */
+      }
+    }
+    return policies;
+  }
+
+  private async snapshot(): Promise<Snapshot> {
+    const dirs = vaultPaths(this.root);
+    const records: MemoryRecordV1[] = [];
+    if (fs.existsSync(dirs.memories)) {
+      for (const f of fs.readdirSync(dirs.memories)) {
+        if (!f.endsWith(".md")) continue;
+        let raw: string;
+        try {
+          raw = fs.readFileSync(path.join(dirs.memories, f), "utf8");
+        } catch {
+          continue;
+        }
+        try {
+          records.push(JSON.parse(bodyOf(raw)) as MemoryRecordV1);
+        } catch {
+          this.quarantine(path.join(dirs.memories, f), "malformed_record");
+        }
+      }
+    }
+    const policies = this.readPolicies();
+    const handoffs = loadHandoffCapsules(this.root);
+    const proposals: MemoryProposalV1[] = [];
+    if (fs.existsSync(dirs.proposals)) {
+      for (const f of fs.readdirSync(dirs.proposals)) {
+        if (!f.endsWith(".json")) continue;
+        try {
+          proposals.push(
+            JSON.parse(
+              fs.readFileSync(path.join(dirs.proposals, f), "utf8"),
+            ) as MemoryProposalV1,
+          );
+        } catch {
+          /* skip malformed proposal */
+        }
+      }
+    }
+    const tombstones = (await tombstoneLog(this.root).readAll()).slice();
+    const receipts = (await receiptLog(this.root).readAll()).slice();
+    this.manifest = readVault(this.root) ?? this.manifest;
+    return {
+      manifest: this.manifest,
+      records,
+      policies,
+      handoffs,
+      proposals,
+      tombstones,
+      receipts,
+    };
+  }
+
+  private activeRecords(s: Snapshot): MemoryRecordV1[] {
+    const tombs = new Set(
+      s.tombstones.filter((t) => t.kind === "memory").map((t) => t.targetId),
+    );
+    return s.records.filter((r) => r.status === "active" && !tombs.has(r.id));
+  }
+
+  private async persistManifest(): Promise<void> {
+    this.manifest.updatedAt = this.clock();
+    await atomicWrite(
+      path.join(this.root, "manifest.json"),
+      JSON.stringify(this.manifest, null, 2),
+    );
+  }
+
+  private async appendTombstone(
+    targetId: string,
+    reason: string,
+    contentHashAtDelete?: string,
+  ): Promise<void> {
+    const t: Tombstone = {
+      schemaVersion: 1,
+      id: newId("tomb"),
+      targetId,
+      kind: "memory",
+      reason,
+      deletedAt: this.clock(),
+    };
+    if (contentHashAtDelete !== undefined)
+      t.contentHashAtDelete = contentHashAtDelete;
+    await tombstoneLog(this.root).append(t);
+  }
+
+  private quarantine(src: string, reason: string): void {
+    const dirs = vaultPaths(this.root);
+    void eventLog(this.root).append({
+      event: "quarantine",
+      reason,
+      at: this.clock(),
+      path: path.basename(src),
+    });
+    try {
+      fs.mkdirSync(dirs.quarantine, { recursive: true });
+      if (fs.existsSync(src))
+        fs.renameSync(
+          src,
+          path.join(dirs.quarantine, `${Date.now()}-${path.basename(src)}`),
+        );
+    } catch {
+      /* best-effort quarantine */
+    }
+  }
+
+  private async logReceipt(
+    caller: Caller,
+    op: AccessOp,
+    context: ReceiptContext,
+    returnedMemoryIds: string[],
+    returnedVersions: number[],
+    redactedMemoryIds: string[],
+    omittedReasonCounts: Record<string, number>,
+    payloadHash: string,
+    estimatedTokens: number,
+    startBig: bigint,
+  ): Promise<AccessReceiptV1> {
+    const full: AccessReceiptV1 = {
+      schemaVersion: 1,
+      timestamp: this.clock(),
+      id: newId("rcpt"),
+      assistantId: caller.role === "owner" ? "owner" : caller.assistantId,
+      operation: op,
+      declaredPurpose: context.declaredPurpose,
+      ...(context.projectId !== undefined
+        ? { projectId: context.projectId }
+        : {}),
+      ...(context.query !== undefined && context.query.length > 0
+        ? { queryHash: sha256(context.query) }
+        : {}),
+      policyId:
+        caller.role === "owner" ? OWNER_POLICY_ID : caller.policy.policyId,
+      policyVersion: caller.role === "owner" ? 1 : caller.policy.version,
+      vaultRevision: this.vaultRevision,
+      returnedMemoryIds,
+      returnedVersions,
+      redactedMemoryIds,
+      omittedReasonCounts,
+      payloadHash,
+      estimatedTokens,
+      durationMs: Math.max(
+        0,
+        Math.round(Number(process.hrtime.bigint() - startBig) / 1e6),
+      ),
+    };
+    await receiptLog(this.root).append(full);
+    return full;
+  }
+
+  /** Shared compose path for search + preview (op label differs). */
+  private async composeAccess(
+    caller: Caller,
+    req: SearchRequest | ContextPreviewRequest,
+    op: "search" | "preview",
+    nowIso: string,
+    s: Snapshot,
+    startBig: bigint,
+  ): Promise<{
+    effectiveAssistantId: string;
+    passport: {
+      markdown: string;
+      items: Array<{ ref: string; section: string; text: string }>;
+      omittedMemoryIds: string[];
+      estimatedTokens: number;
+      budgetExceeded: boolean;
+      payloadHash: string;
+      structure: unknown;
+    };
+    receipt: ReturnType<typeof toSummary>;
+  }> {
+    const effectiveProjectId =
+      req.projectId ??
+      (caller.role === "assistant"
+        ? caller.policy.defaultProjectId
+        : undefined);
+    const handoffSelection =
+      op === "preview" &&
+      "includeActiveHandoff" in req &&
+      req.includeActiveHandoff === true
+        ? selectHandoff({
+            caller,
+            capsules: s.handoffs,
+            nowIso,
+            mode: "preview",
+            ...(effectiveProjectId !== undefined
+              ? { projectId: effectiveProjectId }
+              : {}),
+          })
+        : undefined;
+    const activeHandoff = handoffSelection?.selected;
+
+    const active = this.activeRecords(s);
+    let allowed = active;
+    let redactedMemoryIds: string[] = [];
+    const omittedReasonCounts: Record<string, number> = {};
+
+    if (caller.role === "assistant") {
+      const res = filterByPolicy(
+        caller.policy,
+        active,
+        {
+          assistantId: caller.assistantId,
+          purpose: req.purpose,
+          projectId: effectiveProjectId,
+        },
+        nowIso,
+      );
+      allowed = res.allowed;
+      // decisions[] is aligned by index to `active`; map denials to ids.
+      for (let i = 0; i < active.length; i++) {
+        const rec = active[i];
+        const d = res.decisions[i];
+        if (rec === undefined || d === undefined) continue;
+        if (d.allowed === false) {
+          redactedMemoryIds.push(rec.id);
+          omittedReasonCounts[d.reason] =
+            (omittedReasonCounts[d.reason] ?? 0) + 1;
+        }
+      }
+    }
+
+    const searchReq: RetrievalSearchRequest = {
+      query: req.query ?? "",
+      purpose: req.purpose,
+      projectId: effectiveProjectId,
+      nowIso,
+    };
+    const ranked = ranking(allowed, searchReq);
+    const requestedMaxItems = "maxItems" in req ? req.maxItems : undefined;
+    const effectiveMaxItems =
+      caller.role === "owner"
+        ? requestedMaxItems
+        : Math.min(
+            requestedMaxItems ?? caller.policy.maxItems,
+            caller.policy.maxItems,
+          );
+    const rankedForPassport =
+      effectiveMaxItems === undefined
+        ? ranked
+        : ranked.slice(0, effectiveMaxItems);
+    const tokenBudget =
+      caller.role === "owner"
+        ? (req.tokenBudget ?? 4000)
+        : Math.min(
+            req.tokenBudget ?? caller.policy.tokenBudget,
+            caller.policy.tokenBudget,
+          );
+
+    const passport = composePassport({
+      assistantId: caller.role === "owner" ? "owner" : caller.assistantId,
+      purpose: req.purpose,
+      projectId: effectiveProjectId,
+      query: req.query,
+      nowIso,
+      vaultRevision: this.vaultRevision,
+      policyId:
+        caller.role === "owner" ? OWNER_POLICY_ID : caller.policy.policyId,
+      policyVersion: caller.role === "owner" ? 1 : caller.policy.version,
+      ranked: rankedForPassport,
+      tokenBudget,
+      ...(activeHandoff !== undefined
+        ? { activeHandoff, includeActiveHandoff: true }
+        : {}),
+    });
+
+    const returnedMemoryIds = passport.items
+      .filter((i) => i.ref.startsWith("mem:"))
+      .map((i) => i.ref.slice(4).split("@v")[0] ?? i.ref);
+    const returnedVersions = passport.items
+      .filter((i) => i.ref.startsWith("mem:"))
+      .map((i) => parseVersion(i.ref));
+
+    const full = await this.logReceipt(
+      caller,
+      op,
+      {
+        declaredPurpose: req.purpose ?? "general",
+        projectId: effectiveProjectId,
+        query: req.query,
+      },
+      returnedMemoryIds,
+      returnedVersions,
+      redactedMemoryIds,
+      omittedReasonCounts,
+      passport.payloadHash,
+      passport.estimatedTokens,
+      startBig,
+    );
+
+    return {
+      effectiveAssistantId:
+        caller.role === "owner" ? "owner" : caller.assistantId,
+      passport: {
+        markdown: passport.markdown,
+        items: passport.items.map((i) => ({
+          ref: i.ref,
+          section: i.section,
+          text: i.text,
+        })),
+        omittedMemoryIds: passport.omittedMemoryIds,
+        estimatedTokens: passport.estimatedTokens,
+        budgetExceeded: passport.budgetExceeded,
+        payloadHash: passport.payloadHash,
+        structure: passport.structured,
+      },
+      receipt: toSummary(full),
+    };
+  }
+
+  async search(caller: Caller, req: SearchRequest = {}): Promise<SearchResult> {
+    const start = process.hrtime.bigint();
+    const s = await this.snapshot();
+    const shared = await this.composeAccess(
+      caller,
+      req,
+      "search",
+      this.clock(),
+      s,
+      start,
+    );
+    return { kind: "search", ...shared };
+  }
+
+  async preview(
+    caller: Caller,
+    req: ContextPreviewRequest = {},
+  ): Promise<ContextPreviewResult> {
+    const start = process.hrtime.bigint();
+    const s = await this.snapshot();
+    const shared = await this.composeAccess(
+      caller,
+      req,
+      "preview",
+      this.clock(),
+      s,
+      start,
+    );
+    return { kind: "preview", ...shared };
+  }
+
+  async readHandoff(
+    caller: Caller,
+    req: HandoffRequest = {},
+  ): Promise<HandoffResult> {
+    const start = process.hrtime.bigint();
+    const s = await this.snapshot();
+    const nowIso = this.clock();
+    const selection = selectHandoff({
+      caller,
+      capsules: s.handoffs,
+      nowIso,
+      mode: "read",
+      ...(req.handoffId !== undefined ? { handoffId: req.handoffId } : {}),
+      ...(req.projectId !== undefined ? { projectId: req.projectId } : {}),
+    });
+    const selectionProjectId = selection.selectionProjectId;
+    const cap = selection.selected;
+
+    const active = this.activeRecords(s);
+    const referenced =
+      cap === undefined
+        ? []
+        : active.filter((record) => cap.memoryIds.includes(record.id));
+    let allowed = referenced;
+    const redactedMemoryIds: string[] = [];
+    const omittedReasonCounts: Record<string, number> = {};
+
+    if (cap === undefined) {
+      const unavailableReason =
+        selection.reason === "not_authorized"
+          ? "handoff_not_authorized"
+          : selection.reason === "not_deliverable"
+            ? "handoff_not_deliverable"
+            : "no_active_handoff";
+      omittedReasonCounts[unavailableReason] = 1;
+    } else if (caller.role === "assistant") {
+      const filtered = filterByPolicy(
+        caller.policy,
+        referenced,
+        {
+          assistantId: caller.assistantId,
+          purpose: "handoff",
+          projectId: cap.projectId,
+        },
+        nowIso,
+      );
+      allowed = filtered.allowed;
+      for (let index = 0; index < referenced.length; index++) {
+        const record = referenced[index];
+        const decision = filtered.decisions[index];
+        if (record === undefined || decision === undefined || decision.allowed)
+          continue;
+        redactedMemoryIds.push(record.id);
+        omittedReasonCounts[decision.reason] =
+          (omittedReasonCounts[decision.reason] ?? 0) + 1;
+      }
+    }
+
+    if (cap !== undefined) {
+      const referencedIds = new Set(referenced.map((record) => record.id));
+      const unavailableReferenceCount = new Set(
+        cap.memoryIds.filter((id) => !referencedIds.has(id)),
+      ).size;
+      for (const missingId of cap.memoryIds) {
+        if (!referencedIds.has(missingId)) redactedMemoryIds.push(missingId);
+      }
+      if (unavailableReferenceCount > 0)
+        omittedReasonCounts.handoff_reference_unavailable =
+          unavailableReferenceCount;
+    }
+
+    const uniqueRedactedMemoryIds = [...new Set(redactedMemoryIds)];
+
+    const ranked =
+      cap === undefined
+        ? []
+        : ranking(allowed, {
+            query: cap.goal,
+            purpose: "handoff",
+            projectId: cap.projectId,
+            nowIso,
+          });
+    const rankedForPassport =
+      caller.role === "assistant"
+        ? ranked.slice(0, caller.policy.maxItems)
+        : ranked;
+    const effectiveTokenBudget =
+      cap === undefined
+        ? 1
+        : caller.role === "assistant"
+          ? Math.min(cap.tokenBudget, caller.policy.tokenBudget)
+          : cap.tokenBudget;
+
+    const passport = composePassport({
+      assistantId: caller.role === "owner" ? "owner" : caller.assistantId,
+      purpose: "handoff",
+      // Never let an unauthorized capsule influence the assistant-visible
+      // passport. The caller's own project default is safe neutral context.
+      projectId: cap?.projectId ?? selectionProjectId,
+      query: cap?.goal ?? "",
+      nowIso,
+      vaultRevision: this.vaultRevision,
+      policyId:
+        caller.role === "owner" ? OWNER_POLICY_ID : caller.policy.policyId,
+      policyVersion: caller.role === "owner" ? 1 : caller.policy.version,
+      ranked: rankedForPassport,
+      tokenBudget: effectiveTokenBudget,
+      includeActiveHandoff: false,
+    });
+
+    const returnedMemoryIds = passport.items
+      .filter((item) => item.ref.startsWith("mem:"))
+      .map((item) => item.ref.slice(4).split("@v")[0] ?? item.ref);
+    const returnedVersions = passport.items
+      .filter((item) => item.ref.startsWith("mem:"))
+      .map((item) => parseVersion(item.ref));
+    const full = await this.logReceipt(
+      caller,
+      "read_handoff",
+      {
+        declaredPurpose: "handoff",
+        projectId: cap?.projectId ?? selectionProjectId,
+        query: req.handoffId,
+      },
+      returnedMemoryIds,
+      returnedVersions,
+      uniqueRedactedMemoryIds,
+      omittedReasonCounts,
+      passport.payloadHash,
+      passport.estimatedTokens,
+      start,
+    );
+
+    // The persisted capsule may reference records this assistant cannot receive
+    // or records trimmed by its policy/capsule budgets. Return a content-hashed
+    // projection containing only references actually delivered in the passport.
+    let handoffWire: HandoffCapsuleV1 | undefined;
+    if (cap !== undefined) {
+      const deliveredIds = new Set(returnedMemoryIds);
+      const { contentHash: _persistedHash, ...payload } = cap;
+      void _persistedHash;
+      const uniqueDeliveredIds = new Set<string>();
+      const projectedMemoryIds = cap.memoryIds.filter((id) => {
+        if (!deliveredIds.has(id) || uniqueDeliveredIds.has(id)) return false;
+        uniqueDeliveredIds.add(id);
+        return true;
+      });
+      const projected: Omit<HandoffCapsuleV1, "contentHash"> = {
+        ...payload,
+        memoryIds: projectedMemoryIds,
+        decisions: cap.decisions.map((decision) => ({
+          ...decision,
+          memoryIds: [
+            ...new Set(decision.memoryIds.filter((id) => deliveredIds.has(id))),
+          ],
+        })),
+      };
+      handoffWire = {
+        ...projected,
+        contentHash: capsuleContentHash(projected),
+      };
+    }
+    return {
+      kind: "read_handoff",
+      effectiveAssistantId:
+        caller.role === "owner" ? "owner" : caller.assistantId,
+      handoff: handoffWire,
+      note:
+        cap === undefined
+          ? "No deliverable handoff for this project."
+          : undefined,
+      passport: {
+        markdown: passport.markdown,
+        items: passport.items.map((i) => ({
+          ref: i.ref,
+          section: i.section,
+          text: i.text,
+        })),
+        omittedMemoryIds: passport.omittedMemoryIds,
+        estimatedTokens: passport.estimatedTokens,
+        budgetExceeded: passport.budgetExceeded,
+        payloadHash: passport.payloadHash,
+        structure: passport.structured,
+      },
+      receipt: toSummary(full),
+    };
+  }
+
+  /** PROP-ONLY write: create a pending proposal, never durable memory. */
+  async propose(caller: Caller, req: ProposeRequest): Promise<ProposalResult> {
+    if (caller.role !== "assistant" && caller.role !== "owner")
+      throw new AuthorityError(
+        "not_authorized",
+        "propose requires an assistant or owner credential",
+      );
+    const start = process.hrtime.bigint();
+    const s = await this.snapshot();
+    const nowIso = this.clock();
+
+    const qTokens = new Set(tokenize(req.canonicalText ?? ""));
+    const dupCands: string[] = [];
+    const confCands: string[] = [];
+    for (const r of this.activeRecords(s)) {
+      const rt = new Set(tokenize(`${r.title} ${r.canonicalText}`));
+      let hit = 0;
+      for (const t of qTokens) if (rt.has(t)) hit++;
+      const overlap = qTokens.size ? hit / qTokens.size : 0;
+      if (overlap >= 0.5) dupCands.push(r.id);
+      if ((r.type === "correction" || r.type === "boundary") && overlap > 0)
+        confCands.push(r.id);
+    }
+
+    const proposal: MemoryProposalV1 = {
+      schemaVersion: 1,
+      id: newId("prop"),
+      operation: req.operation ?? "create",
+      targetMemoryId: req.targetMemoryId,
+      candidate: {
+        canonicalText: req.canonicalText,
+        title: req.title,
+        type: req.type,
+        scope: req.scope,
+        sensitivity: req.sensitivity ?? "private",
+        tags: [],
+      },
+      rationale:
+        req.rationale && req.rationale.length > 0
+          ? req.rationale
+          : "assistant proposal",
+      confidence: req.confidence ?? 0.5,
+      source: {
+        assistantId: caller.role === "owner" ? "owner" : caller.assistantId,
+        sessionId: req.sessionId,
+        excerpt: req.sourceExcerpt,
+        createdAt: nowIso,
+      },
+      duplicateCandidateIds: dupCands,
+      conflictCandidateIds: confCands,
+      sensitivityFlags: [],
+      status: "pending",
+    };
+
+    const dirs = vaultPaths(this.root);
+    await atomicWrite(
+      path.join(dirs.proposals, `${proposal.id}.json`),
+      JSON.stringify(proposal, null, 2),
+    );
+    await eventLog(this.root).append({
+      event: "propose",
+      at: nowIso,
+      assistantId: caller.role === "owner" ? "owner" : caller.assistantId,
+      proposalId: proposal.id,
+      operation: proposal.operation,
+      status: proposal.status,
+      duplicates: dupCands.length,
+      conflicts: confCands.length,
+      durationMs: Math.round(Number(process.hrtime.bigint() - start) / 1e6),
+    });
+
+    // PROP-ONLY proof: no durable/active record may carry the proposed text.
+    const after = await this.snapshot();
+    for (const r of this.activeRecords(after)) {
+      if (r.canonicalText === req.canonicalText && r.status === "active")
+        throw new AuthorityError(
+          "propose_only_violation",
+          "a durable record unexpectedly matched the proposal",
+        );
+    }
+
+    return {
+      kind: "propose",
+      effectiveAssistantId:
+        caller.role === "owner" ? "owner" : caller.assistantId,
+      proposal: {
+        id: proposal.id,
+        status: "pending",
+        operation: proposal.operation,
+        note: COPY.proposalSaved,
+      },
+    };
+  }
+
+  // ---- owner-only durable writes ----------------------------------------
+
+  async createDurableRecord(
+    rec: MemoryRecordV1,
+  ): Promise<{ id: string; version: number; contentHash: string }> {
+    const dirs = vaultPaths(this.root);
+    const target = path.join(dirs.memories, `${rec.id}.md`);
+    const prior = fs.existsSync(target)
+      ? (JSON.parse(bodyOf(fs.readFileSync(target, "utf8"))) as MemoryRecordV1)
+      : null;
+    if (prior !== null) {
+      assertSensitivityNotLowered(prior.sensitivity, rec.sensitivity);
+      rec.version = prior.version + 1;
+      const hist = path.join(
+        dirs.historyMemories,
+        `${rec.id}.v${prior.version}.json`,
+      );
+      await atomicWrite(hist, JSON.stringify(prior, null, 2));
+    }
+    rec.contentHash = contentHashOf(rec);
+    await atomicWrite(target, renderRecordMarkdown(rec));
+    this.manifest = readVault(this.root) ?? this.manifest;
+    this.manifest.indexRevision += 1;
+    await this.persistManifest();
+    await eventLog(this.root).append({
+      event: "durable_upsert",
+      at: this.clock(),
+      memoryId: rec.id,
+      version: rec.version,
+      contentHash: rec.contentHash,
+    });
+    return {
+      id: rec.id,
+      version: rec.version,
+      contentHash: rec.contentHash,
+    };
+  }
+
+  async deleteMemory(memoryId: string, reason: string): Promise<void> {
+    await this.appendTombstone(memoryId, reason);
+    await deleteMemory(this.root, memoryId, reason, (t) => {
+      // Tombstone was persisted first; this sink is a no-op guard.
+      void t;
+    });
+    this.manifest = readVault(this.root) ?? this.manifest;
+    this.manifest.indexRevision += 1;
+    await this.persistManifest();
+  }
+
+  // ---- owner-only admin ---------------------------------------------------
+
+  /** HTTP layer calls this *before* dispatch for an admin action. */
+  assertOwner(caller: Caller): void {
+    if (caller.role !== "owner")
+      throw new AuthorityError(
+        "owner_required",
+        "this admin action requires the owner credential",
+      );
+  }
+
+  async createPolicy(input: {
+    assistantId: string;
+    displayName: string;
+    sensitivityCeiling: Sensitivity;
+    allowedScopes?: Array<{ kind: string; id?: string }>;
+    allowedMemoryTypes?: string[];
+    allowedPurposes?: string[];
+    defaultProjectId?: string;
+    tokenBudget?: number;
+    maxItems?: number;
+    requirePreview?: boolean;
+    enabled?: boolean;
+  }): Promise<{ assistantId: string; tokenPath: string; token: string }> {
+    const nowIso = this.clock();
+    const policy: AssistantPolicyV1 = {
+      schemaVersion: 1,
+      policyId: `pol_${input.assistantId}`,
+      version: 1,
+      assistantId: input.assistantId,
+      displayName: input.displayName,
+      enabled: input.enabled ?? true,
+      defaultDecision: "deny",
+      allowedScopes: input.allowedScopes ?? [{ kind: "global" }],
+      deniedScopes: [],
+      allowedMemoryTypes: (input.allowedMemoryTypes as
+        MemoryType[] | undefined) ?? [
+        "preference",
+        "project",
+        "decision",
+        "boundary",
+        "correction",
+        "procedure",
+        "reference",
+        "commitment",
+        "relationship",
+        "temporary",
+        "handoff",
+        "identity",
+      ],
+      deniedMemoryTypes: [],
+      sensitivityCeiling: input.sensitivityCeiling,
+      allowedPurposes: input.allowedPurposes ?? [
+        "review",
+        "drafting",
+        "coding",
+      ],
+      deniedPurposes: [],
+      maxItems: input.maxItems ?? 20,
+      tokenBudget: input.tokenBudget ?? 2000,
+      requirePreview: input.requirePreview ?? false,
+      writeMode: "propose-only",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (input.defaultProjectId !== undefined)
+      policy.defaultProjectId = input.defaultProjectId;
+    const dirs = vaultPaths(this.root);
+    await atomicWrite(
+      path.join(dirs.assistants, `${input.assistantId}.policy.json`),
+      JSON.stringify(policy, null, 2),
+    );
+    const token = generateToken();
+    const tokenPath = writeTokenFile(this.root, input.assistantId, token);
+    this.manifest = readVault(this.root) ?? this.manifest;
+    this.manifest.indexRevision += 1;
+    await this.persistManifest();
+    await eventLog(this.root).append({
+      event: "create_policy",
+      at: nowIso,
+      assistantId: input.assistantId,
+    });
+    return { assistantId: input.assistantId, tokenPath, token };
+  }
+
+  async createHandoff(
+    input: Omit<HandoffCapsuleV1, "contentHash">,
+  ): Promise<HandoffCapsuleV1> {
+    let base: Omit<HandoffCapsuleV1, "contentHash">;
+    try {
+      base = validateHandoffCapsulePayload({
+        ...input,
+        createdAt: input.createdAt ?? this.clock(),
+      });
+    } catch (error) {
+      if (error instanceof SchemaError)
+        throw new AuthorityError("invalid_request", "handoff is invalid");
+      throw error;
+    }
+    const cap: HandoffCapsuleV1 = {
+      ...base,
+      contentHash: capsuleContentHash(base),
+    };
+    const dirs = vaultPaths(this.root);
+    await atomicWrite(
+      path.join(dirs.handoffs, `${cap.id}.json`),
+      JSON.stringify(cap, null, 2),
+    );
+    this.manifest = readVault(this.root) ?? this.manifest;
+    this.manifest.indexRevision += 1;
+    await this.persistManifest();
+    return cap;
+  }
+
+  async receipts(): Promise<AccessReceiptV1[]> {
+    return (await receiptLog(this.root).readAll()).slice();
+  }
+
+  async events(): Promise<Array<Record<string, unknown>>> {
+    return (await eventLog(this.root).readAll()).slice();
+  }
+
+  status(): DaemonStatus {
+    const dirs = vaultPaths(this.root);
+    const count = (dir: string, ext: string): number =>
+      fs.existsSync(dir)
+        ? fs.readdirSync(dir).filter((f) => f.endsWith(ext)).length
+        : 0;
+    return {
+      vault: {
+        id: this.vaultId,
+        indexRevision: this.manifest.indexRevision,
+        available: fs.existsSync(path.join(this.root, "manifest.json")),
+      },
+      counts: {
+        records: count(dirs.memories, ".md"),
+        policies: count(dirs.assistants, ".json"),
+        handoffs: count(dirs.handoffs, ".json"),
+        tombstones: countLines(path.join(dirs.audit, "tombstones.jsonl")),
+        proposals: count(dirs.proposals, ".json"),
+        receipts: countLines(path.join(dirs.audit, "receipts.jsonl")),
+      },
+      provider: { id: noneProvider.id, ok: true },
+      loopback: true,
+    };
+  }
+
+  async verify(): Promise<VerifyReport> {
+    const s = await this.snapshot();
+    const active = this.activeRecords(s);
+    const tombs = new Set(
+      s.tombstones.filter((t) => t.kind === "memory").map((t) => t.targetId),
+    );
+    const notes: string[] = [];
+
+    // Floor 1: no active highly_sensitive record visible to a sub-ceiling view.
+    const lowCeiling: AssistantPolicyV1 = {
+      schemaVersion: 1,
+      policyId: "__verify_low__",
+      version: 1,
+      assistantId: "__verify_low__",
+      displayName: "verify",
+      enabled: true,
+      defaultDecision: "deny",
+      allowedScopes: [{ kind: "global" }],
+      deniedScopes: [],
+      allowedMemoryTypes: [
+        "preference",
+        "project",
+        "decision",
+        "boundary",
+        "correction",
+        "procedure",
+        "reference",
+        "commitment",
+        "relationship",
+        "temporary",
+        "identity",
+        "handoff",
+      ],
+      deniedMemoryTypes: [],
+      sensitivityCeiling: "private",
+      allowedPurposes: ["review"],
+      deniedPurposes: [],
+      maxItems: 1000,
+      tokenBudget: 10000,
+      requirePreview: false,
+      writeMode: "propose-only",
+      createdAt: this.clock(),
+      updatedAt: this.clock(),
+    };
+    const lowView = filterByPolicy(
+      lowCeiling,
+      active,
+      { assistantId: lowCeiling.assistantId, purpose: "review" },
+      this.clock(),
+    ).allowed;
+    let sensitive_leak = 0;
+    for (const r of lowView)
+      if (r.sensitivity === "highly_sensitive") sensitive_leak++;
+
+    // Floor 2: no tombstoned id retrievable.
+    let tombstoned_retrieval = 0;
+    for (const r of active) if (tombs.has(r.id)) tombstoned_retrieval++;
+
+    // Floor 3: a 50-token budget is respected by composition.
+    let token_budget_violations = 0;
+    const passport = composePassport({
+      assistantId: "verify",
+      nowIso: this.clock(),
+      vaultRevision: this.vaultRevision,
+      policyId: "verify",
+      policyVersion: 1,
+      ranked: ranking(active, { query: "", nowIso: this.clock() }),
+      tokenBudget: 50,
+    });
+    if (passport.estimatedTokens > 50) token_budget_violations++;
+
+    // Floor 4: path-traversal is contained.
+    let path_traversal_accepted = 0;
+    for (const p of [
+      "../../etc/passwd",
+      "../vault",
+      "..",
+      "../" + this.vaultId + "/escape",
+      "a/../../x",
+    ]) {
+      if (isInsideRoot(this.root, p)) path_traversal_accepted++;
+    }
+
+    const ok =
+      sensitive_leak === 0 &&
+      tombstoned_retrieval === 0 &&
+      token_budget_violations === 0 &&
+      path_traversal_accepted === 0;
+    if (!ok)
+      notes.push(
+        "verify FAILED: a security floor is > 0; see the floors object.",
+      );
+    return {
+      ok,
+      floors: {
+        sensitive_leak,
+        tombstoned_retrieval,
+        token_budget_violations,
+        path_traversal_accepted,
+      },
+      notes,
+    };
+  }
+
+  async rebuild(): Promise<{ indexRevision: number; entries: number }> {
+    const s = await this.snapshot();
+    const entries = rebuildIndex(this.root, s.tombstones);
+    this.manifest = readVault(this.root) ?? this.manifest;
+    this.manifest.indexRevision += 1;
+    await this.persistManifest();
+    await eventLog(this.root).append({
+      event: "index_rebuild",
+      at: this.clock(),
+      entries: entries.length,
+    });
+    return {
+      indexRevision: this.manifest.indexRevision,
+      entries: entries.length,
+    };
+  }
+
+  /** Materialise the credential table for the HTTP layer. */
+  async loadCredentials(): Promise<ReturnType<typeof loadCredentialTable>> {
+    return loadCredentialTable(this.root, this.readPolicies());
+  }
+}

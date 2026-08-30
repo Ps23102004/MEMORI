@@ -1,0 +1,1125 @@
+import { describe, it, assert } from "@memori/testkit";
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as net from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import {
+  Authority,
+  AuthorityError,
+  createDaemonServer,
+  generateToken,
+  readTokenFile,
+  runDaemon,
+  tokensDir,
+  writeTokenFile,
+  type CreateDaemonOptions,
+  type DaemonServer,
+} from "@memori/daemon";
+import { makeMemory, isoNow } from "./helpers.ts";
+
+interface Fixture {
+  base: string;
+  root: string;
+  authority: Authority;
+  daemon: DaemonServer;
+  ownerToken: string;
+  assistantToken: string;
+  close(): Promise<void>;
+}
+
+interface Response {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: Buffer;
+}
+
+const LOCAL_ORIGIN = "http://localhost:3210";
+const SECRET = "HTTP_FIXTURE_SECRET_7d7c9a";
+
+async function fixture(options: CreateDaemonOptions = {}): Promise<Fixture> {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-http-"));
+  const root = path.join(base, "vault");
+  let daemon: DaemonServer | undefined;
+  try {
+    const authority = new Authority({ root, createIfMissing: true });
+    authority.open();
+    const ownerToken = generateToken();
+    writeTokenFile(root, "owner", ownerToken);
+    const policy = await authority.createPolicy({
+      assistantId: "assistant_http",
+      displayName: "HTTP test assistant",
+      sensitivityCeiling: "private",
+      allowedPurposes: ["review"],
+    });
+    daemon = await createDaemonServer(authority, {
+      host: "127.0.0.1",
+      port: 0,
+      ...options,
+    });
+    return {
+      base,
+      root,
+      authority,
+      daemon,
+      ownerToken,
+      assistantToken: policy.token,
+      async close(): Promise<void> {
+        try {
+          await daemon!.stop();
+        } finally {
+          fs.rmSync(base, { recursive: true, force: true });
+        }
+      },
+    };
+  } catch (error) {
+    if (daemon !== undefined) await daemon.stop().catch(() => {});
+    fs.rmSync(base, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function cleanupAll(
+  ...actions: Array<() => Promise<void>>
+): Promise<void> {
+  let failure: unknown;
+  for (const action of actions) {
+    try {
+      await action();
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  if (failure !== undefined) throw failure;
+}
+
+function auth(token: string): http.OutgoingHttpHeaders {
+  return { authorization: `Bearer ${token}` };
+}
+
+function request(
+  daemon: DaemonServer,
+  method: string,
+  pathname: string,
+  headers: http.OutgoingHttpHeaders = {},
+  body?: Buffer | string,
+  addContentLength = true,
+): Promise<Response> {
+  const payload =
+    body === undefined
+      ? undefined
+      : typeof body === "string"
+        ? Buffer.from(body)
+        : body;
+  const outgoing = { ...headers };
+  if (payload !== undefined) {
+    outgoing["content-type"] ??= "application/json";
+    if (addContentLength) outgoing["content-length"] ??= String(payload.length);
+  }
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      new URL(pathname, daemon.url),
+      {
+        method,
+        headers: outgoing,
+        agent: false,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks),
+          }),
+        );
+      },
+    );
+    req.on("error", reject);
+    req.end(payload);
+  });
+}
+
+function jsonBody(response: Response): Record<string, unknown> {
+  return JSON.parse(response.body.toString("utf8"));
+}
+
+function handoffBody(
+  id: string,
+  memoryIds: string[] = [],
+): Record<string, unknown> {
+  return {
+    schemaVersion: 1,
+    id,
+    version: 1,
+    projectId: "project_safe",
+    title: "Safe handoff",
+    goal: "Continue safely",
+    currentState: "Ready",
+    completed: [],
+    decisions: [],
+    openTasks: [],
+    blockers: [],
+    constraints: [],
+    failedApproaches: [],
+    relevantFiles: [],
+    nextRecommendedAction: "Continue",
+    memoryIds,
+    tokenBudget: 200,
+    status: "approved",
+    createdAt: isoNow(),
+    updatedAt: isoNow(),
+  };
+}
+
+async function delay(milliseconds: number): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function rawRequest(daemon: DaemonServer, wire: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(daemon.port, daemon.host);
+    const chunks: Buffer[] = [];
+    let settled = false;
+    const finish = (error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error !== undefined) reject(error);
+      else resolve(Buffer.concat(chunks).toString("latin1"));
+    };
+    socket.setTimeout(2_000, () => finish(new Error("raw request timed out")));
+    socket.on("connect", () => socket.write(wire));
+    socket.on("data", (chunk: Buffer) => chunks.push(chunk));
+    socket.on("end", () => finish());
+    socket.on("close", () => finish());
+    socket.on("error", finish);
+  });
+}
+
+async function ipv6Bindable(): Promise<boolean> {
+  const server = net.createServer();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "::1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    return true;
+  } catch (error) {
+    const code =
+      error instanceof Error && "code" in error ? String(error.code) : "";
+    if (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT") return false;
+    throw error;
+  } finally {
+    if (server.listening)
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+async function assertPortReusable(port: number): Promise<void> {
+  const server = net.createServer();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+  } finally {
+    if (server.listening)
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+describe(
+  "daemon HTTP boundary",
+  () => {
+    it(
+      "binds only exact loopback hosts and formats IPv6 URLs",
+      async () => {
+        const f = await fixture();
+        let ipv6: DaemonServer | undefined;
+        try {
+          assert.eq(f.daemon.host, "127.0.0.1");
+          assert.ok(f.daemon.url.startsWith("http://127.0.0.1:"));
+          for (const hostile of [
+            "0.0.0.0",
+            "192.0.2.8",
+            "localhost.attacker",
+            SECRET,
+          ]) {
+            let message = "";
+            try {
+              await createDaemonServer(f.authority, { host: hostile });
+            } catch (error) {
+              message = error instanceof Error ? error.message : String(error);
+            }
+            assert.eq(message, "daemon configuration is invalid");
+            assert.ok(!message.includes(hostile));
+          }
+          for (const options of [
+            { allowedOrigins: ["http://user:password@localhost:3210"] },
+            { allowedOrigins: ["http://localhost.attacker:3210"] },
+            { requestTimeoutMs: 0 },
+            { maxResponseBytes: 1 },
+          ]) {
+            let message = "";
+            try {
+              await createDaemonServer(f.authority, options);
+            } catch (error) {
+              message = error instanceof Error ? error.message : String(error);
+            }
+            assert.eq(message, "daemon configuration is invalid");
+            assert.ok(!message.includes("password"));
+          }
+
+          if (await ipv6Bindable()) {
+            ipv6 = await createDaemonServer(f.authority, {
+              host: "::1",
+              port: 0,
+            });
+            assert.ok(ipv6.url.startsWith("http://[::1]:"));
+            const health = await request(ipv6, "GET", "/health");
+            assert.eq(health.status, 200);
+          }
+        } finally {
+          await cleanupAll(
+            async () => {
+              if (ipv6 !== undefined) await ipv6.stop();
+            },
+            () => f.close(),
+          );
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "enforces exact Host syntax and the listener port on every route",
+      async () => {
+        const f = await fixture();
+        try {
+          for (const host of [
+            "127.0.0.1",
+            `127.0.0.1:${f.daemon.port}`,
+            "localhost",
+            `localhost:${f.daemon.port}`,
+            "[::1]",
+            `[::1]:${f.daemon.port}`,
+          ]) {
+            const result = await request(f.daemon, "GET", "/health", { host });
+            assert.eq(result.status, 200, `accepted Host ${host}`);
+          }
+          for (const host of [
+            "localhost.attacker",
+            "[::1]evil",
+            "user@localhost",
+            "0.0.0.0",
+            "192.0.2.9",
+            "localhost:65536",
+            "localhost:1",
+            `localhost :${f.daemon.port}`,
+            "localhost, attacker",
+          ]) {
+            const result = await request(f.daemon, "GET", "/health", { host });
+            assert.eq(result.status, 403, `rejected Host ${host}`);
+          }
+          const duplicate = await rawRequest(
+            f.daemon,
+            `GET /health HTTP/1.1\r\nHost: localhost:${f.daemon.port}\r\n` +
+              `Host: localhost:${f.daemon.port}\r\nConnection: close\r\n\r\n`,
+          );
+          assert.ok(/^HTTP\/1\.1 (?:400|403) /.test(duplicate));
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "rejects every unsafe filesystem resource ID before dispatch",
+      async () => {
+        const f = await fixture();
+        const outsideGuard = path.join(f.base, "outside-guard");
+        fs.writeFileSync(outsideGuard, "unchanged", { mode: 0o600 });
+        const before = f.authority.status().counts;
+        const unsafeIds = [
+          "../outside",
+          "../../outside",
+          "..\\outside",
+          ".",
+          "..",
+          "mem..outside",
+          "%2e%2e%2foutside",
+          "bad\u0000id",
+          "bad\u001fid",
+          "m\u0435m_safe",
+          "CON",
+          "lPt9",
+          "tmp_resource",
+          "resource_temp",
+          " ",
+          "x".repeat(129),
+        ];
+        try {
+          for (const unsafeId of unsafeIds) {
+            const record = { ...makeMemory(), id: unsafeId };
+            const cases: Array<[string, Record<string, unknown>, string]> = [
+              ["/v1/admin/record", record, f.ownerToken],
+              ["/v1/admin/handoff", handoffBody(unsafeId), f.ownerToken],
+              [
+                "/v1/admin/delete",
+                {
+                  memoryId: unsafeId,
+                  reason: "reject unsafe identifier",
+                },
+                f.ownerToken,
+              ],
+              [
+                "/v1/admin/handoff",
+                handoffBody("handoff_safe", [unsafeId]),
+                f.ownerToken,
+              ],
+              ["/v1/handoff/read", { handoffId: unsafeId }, f.assistantToken],
+              [
+                "/v1/propose",
+                {
+                  canonicalText: "safe proposal text",
+                  targetMemoryId: unsafeId,
+                },
+                f.assistantToken,
+              ],
+            ];
+            for (const [pathname, body, token] of cases) {
+              const response = await request(
+                f.daemon,
+                "POST",
+                pathname,
+                auth(token),
+                JSON.stringify(body),
+              );
+              assert.eq(response.status, 400, pathname);
+              assert.eq(
+                response.body.toString("utf8"),
+                '{"error":{"code":"invalid_request","message":"request rejected"}}',
+              );
+            }
+          }
+          assert.eq(f.authority.status().counts, before);
+          assert.eq(fs.readFileSync(outsideGuard, "utf8"), "unchanged");
+          assert.eq(fs.readdirSync(f.base).sort(), ["outside-guard", "vault"]);
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "requires an explicitly configured exact Origin while adapters omit Origin",
+      async () => {
+        const denied = await fixture();
+        const allowed = await fixture({ allowedOrigins: [LOCAL_ORIGIN] });
+        try {
+          assert.eq(
+            (
+              await request(denied.daemon, "GET", "/health", {
+                origin: LOCAL_ORIGIN,
+              })
+            ).status,
+            403,
+          );
+          assert.eq(
+            (
+              await request(allowed.daemon, "GET", "/health", {
+                origin: "http://localhost.attacker:3210",
+              })
+            ).status,
+            403,
+          );
+          const health = await request(allowed.daemon, "GET", "/health", {
+            origin: LOCAL_ORIGIN,
+          });
+          assert.eq(health.status, 200);
+          assert.eq(
+            health.headers["access-control-allow-origin"],
+            LOCAL_ORIGIN,
+          );
+          assert.eq(health.headers["access-control-allow-credentials"], "true");
+          assert.ok(health.headers["access-control-allow-origin"] !== "*");
+
+          const preflight = await request(
+            allowed.daemon,
+            "OPTIONS",
+            "/v1/rebuild",
+            {
+              origin: LOCAL_ORIGIN,
+              "access-control-request-method": "POST",
+              "access-control-request-headers":
+                "authorization, content-type, x-csrf-token",
+            },
+          );
+          assert.eq(preflight.status, 204);
+          assert.eq(
+            preflight.headers["access-control-allow-origin"],
+            LOCAL_ORIGIN,
+          );
+
+          const adapterOwner = await request(
+            allowed.daemon,
+            "GET",
+            "/status",
+            auth(allowed.ownerToken),
+          );
+          assert.eq(adapterOwner.status, 200);
+          const adapterAssistant = await request(
+            allowed.daemon,
+            "POST",
+            "/v1/search",
+            auth(allowed.assistantToken),
+            JSON.stringify({ purpose: "review" }),
+          );
+          assert.eq(adapterAssistant.status, 200);
+        } finally {
+          await cleanupAll(
+            () => denied.close(),
+            () => allowed.close(),
+          );
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "issues bounded owner-only CSRF tokens and consumes each token once",
+      async () => {
+        const f = await fixture({
+          allowedOrigins: [LOCAL_ORIGIN],
+          maxCsrfTokens: 2,
+        });
+        try {
+          const origin = { origin: LOCAL_ORIGIN };
+          const missing = await request(f.daemon, "GET", "/v1/csrf", origin);
+          const invalid = await request(f.daemon, "GET", "/v1/csrf", {
+            ...origin,
+            ...auth("invalid-credential-that-is-long-enough"),
+          });
+          assert.eq(missing.status, 401);
+          assert.eq(invalid.status, 401);
+          assert.eq(missing.body, invalid.body);
+          assert.eq(missing.headers, invalid.headers);
+          assert.eq(
+            (
+              await request(f.daemon, "GET", "/v1/csrf", {
+                ...origin,
+                ...auth(f.assistantToken),
+              })
+            ).status,
+            403,
+          );
+          assert.eq(
+            (
+              await request(f.daemon, "GET", "/v1/csrf", {
+                ...auth(f.ownerToken),
+              })
+            ).status,
+            403,
+          );
+
+          const evicted = await request(f.daemon, "GET", "/v1/csrf", {
+            ...origin,
+            ...auth(f.ownerToken),
+          });
+          assert.eq(evicted.status, 200);
+          const evictedToken = String(jsonBody(evicted).csrfToken);
+          const evictedCookie =
+            evicted.headers["set-cookie"]?.[0]?.split(";")[0] ?? "";
+          await request(f.daemon, "GET", "/v1/csrf", {
+            ...origin,
+            ...auth(f.ownerToken),
+          });
+          const issued = await request(f.daemon, "GET", "/v1/csrf", {
+            ...origin,
+            ...auth(f.ownerToken),
+          });
+          const token = String(jsonBody(issued).csrfToken);
+          const cookie = issued.headers["set-cookie"]?.[0]?.split(";")[0] ?? "";
+          assert.ok(/^[0-9a-f]{64}$/.test(token));
+          assert.ok(cookie.endsWith(token));
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "POST",
+                "/v1/rebuild",
+                {
+                  ...origin,
+                  ...auth(f.ownerToken),
+                  cookie: evictedCookie,
+                  "x-csrf-token": evictedToken,
+                },
+                "{}",
+              )
+            ).status,
+            403,
+          );
+          const csrfHeaders = {
+            ...origin,
+            ...auth(f.ownerToken),
+            cookie,
+            "x-csrf-token": token,
+          };
+          assert.eq(
+            (await request(f.daemon, "POST", "/v1/rebuild", csrfHeaders, "{}"))
+              .status,
+            200,
+          );
+          assert.eq(
+            (await request(f.daemon, "POST", "/v1/rebuild", csrfHeaders, "{}"))
+              .status,
+            403,
+          );
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "expires server-side CSRF state on its configured deadline",
+      async () => {
+        const f = await fixture({
+          allowedOrigins: [LOCAL_ORIGIN],
+          csrfTtlMs: 100,
+        });
+        try {
+          const origin = { origin: LOCAL_ORIGIN };
+          const issued = await request(f.daemon, "GET", "/v1/csrf", {
+            ...origin,
+            ...auth(f.ownerToken),
+          });
+          const token = String(jsonBody(issued).csrfToken);
+          const cookie = issued.headers["set-cookie"]?.[0]?.split(";")[0] ?? "";
+          await delay(150);
+          const expired = await request(
+            f.daemon,
+            "POST",
+            "/v1/rebuild",
+            {
+              ...origin,
+              ...auth(f.ownerToken),
+              cookie,
+              "x-csrf-token": token,
+            },
+            "{}",
+          );
+          assert.eq(expired.status, 403);
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "keeps authentication indistinguishable and owner routes owner-only",
+      async () => {
+        const f = await fixture();
+        try {
+          const missing = await request(f.daemon, "GET", "/status");
+          const invalid = await request(f.daemon, "GET", "/status", {
+            ...auth("invalid-credential-that-is-long-enough"),
+            "x-assistant-id": "owner",
+          });
+          assert.eq(missing.status, 401);
+          assert.eq(invalid.status, 401);
+          assert.eq(missing.body, invalid.body);
+          assert.eq(missing.headers, invalid.headers);
+          assert.ok(!missing.body.toString().includes(SECRET));
+          assert.eq(
+            (await request(f.daemon, "GET", "/status", auth(f.assistantToken)))
+              .status,
+            403,
+          );
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "creates and preserves only the canonical owner credential and cleans signals",
+      async () => {
+        const base = fs.mkdtempSync(
+          path.join(os.tmpdir(), "memori-http-startup-"),
+        );
+        const root = path.join(base, "vault");
+        const decoy = path.join(base, "owner-decoy");
+        fs.writeFileSync(decoy, generateToken(), { mode: 0o600 });
+        const priorOverride = process.env.MEMORI_OWNER_TOKEN_FILE;
+        const beforeSigint = process.listenerCount("SIGINT");
+        const beforeSigterm = process.listenerCount("SIGTERM");
+        const logs: string[] = [];
+        let first: DaemonServer | undefined;
+        let second: DaemonServer | undefined;
+        let cleanupFailure: unknown;
+        try {
+          process.env.MEMORI_OWNER_TOKEN_FILE = decoy;
+          const env = {
+            vaultDir: root,
+            host: "127.0.0.1",
+            port: 0,
+            createVault: true,
+            createOwnerToken: true,
+            allowedOrigins: [],
+          };
+          first = await runDaemon(env, (message) => {
+            logs.push(message);
+          });
+          assert.eq(process.listenerCount("SIGINT"), beforeSigint + 1);
+          assert.eq(process.listenerCount("SIGTERM"), beforeSigterm + 1);
+          const canonical = path.join(tokensDir(root), "owner");
+          const initialToken = readTokenFile(canonical);
+          const table = await first.authority.loadCredentials();
+          assert.ok(table.size >= 1);
+          assert.eq(table.resolve(initialToken)?.role, "owner");
+          assert.eq(fs.readFileSync(decoy, "utf8").length, 64);
+
+          await first.stop();
+          first = undefined;
+          assert.eq(process.listenerCount("SIGINT"), beforeSigint);
+          assert.eq(process.listenerCount("SIGTERM"), beforeSigterm);
+
+          second = await runDaemon(env, (message) => {
+            logs.push(message);
+          });
+          assert.eq(
+            readTokenFile(canonical),
+            initialToken,
+            "normal restart preserves the canonical owner credential",
+          );
+          await second.stop();
+          second = undefined;
+          assert.eq(process.listenerCount("SIGINT"), beforeSigint);
+          assert.eq(process.listenerCount("SIGTERM"), beforeSigterm);
+          assert.ok(!logs.join("\n").includes(root));
+          assert.ok(!logs.join("\n").includes(initialToken));
+        } finally {
+          try {
+            await cleanupAll(
+              async () => {
+                if (first !== undefined) await first.stop();
+              },
+              async () => {
+                if (second !== undefined) await second.stop();
+              },
+            );
+          } catch (error) {
+            cleanupFailure = error;
+          }
+          if (priorOverride === undefined)
+            delete process.env.MEMORI_OWNER_TOKEN_FILE;
+          else process.env.MEMORI_OWNER_TOKEN_FILE = priorOverride;
+          fs.rmSync(base, { recursive: true, force: true });
+          if (cleanupFailure !== undefined) throw cleanupFailure;
+        }
+        assert.eq(process.listenerCount("SIGINT"), beforeSigint);
+        assert.eq(process.listenerCount("SIGTERM"), beforeSigterm);
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "reloads owner rotation live and fails sanitized on a corrupt canonical token",
+      async () => {
+        const f = await fixture();
+        try {
+          assert.eq(
+            (await request(f.daemon, "GET", "/status", auth(f.ownerToken)))
+              .status,
+            200,
+          );
+          const rotated = generateToken();
+          writeTokenFile(f.root, "owner", rotated);
+          const oldResponse = await request(
+            f.daemon,
+            "GET",
+            "/status",
+            auth(f.ownerToken),
+          );
+          const newResponse = await request(
+            f.daemon,
+            "GET",
+            "/status",
+            auth(rotated),
+          );
+          assert.eq(oldResponse.status, 401);
+          assert.eq(newResponse.status, 200);
+          assert.ok(!oldResponse.body.toString().includes(f.ownerToken));
+          assert.ok(!newResponse.body.toString().includes(rotated));
+        } finally {
+          await f.close();
+        }
+
+        const base = fs.mkdtempSync(
+          path.join(os.tmpdir(), "memori-http-corrupt-owner-"),
+        );
+        const root = path.join(base, "vault");
+        const authority = new Authority({ root, createIfMissing: true });
+        authority.open();
+        const canonical = writeTokenFile(root, "owner", generateToken());
+        fs.writeFileSync(canonical, "short", { mode: 0o600 });
+        const logs: string[] = [];
+        let daemon: DaemonServer | undefined;
+        let message = "";
+        try {
+          daemon = await runDaemon(
+            {
+              vaultDir: root,
+              host: "127.0.0.1",
+              port: 0,
+              createVault: true,
+              createOwnerToken: true,
+              allowedOrigins: [],
+            },
+            (entry) => {
+              logs.push(entry);
+            },
+          );
+        } catch (error) {
+          message = error instanceof Error ? error.message : String(error);
+        } finally {
+          if (daemon !== undefined) await daemon.stop().catch(() => {});
+          fs.rmSync(base, { recursive: true, force: true });
+        }
+        assert.eq(message, "daemon startup failed");
+        assert.ok(!message.includes(root));
+        assert.ok(!logs.join("\n").includes(root));
+        assert.ok(!logs.join("\n").includes("short"));
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "rejects query parameters and identity, time, and unknown body fields",
+      async () => {
+        const f = await fixture();
+        try {
+          assert.eq(
+            (await request(f.daemon, "GET", "/health?secret=1")).status,
+            400,
+          );
+          const activeHandoffPreview = await request(
+            f.daemon,
+            "POST",
+            "/v1/preview",
+            auth(f.assistantToken),
+            JSON.stringify({ purpose: "review", includeActiveHandoff: true }),
+          );
+          assert.eq(
+            activeHandoffPreview.status,
+            200,
+            "the strict preview schema accepts the canonical boolean flag",
+          );
+          const assistantCases: Array<[string, Record<string, unknown>]> = [
+            ["/v1/search", { purpose: "review", nowIso: "2099-01-01" }],
+            ["/v1/preview", { purpose: "review", assistantId: "owner" }],
+            [
+              "/v1/preview",
+              { purpose: "review", includeActiveHandoff: "true" },
+            ],
+            ["/v1/handoff/read", { role: "owner" }],
+            ["/v1/propose", { canonicalText: "proposal", token: SECRET }],
+          ];
+          for (const [pathname, body] of assistantCases) {
+            const result = await request(
+              f.daemon,
+              "POST",
+              pathname,
+              auth(f.assistantToken),
+              JSON.stringify(body),
+            );
+            assert.eq(result.status, 400, pathname);
+            assert.ok(!result.body.toString().includes(SECRET));
+          }
+          for (const pathname of [
+            "/v1/verify",
+            "/v1/rebuild",
+            "/v1/admin/policy",
+            "/v1/admin/record",
+            "/v1/admin/handoff",
+            "/v1/admin/delete",
+          ]) {
+            const result = await request(
+              f.daemon,
+              "POST",
+              pathname,
+              auth(f.ownerToken),
+              JSON.stringify({ nowIso: "2099-01-01", owner: true }),
+            );
+            assert.eq(result.status, 400, pathname);
+          }
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "bounds and fatally decodes request bodies with a total input deadline",
+      async () => {
+        const f = await fixture({
+          maxRequestBodyBytes: 64,
+          requestTimeoutMs: 60,
+        });
+        try {
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "POST",
+                "/v1/search",
+                auth(f.assistantToken),
+                "{",
+              )
+            ).status,
+            400,
+          );
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "POST",
+                "/v1/search",
+                auth(f.assistantToken),
+                Buffer.from([0xc3, 0x28]),
+              )
+            ).status,
+            400,
+          );
+
+          const prechecked = await request(f.daemon, "POST", "/v1/search", {
+            ...auth(f.assistantToken),
+            "content-length": "65",
+          });
+          assert.eq(prechecked.status, 413);
+
+          const streamed = await request(
+            f.daemon,
+            "POST",
+            "/v1/search",
+            auth(f.assistantToken),
+            Buffer.from(`{"query":"${"x".repeat(80)}"}`),
+            false,
+          );
+          assert.eq(streamed.status, 413);
+
+          const stalled = await rawRequest(
+            f.daemon,
+            `POST /v1/search HTTP/1.1\r\nHost: 127.0.0.1:${f.daemon.port}\r\n` +
+              `Authorization: Bearer ${f.assistantToken}\r\n` +
+              "Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{",
+          );
+          assert.ok(/^HTTP\/1\.1 408 /.test(stalled), stalled.slice(0, 32));
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "lets an already-dispatched delayed mutation complete instead of timing it out",
+      async () => {
+        const f = await fixture({ requestTimeoutMs: 25 });
+        const revisionBefore = f.authority.manifest.indexRevision;
+        const originalRebuild = f.authority.rebuild.bind(f.authority);
+        f.authority.rebuild = async (): ReturnType<Authority["rebuild"]> => {
+          await delay(80);
+          return originalRebuild();
+        };
+        try {
+          const started = Date.now();
+          const response = await request(
+            f.daemon,
+            "POST",
+            "/v1/rebuild",
+            auth(f.ownerToken),
+            "{}",
+          );
+          assert.eq(response.status, 200);
+          assert.ok(
+            Date.now() - started >= 70,
+            "response waited for the dispatched mutation",
+          );
+          assert.ok(
+            f.authority.manifest.indexRevision > revisionBefore,
+            "the delayed rebuild mutation committed before the response",
+          );
+          assert.ok(
+            (await f.authority.events()).some(
+              (event) => event.event === "index_rebuild",
+            ),
+          );
+        } finally {
+          f.authority.rebuild = originalRebuild;
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "caps responses and maps authority failures to fixed sanitized envelopes",
+      async () => {
+        const f = await fixture({ maxResponseBytes: 128 });
+        try {
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "GET",
+                "/does-not-exist",
+                auth(f.ownerToken),
+              )
+            ).status,
+            404,
+          );
+
+          f.authority.propose = async () => {
+            throw new AuthorityError("conflict", `conflict ${SECRET}`);
+          };
+          const conflict = await request(
+            f.daemon,
+            "POST",
+            "/v1/propose",
+            auth(f.assistantToken),
+            JSON.stringify({ canonicalText: "safe proposal" }),
+          );
+          assert.eq(conflict.status, 409);
+          assert.ok(!conflict.body.toString().includes(SECRET));
+
+          f.authority.propose = async () => {
+            throw new AuthorityError("upstream_timeout", `provider ${SECRET}`);
+          };
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "POST",
+                "/v1/propose",
+                auth(f.assistantToken),
+                JSON.stringify({ canonicalText: "safe proposal" }),
+              )
+            ).status,
+            504,
+          );
+
+          f.authority.propose = async () => {
+            throw new AuthorityError("attacker_defined_code", SECRET);
+          };
+          const internal = await request(
+            f.daemon,
+            "POST",
+            "/v1/propose",
+            auth(f.assistantToken),
+            JSON.stringify({ canonicalText: "safe proposal" }),
+          );
+          assert.eq(internal.status, 500);
+          assert.ok(!internal.body.toString().includes(SECRET));
+
+          const status = f.authority.status();
+          f.authority.status = () => ({
+            ...status,
+            provider: { id: SECRET.repeat(40), ok: true },
+          });
+          const capped = await request(f.daemon, "GET", "/health");
+          assert.eq(capped.status, 500);
+          assert.ok(!capped.body.toString().includes(SECRET));
+          assert.eq(
+            capped.headers["content-length"],
+            String(capped.body.length),
+          );
+          assert.eq(capped.headers["x-content-type-options"], "nosniff");
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "sanitizes startup diagnostics and shuts down idempotently within its grace",
+      async () => {
+        const secretRoot = path.join(os.tmpdir(), SECRET);
+        const logs: string[] = [];
+        let startupMessage = "";
+        try {
+          await runDaemon(
+            { vaultDir: secretRoot, host: `${SECRET}.invalid` },
+            (message) => {
+              logs.push(message);
+              return true;
+            },
+          );
+        } catch (error) {
+          startupMessage =
+            error instanceof Error ? error.message : String(error);
+        }
+        assert.eq(startupMessage, "daemon configuration is invalid");
+        assert.ok(!logs.join("\n").includes(SECRET));
+        assert.ok(!startupMessage.includes(secretRoot));
+
+        const f = await fixture({
+          shutdownGraceMs: 150,
+          requestTimeoutMs: 5_000,
+        });
+        let held: net.Socket | undefined;
+        try {
+          held = net.createConnection(f.daemon.port, f.daemon.host);
+          await new Promise<void>((resolve, reject) => {
+            held!.once("connect", resolve);
+            held!.once("error", reject);
+          });
+          held.write(
+            `POST /v1/search HTTP/1.1\r\nHost: 127.0.0.1:${f.daemon.port}\r\n` +
+              `Authorization: Bearer ${f.assistantToken}\r\n` +
+              "Content-Length: 100\r\n\r\n{",
+          );
+          const started = Date.now();
+          const first = f.daemon.stop();
+          const second = f.daemon.stop();
+          assert.ok(first === second, "stop returns one idempotent promise");
+          await first;
+          assert.ok(
+            Date.now() - started < 1_000,
+            "shutdown stayed within its proven bound",
+          );
+          await assertPortReusable(f.daemon.port);
+          const persisted = JSON.parse(
+            fs.readFileSync(path.join(f.root, "manifest.json"), "utf8"),
+          );
+          assert.ok(
+            typeof persisted.lastCleanShutdown === "string",
+            "clean shutdown marker is persisted after port release",
+          );
+        } finally {
+          held?.destroy();
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+  },
+  ["integration", "security"],
+);

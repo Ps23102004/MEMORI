@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-08-28T22:53:51.361Z",
+  "generatedAt": "2026-08-30T16:42:34.436Z",
   "fixture": {
     "memories": 200,
     "queries": 50
@@ -7,8 +7,8 @@
   "metrics": {
     "hit_at_5": 0.64,
     "precision_at_5": 0.128,
-    "p50_ms": 0.309,
-    "p95_ms": 0.657
+    "p50_ms": 0.341,
+    "p95_ms": 0.785
   },
   "naive_control": {
     "sensitive_in_top5": 9,

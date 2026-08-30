@@ -1,0 +1,739 @@
+import { describe, it, assert } from "@memori/testkit";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import {
+  LoopbackDaemonClient,
+  type AccessReceiptSummary,
+  type ContextPreviewRequest,
+  type ContextPreviewResult,
+  type CreatePolicyInput,
+  type DaemonClient,
+  type DaemonStatus,
+  type HandoffRequest,
+  type HandoffResult,
+  type Health,
+  type PassportPreview,
+  type ProposalResult,
+  type ProposeRequest,
+  type SearchRequest,
+  type SearchResult,
+  type VerifyReport,
+} from "@memori/api-client";
+import type { AccessReceiptV1 } from "@memori/schema";
+import {
+  Authority,
+  createDaemonServer,
+  generateToken,
+  writeTokenFile,
+} from "@memori/daemon";
+import {
+  runCli,
+  type AssistantConfigOutput,
+  type CliResult,
+} from "@memori/cli";
+
+type ForbiddenPublicRequestKey =
+  | `${"now"}${"Iso"}`
+  | `${"current"}${"Time"}`
+  | `${"policy"}${"Time"}`
+  | `${"expires"}${"Now"}`
+  | "assistantId"
+  | "identity"
+  | "role"
+  | "owner"
+  | "userId"
+  | "token"
+  | "credential"
+  | "authorization"
+  | "bearer"
+  | "policy"
+  | "policyId"
+  | "policyVersion";
+type Assert<T extends true> = T;
+type ExcludesForbiddenKeys<T> =
+  Extract<keyof T, ForbiddenPublicRequestKey> extends never ? true : false;
+type _SearchRequestIsSafe = Assert<ExcludesForbiddenKeys<SearchRequest>>;
+type _PreviewRequestIsSafe = Assert<
+  ExcludesForbiddenKeys<ContextPreviewRequest>
+>;
+type _PreviewRequestIncludesActiveHandoff = Assert<
+  "includeActiveHandoff" extends keyof ContextPreviewRequest ? true : false
+>;
+type _HandoffRequestIsSafe = Assert<ExcludesForbiddenKeys<HandoffRequest>>;
+type _ProposeRequestIsSafe = Assert<ExcludesForbiddenKeys<ProposeRequest>>;
+
+const REPOSITORY_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const CLI_ENTRY = join(REPOSITORY_ROOT, "apps", "cli", "src", "index.ts");
+const CLI_PACKAGE = join(REPOSITORY_ROOT, "apps", "cli", "package.json");
+const TOKEN_TEXT = "cli-test-token-00000000-00000000";
+
+interface FakeCall {
+  tool: string;
+  args?: unknown;
+}
+
+function summary(
+  assistantId: string,
+  operation: AccessReceiptSummary["operation"],
+): AccessReceiptSummary {
+  return {
+    id: "rcpt_fake",
+    assistantId,
+    operation,
+    policyId: `pol_${assistantId}`,
+    policyVersion: 1,
+    vaultRevision: "0",
+    returnedMemoryIds: [],
+    payloadHash: "0".repeat(64),
+    estimatedTokens: 0,
+    durationMs: 1,
+  };
+}
+
+function passport(): PassportPreview {
+  return {
+    markdown: "",
+    items: [],
+    omittedMemoryIds: [],
+    estimatedTokens: 0,
+    budgetExceeded: false,
+    payloadHash: "0".repeat(64),
+    structure: {},
+  };
+}
+
+function makeFakeClient(tokenPath = "/unavailable/token"): {
+  client: DaemonClient;
+  calls: FakeCall[];
+} {
+  const calls: FakeCall[] = [];
+  const assistant = "fake-assistant";
+  const client: DaemonClient = {
+    base: "http://127.0.0.1:8787",
+    loopback: true,
+    async health(): Promise<Health> {
+      calls.push({ tool: "health" });
+      return {
+        ok: true,
+        provider: "none",
+        vaultState: "available",
+        version: "0.0.0",
+        loopback: true,
+      };
+    },
+    async search(request: SearchRequest): Promise<SearchResult> {
+      calls.push({ tool: "search", args: request });
+      return {
+        kind: "search",
+        effectiveAssistantId: assistant,
+        passport: passport(),
+        receipt: summary(assistant, "search"),
+      };
+    },
+    async contextPreview(
+      request: ContextPreviewRequest,
+    ): Promise<ContextPreviewResult> {
+      calls.push({ tool: "contextPreview", args: request });
+      return {
+        kind: "preview",
+        effectiveAssistantId: assistant,
+        passport: passport(),
+        receipt: summary(assistant, "preview"),
+      };
+    },
+    async proposeMemory(request: ProposeRequest): Promise<ProposalResult> {
+      calls.push({ tool: "proposeMemory", args: request });
+      return {
+        kind: "propose",
+        effectiveAssistantId: assistant,
+        proposal: {
+          id: "prop_fake",
+          status: "pending",
+          operation: "create",
+          note: "saved",
+        },
+      };
+    },
+    async readHandoff(request: HandoffRequest): Promise<HandoffResult> {
+      calls.push({ tool: "readHandoff", args: request });
+      return {
+        kind: "read_handoff",
+        effectiveAssistantId: assistant,
+        passport: passport(),
+        receipt: summary(assistant, "read_handoff"),
+      };
+    },
+    async ownerStatus(): Promise<DaemonStatus> {
+      calls.push({ tool: "ownerStatus" });
+      return {
+        vault: { id: "vault_fake", indexRevision: 0, available: true },
+        counts: {
+          records: 0,
+          policies: 0,
+          handoffs: 0,
+          tombstones: 0,
+          proposals: 0,
+          receipts: 0,
+        },
+        provider: { id: "none", ok: true },
+        loopback: true,
+      };
+    },
+    async ownerVerify(): Promise<VerifyReport> {
+      calls.push({ tool: "ownerVerify" });
+      return {
+        ok: true,
+        floors: {
+          sensitive_leak: 0,
+          tombstoned_retrieval: 0,
+          token_budget_violations: 0,
+          path_traversal_accepted: 0,
+        },
+        notes: [],
+      };
+    },
+    async ownerRebuild(): Promise<{ indexRevision: number; entries: number }> {
+      calls.push({ tool: "ownerRebuild" });
+      return { indexRevision: 1, entries: 0 };
+    },
+    async ownerReceipts(): Promise<AccessReceiptV1[]> {
+      calls.push({ tool: "ownerReceipts" });
+      return [];
+    },
+    async ownerCreateAssistantProfile(input: CreatePolicyInput): Promise<{
+      assistantId: string;
+      tokenPath: string;
+    }> {
+      calls.push({ tool: "ownerCreateAssistantProfile", args: input });
+      return { assistantId: input.assistantId, tokenPath };
+    },
+  };
+  return { client, calls };
+}
+
+async function invoke(
+  argv: string[],
+  client: DaemonClient,
+  env: NodeJS.ProcessEnv = {},
+): Promise<{ result: CliResult; stdout: string; stderr: string }> {
+  let stdout = "";
+  let stderr = "";
+  const result = await runCli(argv, {
+    client,
+    env,
+    out: (value) => {
+      stdout += value;
+    },
+    err: (value) => {
+      stderr += value;
+    },
+  });
+  return { result, stdout, stderr };
+}
+
+async function within<T>(
+  promise: Promise<T>,
+  milliseconds: number,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("bounded operation timed out")),
+      milliseconds,
+    );
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+describe(
+  "CLI strict routing and sanitized output",
+  () => {
+    it("answers help/version offline and routes every supported daemon command", async () => {
+      const { client, calls } = makeFakeClient();
+      const help = await invoke(["help"], client);
+      const version = await invoke(["version"], client);
+      assert.eq(help.result.code, 0);
+      assert.eq(help.stdout, help.result.out);
+      assert.ok(help.stdout.includes("assistant setup"));
+      assert.eq(version.stdout, "memori 0.0.0");
+      assert.eq(
+        calls.length,
+        0,
+        "help and version do not construct network work",
+      );
+
+      const search = await invoke(
+        [
+          "search",
+          "hello there",
+          "--purpose",
+          "review",
+          "--project",
+          "project_safe",
+          "--budget",
+          "100",
+          "--max-items",
+          "2",
+        ],
+        client,
+      );
+      assert.eq(search.result.action, "search");
+      assert.eq(calls.at(-1)?.tool, "search");
+      assert.eq(calls.at(-1)?.args, {
+        query: "hello there",
+        purpose: "review",
+        projectId: "project_safe",
+        tokenBudget: 100,
+        maxItems: 2,
+      });
+
+      assert.eq(
+        (
+          await invoke(
+            ["preview", "hello", "--purpose", "review", "--budget", "80"],
+            client,
+          )
+        ).result.action,
+        "preview",
+      );
+      assert.eq(calls.at(-1)?.tool, "contextPreview");
+      assert.eq(
+        (
+          await invoke(
+            [
+              "propose",
+              "remember this",
+              "--title",
+              "Reminder",
+              "--type",
+              "preference",
+              "--sensitivity",
+              "private",
+              "--rationale",
+              "User requested it",
+              "--confidence",
+              "0.9",
+            ],
+            client,
+          )
+        ).result.action,
+        "propose",
+      );
+      assert.eq(calls.at(-1)?.tool, "proposeMemory");
+      assert.eq(
+        (await invoke(["read_handoff", "--handoff", "handoff_safe"], client))
+          .result.action,
+        "read_handoff",
+      );
+      assert.eq(calls.at(-1)?.tool, "readHandoff");
+      assert.eq((await invoke(["status"], client)).result.action, "status");
+      assert.eq(
+        (await invoke(["diagnostics"], client)).result.action,
+        "diagnostics",
+      );
+      assert.eq((await invoke(["verify"], client)).result.action, "verify");
+      assert.eq((await invoke(["rebuild"], client)).result.action, "rebuild");
+      assert.ok(calls.some((call) => call.tool === "ownerRebuild"));
+    });
+
+    it("rejects forbidden, unknown, duplicate, missing, empty, and invalid input pre-dispatch", async () => {
+      const { client, calls } = makeFakeClient();
+      const invalid: string[][] = [
+        ["search"],
+        ["search", ""],
+        ["search", "query", "extra"],
+        ["search", "query", "--unknown", "x"],
+        ["search", "query", "--purpose"],
+        ["search", "query", "--purpose="],
+        ["search", "query", "--purpose", "review", "--purpose=review"],
+        ["search", "query", "--budget", "NaN"],
+        ["search", "query", "--budget", "0"],
+        ["search", "query", "--budget", "1.5"],
+        ["search", "query", "--max-items", "1001"],
+        ["search", "query", "--project", "../outside"],
+        ["read_handoff"],
+        ["read_handoff", "--handoff", ".."],
+        ["read_handoff", "--handoff", "temp_escape"],
+        ["propose", "text", "--type", "unknown"],
+        ["propose", "text", "--confidence", "Infinity"],
+        ["assistant", "setup", "owner", "--display-name", "Owner"],
+        ["assistant", "setup", "asst_safe"],
+        [
+          "assistant",
+          "setup",
+          "asst_safe",
+          "--display-name",
+          "Safe",
+          "--purposes",
+          "review,review",
+        ],
+        ["assistant", "--role", "owner"],
+        ["assistant", "config", "asst_safe", "--token-file", "relative/token"],
+      ];
+      const forbidden = [
+        "--role",
+        "--assistant-id",
+        "--token",
+        "--owner-token",
+        "--authorization",
+        "--credential",
+        "--bearer",
+        "--now",
+        "--nowIso",
+        "--current-time",
+        "--policy-time",
+        "--expires-now",
+      ];
+      for (const flag of forbidden)
+        invalid.push(["search", "query", flag, "attacker-value"]);
+
+      for (const argv of invalid) {
+        const before = calls.length;
+        const response = await invoke(argv, client);
+        assert.eq(response.result.code, 2, "invalid input is a usage failure");
+        assert.eq(response.result.out, "");
+        assert.eq(
+          calls.length,
+          before,
+          "validation completes before client dispatch",
+        );
+        assert.ok(!response.stderr.includes("attacker-value"));
+        assert.ok(!response.stderr.includes("../outside"));
+      }
+    });
+
+    it("keeps diagnostics and runtime failures truthful and sanitized", async () => {
+      const { client } = makeFakeClient();
+      const diagnostics = await invoke(["diagnostics"], client);
+      const payload = JSON.parse(diagnostics.stdout);
+      assert.eq(payload, {
+        ok: true,
+        daemonReachable: true,
+        loopback: true,
+        vaultAvailable: true,
+        providerHealthy: true,
+      });
+      assert.ok(
+        !diagnostics.stdout.includes(client.base),
+        "diagnostics omit even the loopback endpoint",
+      );
+
+      client.health = async () => {
+        throw new Error("SECRET_TOKEN /absolute/private/path remote payload");
+      };
+      const failed = await invoke(["diagnostics"], client);
+      assert.eq(failed.result, {
+        code: 1,
+        action: "error",
+        out: "",
+        err: "command failed",
+      });
+      assert.eq(failed.stderr, "command failed");
+    });
+
+    it("describes daemon startup safely and rejects unknown commands without reflection", async () => {
+      const { client, calls } = makeFakeClient();
+      const described = await invoke(["daemon", "--init"], client);
+      assert.eq(JSON.parse(described.stdout), {
+        action: "daemon",
+        init: true,
+        executed: false,
+        bind: "loopback-only",
+      });
+      assert.eq(calls.length, 0);
+
+      const unknown = await invoke(["SECRET_UNKNOWN_COMMAND"], client);
+      assert.eq(unknown.result.code, 2);
+      assert.eq(unknown.result.err, "unknown command");
+      assert.ok(!unknown.stderr.includes("SECRET_UNKNOWN_COMMAND"));
+    });
+  },
+  ["integration", "security"],
+);
+
+describe(
+  "CLI assistant setup and configuration",
+  () => {
+    it("strictly maps setup fields and emits matching generic and Qwen descriptors", async () => {
+      const root = mkdtempSync(join(tmpdir(), "memori-cli-config-"));
+      try {
+        const tokenPath = join(root, "assistant-token");
+        writeFileSync(tokenPath, TOKEN_TEXT, { mode: 0o600 });
+        chmodSync(tokenPath, 0o600);
+        const { client, calls } = makeFakeClient(tokenPath);
+        const response = await invoke(
+          [
+            "assistant",
+            "setup",
+            "asst_qwen",
+            "--display-name",
+            "Qwen Code",
+            "--sensitivity",
+            "private",
+            "--purposes",
+            "review,coding",
+            "--project",
+            "project_safe",
+            "--token-budget",
+            "1200",
+            "--max-items",
+            "8",
+            "--require-preview",
+          ],
+          client,
+        );
+        assert.eq(response.result.code, 0);
+        assert.eq(response.result.action, "assistant setup");
+        assert.eq(
+          response.stdout,
+          response.result.out,
+          "CliResult.out exactly matches emitted JSON",
+        );
+        assert.eq(calls, [
+          {
+            tool: "ownerCreateAssistantProfile",
+            args: {
+              assistantId: "asst_qwen",
+              displayName: "Qwen Code",
+              sensitivityCeiling: "private",
+              allowedPurposes: ["review", "coding"],
+              defaultProjectId: "project_safe",
+              tokenBudget: 1200,
+              maxItems: 8,
+              requirePreview: true,
+            },
+          },
+        ]);
+        const config = JSON.parse(response.stdout) as AssistantConfigOutput;
+        assert.eq(config.assistantId, "asst_qwen");
+        assert.eq(config.tokenPath, tokenPath);
+        assert.eq(config.generic.command, process.execPath);
+        assert.eq(config.generic.args[0], "--experimental-strip-types");
+        assert.ok(config.generic.args[1]!.endsWith("/apps/mcp/src/index.ts"));
+        assert.eq(Object.keys(config.generic.env), [
+          "MEMORI_ASSISTANT_ID",
+          "MEMORI_DAEMON_URL",
+          "MEMORI_TOKEN_FILE",
+        ]);
+        assert.eq(
+          config.qwenCode,
+          { mcpServers: { memori: config.generic } },
+          "Qwen Code uses its official top-level mcpServers stdio shape",
+        );
+        assert.ok(
+          !response.stdout.includes(TOKEN_TEXT),
+          "configuration contains the credential path, never its contents",
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("sets up against a real daemon and launches the generated production MCP descriptor", async () => {
+      const root = mkdtempSync(join(tmpdir(), "memori-cli-smoke-"));
+      let daemon: Awaited<ReturnType<typeof createDaemonServer>> | undefined;
+      let sdkClient: Client | undefined;
+      try {
+        const authority = new Authority({ root, createIfMissing: true });
+        authority.open();
+        writeTokenFile(root, "owner", generateToken());
+        daemon = await createDaemonServer(authority, {
+          host: "127.0.0.1",
+          port: 0,
+        });
+        const owner = new LoopbackDaemonClient({
+          baseUrl: daemon.url,
+          tokenFile: join(root, "tokens", "owner"),
+        });
+        const setup = await invoke(
+          [
+            "assistant",
+            "setup",
+            "asst_process_smoke",
+            "--display-name",
+            "Process Smoke",
+            "--sensitivity",
+            "normal",
+            "--purposes",
+            "review",
+          ],
+          owner,
+        );
+        assert.eq(setup.result.code, 0);
+        const setupConfig = JSON.parse(setup.stdout) as AssistantConfigOutput;
+        const rawToken = readFileSync(setupConfig.tokenPath, "utf8");
+        assert.ok(!setup.stdout.includes(rawToken));
+
+        const statusBeforeConfig = await owner.ownerStatus();
+        const configOnly = await invoke(
+          [
+            "assistant",
+            "config",
+            "asst_process_smoke",
+            "--token-file",
+            setupConfig.tokenPath,
+            "--daemon-url",
+            daemon.url,
+          ],
+          owner,
+        );
+        const statusAfterConfig = await owner.ownerStatus();
+        assert.eq(
+          statusAfterConfig.counts.policies,
+          statusBeforeConfig.counts.policies,
+          "assistant config is emission-only and performs no daemon mutation",
+        );
+        assert.eq(configOnly.result.code, 0);
+        assert.eq(configOnly.stdout, configOnly.result.out);
+        assert.ok(!configOnly.stdout.includes(rawToken));
+        const generated = JSON.parse(
+          configOnly.stdout,
+        ) as AssistantConfigOutput;
+        assert.eq(generated.qwenCode.mcpServers.memori, generated.generic);
+
+        const transport = new StdioClientTransport({
+          ...generated.generic,
+          stderr: "pipe",
+        });
+        let childStderr = "";
+        transport.stderr?.on("data", (chunk: Buffer | string) => {
+          if (childStderr.length < 8_192) childStderr += String(chunk);
+        });
+        sdkClient = new Client({ name: "memori-cli-smoke", version: "1.0.0" });
+        await within(sdkClient.connect(transport), 4_000);
+        const tools = await sdkClient.listTools();
+        assert.eq(
+          tools.tools.map((tool) => tool.name),
+          [
+            "memori_search",
+            "memori_context_preview",
+            "memori_propose_memory",
+            "memori_read_handoff",
+          ],
+        );
+        assert.ok(!childStderr.includes(rawToken));
+        assert.ok(!childStderr.includes(root));
+        await within(sdkClient.close(), 2_500);
+        sdkClient = undefined;
+        assert.eq(
+          transport.pid,
+          null,
+          "generated descriptor subprocess exits cleanly",
+        );
+      } finally {
+        try {
+          await sdkClient?.close();
+        } finally {
+          try {
+            await daemon?.stop();
+          } finally {
+            rmSync(root, { recursive: true, force: true });
+          }
+        }
+      }
+    });
+  },
+  ["integration", "security"],
+);
+
+describe(
+  "CLI packaged process entry",
+  () => {
+    it("declares the built bin and returns correct source help/version/error exit semantics", () => {
+      const packageJson = JSON.parse(readFileSync(CLI_PACKAGE, "utf8"));
+      assert.eq(packageJson.bin, { memori: "dist/index.js" });
+      assert.ok(
+        readFileSync(CLI_ENTRY, "utf8").startsWith(
+          "#!/usr/bin/env -S node --experimental-strip-types",
+        ),
+      );
+      const run = (args: string[]) =>
+        spawnSync(
+          process.execPath,
+          ["--experimental-strip-types", CLI_ENTRY, ...args],
+          {
+            cwd: REPOSITORY_ROOT,
+            encoding: "utf8",
+            timeout: 5_000,
+            env: { NODE_NO_WARNINGS: "1" },
+          },
+        );
+      const packagedHelp = spawnSync(CLI_ENTRY, ["help"], {
+        cwd: REPOSITORY_ROOT,
+        encoding: "utf8",
+        timeout: 5_000,
+        env: {
+          NODE_NO_WARNINGS: "1",
+          PATH: process.env.PATH ?? "",
+        },
+      });
+      const help = run(["help"]);
+      const version = run(["version"]);
+      const invalid = run(["search", "query", "--role", "owner"]);
+      const unknown = run(["SECRET_PROCESS_COMMAND"]);
+      assert.eq(help.status, 0);
+      assert.eq(packagedHelp.status, 0);
+      assert.ok(packagedHelp.stdout.includes("assistant setup"));
+      assert.ok(help.stdout.includes("assistant config"));
+      assert.eq(help.stderr, "");
+      assert.eq(version.status, 0);
+      assert.eq(version.stdout.trim(), "memori 0.0.0");
+      assert.eq(invalid.status, 2);
+      assert.ok(invalid.stderr.includes("options are forbidden"));
+      assert.ok(!invalid.stderr.includes("owner"));
+      assert.eq(unknown.status, 2);
+      assert.ok(!unknown.stderr.includes("SECRET_PROCESS_COMMAND"));
+    });
+  },
+  ["integration", "security"],
+);
+
+describe(
+  "CLI unsafe token-file paths",
+  () => {
+    it("rejects symlink and insecure-mode descriptors without reading token content", async () => {
+      const root = mkdtempSync(join(tmpdir(), "memori-cli-path-"));
+      try {
+        const target = join(root, "target");
+        const link = join(root, "link");
+        writeFileSync(target, TOKEN_TEXT, { mode: 0o600 });
+        symlinkSync(target, link);
+        const { client, calls } = makeFakeClient();
+        const symlink = await invoke(
+          ["assistant", "config", "asst_safe", "--token-file", link],
+          client,
+        );
+        assert.eq(symlink.result.code, 2);
+        if (process.platform !== "win32") {
+          chmodSync(target, 0o644);
+          const insecure = await invoke(
+            ["assistant", "config", "asst_safe", "--token-file", target],
+            client,
+          );
+          assert.eq(insecure.result.code, 2);
+        }
+        assert.eq(calls.length, 0);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  },
+  ["security"],
+);

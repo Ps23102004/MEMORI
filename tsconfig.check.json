@@ -3,12 +3,8 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "lib": [
-      "ES2022"
-    ],
-    "types": [
-      "node"
-    ],
+    "lib": ["ES2022"],
+    "types": ["node"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitReturns": true,
@@ -17,56 +13,34 @@
     "skipLibCheck": true,
     "noEmit": true,
     "baseUrl": ".",
+    "paths": {
+      "@memori/brand": ["packages/brand/src/index.ts"],
+      "@memori/config": ["packages/config/src/index.ts"],
+      "@memori/schema": ["packages/schema/src/index.ts"],
+      "@memori/core": ["packages/core/src/index.ts"],
+      "@memori/audit": ["packages/audit/src/index.ts"],
+      "@memori/policy": ["packages/policy/src/index.ts"],
+      "@memori/vault": ["packages/vault/src/index.ts"],
+      "@memori/retrieval": ["packages/retrieval/src/index.ts"],
+      "@memori/context": ["packages/context/src/index.ts"],
+      "@memori/inference": ["packages/inference/src/index.ts"],
+      "@memori/api-client": ["packages/api-client/src/index.ts"],
+      "@memori/ui": ["packages/ui/src/index.ts"],
+      "@memori/testkit": ["packages/testkit/src/index.ts"],
+      "@memori/daemon": ["apps/daemon/src/index.ts"],
+      "@memori/mcp": ["apps/mcp/src/index.ts"],
+      "@memori/cli": ["apps/cli/src/index.ts"],
+      "@memori/index": ["packages/index/src/index.ts"]
+    },
     "allowImportingTsExtensions": true
-  },
-  "paths": {
-    "@memori/brand": [
-      "packages/brand/src/index.ts"
-    ],
-    "@memori/config": [
-      "packages/config/src/index.ts"
-    ],
-    "@memori/schema": [
-      "packages/schema/src/index.ts"
-    ],
-    "@memori/core": [
-      "packages/core/src/index.ts"
-    ],
-    "@memori/audit": [
-      "packages/audit/src/index.ts"
-    ],
-    "@memori/policy": [
-      "packages/policy/src/index.ts"
-    ],
-    "@memori/vault": [
-      "packages/vault/src/index.ts"
-    ],
-    "@memori/retrieval": [
-      "packages/retrieval/src/index.ts"
-    ],
-    "@memori/context": [
-      "packages/context/src/index.ts"
-    ],
-    "@memori/inference": [
-      "packages/inference/src/index.ts"
-    ],
-    "@memori/api-client": [
-      "packages/api-client/src/index.ts"
-    ],
-    "@memori/ui": [
-      "packages/ui/src/index.ts"
-    ],
-    "@memori/testkit": [
-      "packages/testkit/src/index.ts"
-    ]
   },
   "include": [
     "packages/*/src/**/*.ts",
-    "tests/**/*.ts"
+    "tests/**/*.ts",
+    "apps/daemon/src/**/*.ts",
+    "apps/mcp/src/**/*.ts",
+    "apps/cli/src/**/*.ts",
+    "scripts/**/*.ts"
   ],
-  "exclude": [
-    "node_modules",
-    "**/node_modules/**",
-    "apps/web"
-  ]
+  "exclude": ["node_modules", "**/node_modules/**", "apps/web"]
 }

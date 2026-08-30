@@ -1,0 +1,119 @@
+// Typed local daemon API contract (spec §18 / §19). Wire request, result, and
+// assistant-safe receipt types are canonical in @memori/schema and re-exported
+// here for adapters. Identity and authority time never come from request bodies.
+
+import type {
+  AccessReceiptV1,
+  ContextPreviewRequest,
+  ContextPreviewResult,
+  HandoffRequest,
+  HandoffResult,
+  ProposalResult,
+  ProposeRequest,
+  SearchRequest,
+  SearchResult,
+} from "@memori/schema";
+
+export type {
+  AccessReceiptSummary,
+  AccessResult,
+  ContextPreviewRequest,
+  ContextPreviewResult,
+  HandoffRequest,
+  HandoffResult,
+  PassportPreview,
+  ProposalOperation,
+  ProposalResult,
+  ProposeRequest,
+  SearchRequest,
+  SearchResult,
+} from "@memori/schema";
+
+export interface Health {
+  ok: boolean;
+  provider: string;
+  vaultState: "available" | "unavailable";
+  version: string;
+  loopback: true;
+}
+
+export interface DaemonStatus {
+  vault: { id: string; indexRevision: number; available: boolean };
+  counts: {
+    records: number;
+    policies: number;
+    handoffs: number;
+    tombstones: number;
+    proposals: number;
+    receipts: number;
+  };
+  provider: { id: string; ok: boolean };
+  loopback: true;
+}
+
+export interface VerifyReport {
+  ok: boolean;
+  floors: {
+    sensitive_leak: number;
+    tombstoned_retrieval: number;
+    token_budget_violations: number;
+    path_traversal_accepted: number;
+  };
+  notes: string[];
+}
+
+export interface CreatePolicyInput {
+  assistantId: string;
+  displayName: string;
+  sensitivityCeiling: "normal" | "personal" | "private" | "highly_sensitive";
+  allowedScopes?: Array<{ kind: string; id?: string }>;
+  allowedMemoryTypes?: string[];
+  allowedPurposes?: string[];
+  defaultProjectId?: string;
+  tokenBudget?: number;
+  maxItems?: number;
+  requirePreview?: boolean;
+  enabled?: boolean;
+}
+
+/** Per-call cancellation/timeout controls; never serialized onto the wire. */
+export interface RequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+/**
+ * The client the mcp/web layers use. Loopback-only by construction. Method names
+ * follow the brief: health / search / contextPreview / proposeMemory / readHandoff
+ * plus owner-only surfaces. Owner credential creation returns the 0600 token
+ * *path* only, never the raw secret (the owner reads the file, the config never
+ * embeds it).
+ */
+export interface DaemonClient {
+  base: string;
+  loopback: boolean;
+  health(options?: RequestOptions): Promise<Health>;
+  search(req: SearchRequest, options?: RequestOptions): Promise<SearchResult>;
+  contextPreview(
+    req: ContextPreviewRequest,
+    options?: RequestOptions,
+  ): Promise<ContextPreviewResult>;
+  proposeMemory(
+    req: ProposeRequest,
+    options?: RequestOptions,
+  ): Promise<ProposalResult>;
+  readHandoff(
+    req: HandoffRequest,
+    options?: RequestOptions,
+  ): Promise<HandoffResult>;
+  ownerStatus(options?: RequestOptions): Promise<DaemonStatus>;
+  ownerVerify(options?: RequestOptions): Promise<VerifyReport>;
+  ownerRebuild(
+    options?: RequestOptions,
+  ): Promise<{ indexRevision: number; entries: number }>;
+  ownerReceipts(options?: RequestOptions): Promise<AccessReceiptV1[]>;
+  ownerCreateAssistantProfile(
+    input: CreatePolicyInput,
+    options?: RequestOptions,
+  ): Promise<{ assistantId: string; tokenPath: string }>;
+}

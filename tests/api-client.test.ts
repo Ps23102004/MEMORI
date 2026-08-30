@@ -1,0 +1,741 @@
+import { describe, it, assert } from "@memori/testkit";
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
+import type { AddressInfo } from "node:net";
+
+import {
+  assertLoopbackBaseUrl,
+  LoopbackDaemonClient,
+  MAX_TOKEN_FILE_BYTES,
+  MemoriClientError,
+  type ClientErrorCode,
+} from "@memori/api-client";
+import { runCli } from "@memori/cli";
+import { clientFromEnv as mcpClientFromEnv } from "@memori/mcp";
+
+const TOKEN = "test-token-00000000-00000000";
+const SERVER_SECRET = "SERVER_SECRET_MEMORY_CONTENT";
+
+interface RunningServer {
+  baseUrl: string;
+  close(): Promise<void>;
+}
+
+type Handler = (
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+) => void | Promise<void>;
+
+async function startServer(
+  host: string,
+  handler: Handler,
+): Promise<RunningServer> {
+  const server = http.createServer((req, res) => {
+    void Promise.resolve(handler(req, res)).catch(() => res.destroy());
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, host, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  const address = server.address() as AddressInfo;
+  const urlHost = host.includes(":") ? `[${host}]` : host;
+  return {
+    baseUrl: `http://${urlHost}:${address.port}`,
+    async close(): Promise<void> {
+      if (!server.listening) return;
+      const closed = new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+      server.closeAllConnections();
+      await closed;
+    },
+  };
+}
+
+function sendJson(
+  res: http.ServerResponse,
+  value: unknown,
+  status = 200,
+): void {
+  const body = JSON.stringify(value);
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+async function requestBody(req: http.IncomingMessage): Promise<string> {
+  let body = "";
+  for await (const chunk of req) body += chunk.toString();
+  return body;
+}
+
+function syncClientError(
+  code: ClientErrorCode,
+  fn: () => unknown,
+  forbidden: string[] = [],
+): MemoriClientError {
+  try {
+    fn();
+  } catch (error) {
+    if (!(error instanceof MemoriClientError))
+      throw new Error("expected a typed client error");
+    assert.eq(error.code, code);
+    for (const text of forbidden)
+      assert.ok(
+        !error.message.includes(text),
+        "sanitized error leaked forbidden text",
+      );
+    return error;
+  }
+  throw new Error(`expected client error ${code}`);
+}
+
+async function asyncClientError(
+  code: ClientErrorCode,
+  fn: () => Promise<unknown>,
+  forbidden: string[] = [],
+): Promise<MemoriClientError> {
+  try {
+    await fn();
+  } catch (error) {
+    if (!(error instanceof MemoriClientError))
+      throw new Error("expected a typed client error");
+    assert.eq(error.code, code);
+    for (const text of forbidden)
+      assert.ok(
+        !error.message.includes(text),
+        "sanitized error leaked forbidden text",
+      );
+    return error;
+  }
+  throw new Error(`expected client error ${code}`);
+}
+
+describe(
+  "api-client: loopback and credential boundary",
+  () => {
+    it("accepts exact loopback URL forms and rejects unsafe shapes without echoing them", () => {
+      for (const url of [
+        "http://127.0.0.1:8787",
+        "http://localhost:8787/",
+        "http://[::1]:8787",
+        "https://localhost",
+      ])
+        assertLoopbackBaseUrl(url);
+
+      const rejected: Array<[string, ClientErrorCode]> = [
+        ["http://0.0.0.0:8787", "non_loopback_base"],
+        ["http://192.0.2.44:8787", "non_loopback_base"],
+        ["http://[2001:db8::1]:8787", "non_loopback_base"],
+        ["http://localhost.attacker.invalid:8787", "non_loopback_base"],
+        ["ftp://localhost:8787", "invalid_base_url"],
+        ["http://user:password@localhost:8787", "invalid_base_url"],
+        ["http://localhost:8787/path", "invalid_base_url"],
+        ["http://localhost:8787/?query=secret", "invalid_base_url"],
+        ["http://localhost:8787/#secret", "invalid_base_url"],
+        ["http://2130706433:8787", "invalid_base_url"],
+        [" http://localhost:8787", "invalid_base_url"],
+      ];
+      for (const [url, code] of rejected)
+        syncClientError(code, () => assertLoopbackBaseUrl(url), [
+          url,
+          "password",
+          "secret",
+        ]);
+    });
+
+    it("loads only secure regular credential files and sanitizes every failure", () => {
+      const root = fs.mkdtempSync(
+        path.join(os.tmpdir(), "memori-client-token-"),
+      );
+      try {
+        const secure = path.join(root, "secure-token");
+        fs.writeFileSync(secure, TOKEN, { mode: 0o600 });
+        fs.chmodSync(secure, 0o600);
+        const client = new LoopbackDaemonClient({
+          baseUrl: "http://127.0.0.1:8787",
+          tokenFile: secure,
+        });
+        assert.eq(client.loopback, true);
+
+        syncClientError(
+          "missing_token_file",
+          () =>
+            new LoopbackDaemonClient({
+              baseUrl: "http://127.0.0.1:8787",
+              tokenFile: "",
+            }),
+        );
+        const missing = path.join(root, "missing-secret-path");
+        syncClientError(
+          "token_file_unreadable",
+          () =>
+            new LoopbackDaemonClient({
+              baseUrl: "http://127.0.0.1:8787",
+              tokenFile: missing,
+            }),
+          [root, missing],
+        );
+
+        const link = path.join(root, "token-link");
+        fs.symlinkSync(secure, link);
+        syncClientError(
+          "token_file_symlink",
+          () =>
+            new LoopbackDaemonClient({
+              baseUrl: "http://127.0.0.1:8787",
+              tokenFile: link,
+            }),
+          [root, link],
+        );
+        syncClientError(
+          "token_file_not_regular",
+          () =>
+            new LoopbackDaemonClient({
+              baseUrl: "http://127.0.0.1:8787",
+              tokenFile: root,
+            }),
+          [root],
+        );
+
+        const large = path.join(root, "large-token");
+        fs.writeFileSync(large, "x".repeat(MAX_TOKEN_FILE_BYTES + 1), {
+          mode: 0o600,
+        });
+        syncClientError(
+          "token_file_too_large",
+          () =>
+            new LoopbackDaemonClient({
+              baseUrl: "http://127.0.0.1:8787",
+              tokenFile: large,
+            }),
+          [root, large],
+        );
+
+        if (process.platform !== "win32") {
+          const openMode = path.join(root, "open-mode-token");
+          fs.writeFileSync(openMode, TOKEN, { mode: 0o600 });
+          fs.chmodSync(openMode, 0o644);
+          syncClientError(
+            "token_file_insecure_mode",
+            () =>
+              new LoopbackDaemonClient({
+                baseUrl: "http://127.0.0.1:8787",
+                tokenFile: openMode,
+              }),
+            [root, openMode],
+          );
+        }
+
+        const short = path.join(root, "short-token");
+        fs.writeFileSync(short, "short", { mode: 0o600 });
+        syncClientError(
+          "short_token",
+          () =>
+            new LoopbackDaemonClient({
+              baseUrl: "http://127.0.0.1:8787",
+              tokenFile: short,
+            }),
+          [root, short],
+        );
+
+        const control = path.join(root, "control-token");
+        fs.writeFileSync(control, `${TOKEN}\n`, { mode: 0o600 });
+        syncClientError(
+          "invalid_token",
+          () =>
+            new LoopbackDaemonClient({
+              baseUrl: "http://127.0.0.1:8787",
+              tokenFile: control,
+            }),
+          [root, control, TOKEN],
+        );
+
+        const invalidUtf8 = path.join(root, "invalid-utf8-token");
+        fs.writeFileSync(invalidUtf8, Buffer.alloc(20, 0xff), { mode: 0o600 });
+        syncClientError(
+          "invalid_token",
+          () =>
+            new LoopbackDaemonClient({
+              baseUrl: "http://127.0.0.1:8787",
+              tokenFile: invalidUtf8,
+            }),
+          [root, invalidUtf8],
+        );
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  },
+  ["unit", "security"],
+);
+
+describe(
+  "api-client: isolated loopback HTTP behavior",
+  () => {
+    it("ignores legacy raw-token environment input in production adapters", async () => {
+      const env = {
+        MEMORI_DAEMON_URL: "http://127.0.0.1:8787",
+        MEMORI_TOKEN: TOKEN,
+      } as NodeJS.ProcessEnv;
+
+      syncClientError("missing_token_file", () => mcpClientFromEnv(env), [
+        TOKEN,
+      ]);
+
+      let diagnostic = "";
+      const result = await runCli(["search", "query"], {
+        env,
+        out: () => undefined,
+        err: (text) => {
+          diagnostic += text;
+        },
+      });
+      assert.eq(result.code, 1);
+      assert.eq(
+        result.err,
+        "client[missing_token_file]: credential file setting is required",
+      );
+      assert.ok(
+        !diagnostic.includes(TOKEN),
+        "legacy raw credential is never exposed",
+      );
+    });
+
+    it("connects through IPv4, localhost, and IPv6 loopback when bindable", async () => {
+      for (const host of ["127.0.0.1", "localhost"]) {
+        const server = await startServer(host, (_req, res) =>
+          sendJson(res, {
+            ok: true,
+            provider: host,
+            vaultState: "available",
+            version: "test",
+            loopback: true,
+          }),
+        );
+        try {
+          const client = new LoopbackDaemonClient({
+            baseUrl: server.baseUrl,
+            testOnlyToken: TOKEN,
+          });
+          assert.eq((await client.health()).ok, true);
+        } finally {
+          await server.close();
+        }
+      }
+
+      let ipv6: RunningServer;
+      try {
+        ipv6 = await startServer("::1", (_req, res) =>
+          sendJson(res, {
+            ok: true,
+            provider: "ipv6",
+            vaultState: "available",
+            version: "test",
+            loopback: true,
+          }),
+        );
+      } catch (error) {
+        const code = isNodeError(error) ? error.code : undefined;
+        if (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT") return;
+        throw error;
+      }
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: ipv6.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        assert.eq((await client.health()).provider, "ipv6");
+      } finally {
+        await ipv6.close();
+      }
+    });
+
+    it("uses one bearer identity and exact canonical methods without request identity", async () => {
+      const calls: Array<{
+        method: string;
+        route: string;
+        authorization?: string;
+        body?: unknown;
+      }> = [];
+      const server = await startServer("127.0.0.1", async (req, res) => {
+        const rawBody = await requestBody(req);
+        calls.push({
+          method: req.method ?? "",
+          route: req.url ?? "",
+          authorization: req.headers.authorization,
+          body: rawBody === "" ? undefined : JSON.parse(rawBody),
+        });
+        if (req.url === "/v1/receipts") sendJson(res, []);
+        else sendJson(res, {});
+      });
+      try {
+        const root = fs.mkdtempSync(
+          path.join(os.tmpdir(), "memori-client-bearer-"),
+        );
+        try {
+          const tokenFile = path.join(root, "credential");
+          fs.writeFileSync(tokenFile, TOKEN, { mode: 0o600 });
+          fs.chmodSync(tokenFile, 0o600);
+          const client = new LoopbackDaemonClient({
+            baseUrl: server.baseUrl,
+            tokenFile,
+          });
+          const signal = new AbortController().signal;
+          await client.health({ signal });
+          await client.search({ query: "q" }, { signal });
+          await client.contextPreview(
+            {
+              query: "q",
+              includeActiveHandoff: true,
+            },
+            { signal },
+          );
+          await client.proposeMemory({ canonicalText: "proposal" }, { signal });
+          await client.readHandoff({ projectId: "p" }, { signal });
+          await client.ownerStatus({ signal });
+          await client.ownerVerify({ signal });
+          await client.ownerRebuild({ signal });
+          await client.ownerReceipts({ signal });
+          await client.ownerCreateAssistantProfile(
+            {
+              assistantId: "a",
+              displayName: "A",
+              sensitivityCeiling: "normal",
+            },
+            { signal },
+          );
+        } finally {
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+      } finally {
+        await server.close();
+      }
+
+      assert.eq(
+        calls.map((call) => `${call.method} ${call.route}`),
+        [
+          "GET /health",
+          "POST /v1/search",
+          "POST /v1/preview",
+          "POST /v1/propose",
+          "POST /v1/handoff/read",
+          "GET /status",
+          "POST /v1/verify",
+          "POST /v1/rebuild",
+          "GET /v1/receipts",
+          "POST /v1/admin/policy",
+        ],
+      );
+      assert.eq(
+        calls[2]?.body,
+        {
+          query: "q",
+          includeActiveHandoff: true,
+        },
+        "the API client carries the canonical active-handoff preview flag",
+      );
+      for (const call of calls) {
+        assert.eq(call.authorization, `Bearer ${TOKEN}`);
+        if (call.body !== undefined) {
+          const body = call.body as Record<string, unknown>;
+          assert.ok(
+            !("assistantId" in body) || call.route === "/v1/admin/policy",
+            "caller identity is never injected into access requests",
+          );
+          assert.ok(
+            !("role" in body) && !("token" in body),
+            "credential metadata is never serialized",
+          );
+        }
+      }
+    });
+
+    it("distinguishes timeout, Node TimeoutError signals, caller abort, and lifetime abort", async () => {
+      let requests = 0;
+      const server = await startServer("127.0.0.1", (req) => {
+        requests++;
+        req.resume();
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+          timeoutMs: 500,
+        });
+        await asyncClientError("timeout", () =>
+          client.health({ timeoutMs: 15 }),
+        );
+        await asyncClientError("timeout", () =>
+          client.health({
+            signal: AbortSignal.timeout(15),
+            timeoutMs: 500,
+          }),
+        );
+
+        const caller = new AbortController();
+        const abortTimer = setTimeout(() => caller.abort(), 15);
+        try {
+          await asyncClientError("aborted", () =>
+            client.health({
+              signal: caller.signal,
+              timeoutMs: 500,
+            }),
+          );
+        } finally {
+          clearTimeout(abortTimer);
+        }
+
+        const lifetime = new AbortController();
+        lifetime.abort();
+        const stopped = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+          signal: lifetime.signal,
+        });
+        await asyncClientError("aborted", () => stopped.ownerStatus());
+        assert.eq(requests, 3, "pre-aborted lifetime signal makes no request");
+      } finally {
+        await server.close();
+      }
+    });
+
+    it("decodes split multibyte UTF-8 with one streaming decoder", async () => {
+      const server = await startServer("127.0.0.1", (_req, res) => {
+        const body = Buffer.from(
+          JSON.stringify({
+            ok: true,
+            provider: "split-🙂-utf8",
+            vaultState: "available",
+            version: "test",
+            loopback: true,
+          }),
+        );
+        const emoji = Buffer.from("🙂");
+        const start = body.indexOf(emoji);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write(body.subarray(0, start + 1));
+        setImmediate(() => res.end(body.subarray(start + 1)));
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        assert.eq((await client.health()).provider, "split-🙂-utf8");
+      } finally {
+        await server.close();
+      }
+    });
+
+    it("enforces response caps from Content-Length and while streaming", async () => {
+      let request = 0;
+      const server = await startServer("127.0.0.1", (_req, res) => {
+        request++;
+        if (request === 1) {
+          res.writeHead(200, {
+            "content-type": "application/json",
+            "content-length": "1024",
+          });
+          res.end("{}");
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write(`{"data":"${"x".repeat(80)}`);
+        res.end('"}');
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+          maxResponseBytes: 64,
+        });
+        await asyncClientError("response_too_large", () => client.health());
+        await asyncClientError("response_too_large", () => client.search({}));
+        assert.eq(request, 2);
+      } finally {
+        await server.close();
+      }
+    });
+
+    it("rejects malformed encoding, JSON, and non-object envelopes without content leaks", async () => {
+      let request = 0;
+      const server = await startServer("127.0.0.1", (_req, res) => {
+        request++;
+        if (request === 1) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            Buffer.from([
+              0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d,
+            ]),
+          );
+        } else if (request === 2) {
+          res.end("not-json");
+        } else if (request === 3) {
+          sendJson(res, []);
+        } else if (request === 4) {
+          sendJson(res, SERVER_SECRET, 500);
+        } else {
+          sendJson(
+            res,
+            { error: { code: "secret", message: SERVER_SECRET } },
+            500,
+          );
+        }
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        await asyncClientError("malformed_utf8", () => client.health(), [
+          SERVER_SECRET,
+        ]);
+        await asyncClientError("malformed_json", () => client.health(), [
+          "not-json",
+        ]);
+        await asyncClientError("invalid_response", () => client.health());
+        await asyncClientError("invalid_response", () => client.health(), [
+          SERVER_SECRET,
+        ]);
+        await asyncClientError("http_error", () => client.health(), [
+          SERVER_SECRET,
+        ]);
+      } finally {
+        await server.close();
+      }
+    });
+
+    it("sanitizes network failure details", async () => {
+      const server = await startServer("127.0.0.1", (_req, res) =>
+        sendJson(res, {}),
+      );
+      const baseUrl = server.baseUrl;
+      await server.close();
+      const client = new LoopbackDaemonClient({
+        baseUrl,
+        testOnlyToken: TOKEN,
+        timeoutMs: 200,
+      });
+      await asyncClientError("http_error", () => client.health(), [
+        baseUrl,
+        TOKEN,
+      ]);
+    });
+
+    it("rejects 302, 307, and 308 without following or resending private bodies", async () => {
+      let targetRequests = 0;
+      const target = await startServer("127.0.0.1", (_req, res) => {
+        targetRequests++;
+        sendJson(res, { reached: true });
+      });
+      try {
+        let redirectRequests = 0;
+        const receivedBodies: string[] = [];
+        const statuses = [302, 307, 308] as const;
+        const hostileLocation = `${target.baseUrl}/redirect-target?token=${TOKEN}&memory=${SERVER_SECRET}`;
+        const redirector = await startServer("127.0.0.1", async (req, res) => {
+          receivedBodies.push(await requestBody(req));
+          const status = statuses[redirectRequests];
+          redirectRequests++;
+          if (status === undefined)
+            throw new Error("unexpected redirect request");
+          res.writeHead(status, {
+            location: hostileLocation,
+            "content-type": "text/plain; charset=utf-8",
+          });
+          res.end(`${SERVER_SECRET}:${TOKEN}`);
+        });
+        try {
+          const client = new LoopbackDaemonClient({
+            baseUrl: redirector.baseUrl,
+            testOnlyToken: TOKEN,
+          });
+          const privateProposal = "PRIVATE_PROPOSAL_CONTENT";
+          const forbidden = [
+            hostileLocation,
+            target.baseUrl,
+            SERVER_SECRET,
+            TOKEN,
+            privateProposal,
+          ];
+
+          await asyncClientError(
+            "redirect_rejected",
+            () => client.health(),
+            forbidden,
+          );
+          await asyncClientError(
+            "redirect_rejected",
+            () => client.proposeMemory({ canonicalText: privateProposal }),
+            forbidden,
+          );
+          await asyncClientError(
+            "redirect_rejected",
+            () => client.proposeMemory({ canonicalText: privateProposal }),
+            forbidden,
+          );
+
+          assert.eq(redirectRequests, 3);
+          assert.eq(
+            targetRequests,
+            0,
+            "no redirect target receives any request",
+          );
+          assert.eq(receivedBodies[0], "");
+          assert.eq(receivedBodies.slice(1), [
+            JSON.stringify({ canonicalText: privateProposal }),
+            JSON.stringify({ canonicalText: privateProposal }),
+          ]);
+        } finally {
+          await redirector.close();
+        }
+      } finally {
+        await target.close();
+      }
+    });
+
+    it("makes a single attempt for proposal mutations and sanitizes server errors", async () => {
+      let requests = 0;
+      const server = await startServer("127.0.0.1", async (req, res) => {
+        requests++;
+        const body = await requestBody(req);
+        assert.ok(body.includes("proposal-text"));
+        sendJson(
+          res,
+          { error: { code: "secret", message: SERVER_SECRET } },
+          503,
+        );
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        await asyncClientError(
+          "http_error",
+          () =>
+            client.proposeMemory({
+              canonicalText: "proposal-text",
+            }),
+          [SERVER_SECRET],
+        );
+        assert.eq(requests, 1, "proposal mutation is never retried");
+      } finally {
+        await server.close();
+      }
+    });
+  },
+  ["integration", "security"],
+);
+
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error;
+}

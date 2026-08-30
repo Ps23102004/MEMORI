@@ -1,4 +1,3 @@
-
 export * from "./persist.ts";
 export * from "./manifest.ts";
 export * from "./index-projection.ts";

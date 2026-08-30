@@ -1,29 +1,44 @@
-
 # MEMORI — Privacy
 
-## What is stored
-Local vault at user-chosen path (supports spaces, Unicode, external drives).
-Markdown + JSON/JSONL canonical records; SQLite as a disposable projection.
-Secret values are **never** stored — only `SecretRef` metadata with
-`valuePresent: false`.
+## Stored locally
 
-## What leaves the device
-**Nothing by default.** No outbound request is required for startup, search,
-review, policy, handoff, backup, or export. Network access is centralized in a
-client layer; in local-only mode non-loopback destinations are refused. The
-Privacy Center shows current network mode.
+The daemon uses a user-selected local vault. Canonical records, policy, handoffs,
+proposals, audit events/receipts, tombstones, credential files, and a disposable
+lexical projection are stored there. Memory-record secret values are rejected rather
+than persisted; authentication bearer credentials are necessarily stored in private
+token files and must be protected as secrets.
 
-## Optional local model
-Ollama (P1) is loopback-only, discovered dynamically, never auto-pulled. A
-missing/stopped Ollama degrades to deterministic mode. No data is sent to a
-suspected secret for classification.
+The current vault is not encrypted by MEMORI. A process running as the same OS user
+with unrestricted filesystem access can bypass MEMORI policy and read its files.
 
-## Logs
-Application logs exclude raw memory content by default. MCP protocol output →
-stdout; MCP diagnostics → stderr.
+## Network boundary
 
-## Backups & revocation
-Backups are deterministic and local; restore verifies vault ID, checksums,
-schema, and applies tombstones. **Revocation limitation:** revocation prevents
-future MEMORI retrieval but cannot erase copies already copied by another
-assistant or stored in a user-managed backup or SSD wear-leveling.
+The shipped daemon, API client, CLI, and MCP adapter use exact loopback HTTP only.
+Normal operation and the built-artifact E2E smoke make no external request. The MCP
+process communicates with its host over stdio and with the daemon over loopback.
+There is no telemetry, hosted account, remote database, or required model in the
+current implementation.
+
+Optional Ollama support and a browser Privacy Center are design intentions, not
+implemented Phase 5A features. No claim is made about data handling by future model,
+browser, plugin, or third-party integrations.
+
+## Logs and errors
+
+MCP stdout is reserved for official protocol frames. MCP and daemon lifecycle
+diagnostics use stderr and are fixed/sanitized. Client, HTTP, auth, loader, CLI, and
+MCP errors are designed not to include raw memory text, tokens, authorization headers,
+attacker URLs, absolute vault/token paths, raw selectors, stacks, or server error
+bodies. Owner-only receipts may retain bounded denied identifiers and hashed query or
+selector evidence; assistant summaries do not.
+
+## Revocation, deletion, and backups
+
+Credential rotation and policy revocation prevent future successful access through a
+freshly authenticated MEMORI request. They cannot erase information already copied by
+an authorized recipient or another local process.
+
+Tombstone non-resurrection is tested at the core seam, but complete deletion through
+all daemon, retrieval, handoff, export, cache, and future backup paths is not yet
+proven. Backup/restore is not implemented. Physical flash erasure, user-managed copies,
+and deletion from third-party logs are outside MEMORI's control.
