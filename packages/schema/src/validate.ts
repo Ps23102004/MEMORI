@@ -1,4 +1,12 @@
-import { SENSITIVITY_RANK, type Sensitivity } from "./types.ts";
+import { contentHashOf } from "./hashing.ts";
+import {
+  SENSITIVITY_RANK,
+  type AssistantPolicyV1,
+  type MemoryRecordV1,
+  type MemoryType,
+  type Sensitivity,
+  type VaultManifest,
+} from "./types.ts";
 
 export class SchemaError extends Error {
   readonly path: string;
@@ -9,7 +17,10 @@ export class SchemaError extends Error {
   }
 }
 
-const TYPES = [
+export const MAX_MEMORY_RECORD_BYTES = 512 * 1024;
+export const MAX_ASSISTANT_POLICY_BYTES = 256 * 1024;
+
+const MEMORY_TYPES = [
   "identity",
   "preference",
   "boundary",
@@ -22,22 +33,27 @@ const TYPES = [
   "temporary",
   "handoff",
   "reference",
-];
-const STATUSES = [
+] as const;
+const MEMORY_STATUSES = [
   "proposed",
   "active",
   "disputed",
   "superseded",
   "expired",
   "deleted",
-];
-const SENSITIVITIES = ["normal", "personal", "private", "highly_sensitive"];
-const VERIFICATION = [
+] as const;
+const SENSITIVITIES = [
+  "normal",
+  "personal",
+  "private",
+  "highly_sensitive",
+] as const;
+const VERIFICATION_STATES = [
   "user_confirmed",
   "assistant_proposed",
   "imported",
   "inferred",
-];
+] as const;
 const SCOPE_KINDS = [
   "global",
   "workspace",
@@ -45,71 +61,585 @@ const SCOPE_KINDS = [
   "person",
   "organization",
   "topic",
-];
-const CREATEDBY = ["user", "assistant_proposal", "import", "migration"];
+] as const;
+const CREATED_BY = [
+  "user",
+  "assistant_proposal",
+  "import",
+  "migration",
+] as const;
+const PROVENANCE_SOURCES = [
+  "manual",
+  "assistant",
+  "import",
+  "file",
+  "migration",
+] as const;
 
-function isFinite01(x: unknown, p: string): number {
-  if (typeof x !== "number" || !Number.isFinite(x) || x < 0 || x > 1) {
-    throw new SchemaError(p, "must be a finite number in [0,1]");
+const MEMORY_ROOT_KEYS = [
+  "schemaVersion",
+  "id",
+  "vaultId",
+  "title",
+  "canonicalText",
+  "type",
+  "status",
+  "scope",
+  "tags",
+  "sensitivity",
+  "sensitivityReasons",
+  "importance",
+  "confidence",
+  "verification",
+  "provenance",
+  "validity",
+  "sharing",
+  "relations",
+  "contentHash",
+  "version",
+  "createdAt",
+  "updatedAt",
+  "createdBy",
+] as const;
+const POLICY_ROOT_REQUIRED = [
+  "schemaVersion",
+  "policyId",
+  "version",
+  "assistantId",
+  "displayName",
+  "enabled",
+  "defaultDecision",
+  "allowedScopes",
+  "deniedScopes",
+  "allowedMemoryTypes",
+  "deniedMemoryTypes",
+  "sensitivityCeiling",
+  "allowedPurposes",
+  "deniedPurposes",
+  "maxItems",
+  "tokenBudget",
+  "requirePreview",
+  "writeMode",
+  "createdAt",
+  "updatedAt",
+] as const;
+const POLICY_ROOT_OPTIONAL = ["defaultProjectId", "expiresAt"] as const;
+const VALIDITY_KEYS = [
+  "validFrom",
+  "validTo",
+  "expiresAt",
+  "lastReviewedAt",
+  "reviewAfter",
+] as const;
+const RELATION_KEYS = [
+  "supersedes",
+  "supersededBy",
+  "contradicts",
+  "duplicates",
+  "derivedFrom",
+  "related",
+] as const;
+const SAFE_RESOURCE_ID = /^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/;
+const CANONICAL_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const LOWER_HEX_64 = /^[0-9a-f]{64}$/;
+const RESERVED_NAMES = new Set([
+  "con",
+  "prn",
+  "aux",
+  "nul",
+  "clock$",
+  "owner",
+  "root",
+  "admin",
+  "administrator",
+  "system",
+]);
+
+type JsonObject = Record<string, unknown>;
+
+function objectAt(value: unknown, field: string): JsonObject {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    throw new SchemaError(field, "must be an object");
+  try {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null)
+      throw new SchemaError(field, "must be a plain data object");
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key !== "string")
+        throw new SchemaError(field, "must not contain symbol fields");
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (
+        descriptor === undefined ||
+        !descriptor.enumerable ||
+        "get" in descriptor ||
+        "set" in descriptor
+      )
+        throw new SchemaError(field, "must contain only data fields");
+    }
+  } catch (error) {
+    if (error instanceof SchemaError) throw error;
+    throw new SchemaError(field, "must be a plain data object");
   }
-  return x;
+  return value as JsonObject;
 }
 
-function member(x: unknown, set: string[], p: string): string {
-  if (typeof x !== "string" || !set.includes(x)) {
-    throw new SchemaError(p, `must be one of ${set.join(", ")}`);
+function exactKeys(
+  value: JsonObject,
+  required: readonly string[],
+  optional: readonly string[],
+  field: string,
+): void {
+  const allowed = new Set([...required, ...optional]);
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key))
+      throw new SchemaError(field, "contains an unknown field");
   }
-  return x;
+  for (const key of required) {
+    if (!Object.hasOwn(value, key))
+      throw new SchemaError(field, "is missing a required field");
+  }
 }
 
-// Structural validation that throws SchemaError on any violation.
-export function validateMemoryRecord(rec: unknown): void {
-  const r = rec as Record<string, unknown>;
-  if (r.schemaVersion !== 1)
-    throw new SchemaError("schemaVersion", "must be 1");
-  if (typeof r.id !== "string" || r.id.trim() === "")
-    throw new SchemaError("id", "must be a non-empty string");
-  if (typeof r.vaultId !== "string" || r.vaultId.trim() === "")
-    throw new SchemaError("vaultId", "must be a non-empty string");
-  if (typeof r.title !== "string")
-    throw new SchemaError("title", "must be a string");
-  if (typeof r.canonicalText !== "string")
-    throw new SchemaError("canonicalText", "must be a string");
-  member(r.type, TYPES, "type");
-  member(r.status, STATUSES, "status");
-  const scope = r.scope as Record<string, unknown>;
-  if (!scope || typeof scope !== "object")
-    throw new SchemaError("scope", "must be an object");
-  member(scope.kind, SCOPE_KINDS, "scope.kind");
-  if (!Array.isArray(r.tags) || !r.tags.every((t) => typeof t === "string"))
-    throw new SchemaError("tags", "must be string[]");
-  member(r.sensitivity, SENSITIVITIES, "sensitivity");
-  if (!Array.isArray(r.sensitivityReasons))
-    throw new SchemaError("sensitivityReasons", "must be an array");
-  isFinite01(r.importance, "importance");
-  isFinite01(r.confidence, "confidence");
-  member(r.verification, VERIFICATION, "verification");
-  if (!Array.isArray(r.provenance))
-    throw new SchemaError("provenance", "must be an array");
-  if (typeof r.version !== "number" || r.version < 1)
-    throw new SchemaError("version", "must be a positive integer");
-  if (typeof r.createdAt !== "string")
-    throw new SchemaError("createdAt", "must be ISO string");
-  if (typeof r.updatedAt !== "string")
-    throw new SchemaError("updatedAt", "must be ISO string");
-  member(r.createdBy, CREATEDBY, "createdBy");
+function hasUnpairedSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
 
-  // Imported/inferred records must be at least "private" until reviewed.
-  const v = r.verification;
+function boundedText(
+  value: unknown,
+  field: string,
+  maxBytes: number,
+  allowEmpty = true,
+): string {
   if (
-    (v === "imported" || v === "inferred") &&
-    SENSITIVITY_RANK[r.sensitivity as Sensitivity] < SENSITIVITY_RANK.private
-  ) {
+    typeof value !== "string" ||
+    (!allowEmpty && value.length === 0) ||
+    value.includes("\0") ||
+    hasUnpairedSurrogate(value) ||
+    Buffer.byteLength(value, "utf8") > maxBytes
+  )
+    throw new SchemaError(field, "must be bounded UTF-8 text");
+  return value;
+}
+
+function safeResourceId(value: unknown, field: string, max = 128): string {
+  const id = boundedText(value, field, max, false);
+  const lower = id.toLowerCase();
+  if (
+    !SAFE_RESOURCE_ID.test(id) ||
+    RESERVED_NAMES.has(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower) ||
+    lower.startsWith("tmp") ||
+    lower.startsWith("temp") ||
+    lower.endsWith("tmp") ||
+    lower.endsWith("temp")
+  )
+    throw new SchemaError(field, "must be a safe resource identifier");
+  return id;
+}
+
+function canonicalIso(value: unknown, field: string): string {
+  const iso = boundedText(value, field, 32, false);
+  const milliseconds = Date.parse(iso);
+  if (
+    !CANONICAL_ISO.test(iso) ||
+    !Number.isFinite(milliseconds) ||
+    new Date(milliseconds).toISOString() !== iso
+  )
+    throw new SchemaError(field, "must be a canonical finite ISO timestamp");
+  return iso;
+}
+
+function finiteUnit(value: unknown, field: string): void {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > 1
+  )
+    throw new SchemaError(field, "must be a finite number in [0,1]");
+}
+
+function positiveInteger(value: unknown, field: string, max: number): void {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > max
+  )
+    throw new SchemaError(field, "must be a bounded positive integer");
+}
+
+function nonNegativeInteger(value: unknown, field: string, max: number): void {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > max
+  )
+    throw new SchemaError(field, "must be a bounded non-negative integer");
+}
+
+function member(
+  value: unknown,
+  values: readonly string[],
+  field: string,
+): string {
+  if (typeof value !== "string" || !values.includes(value))
+    throw new SchemaError(field, "must be a known enum value");
+  return value;
+}
+
+function arrayAt(value: unknown, field: string, max: number): unknown[] {
+  if (!Array.isArray(value))
+    throw new SchemaError(field, "must be a bounded array");
+  try {
+    if (
+      Object.getPrototypeOf(value) !== Array.prototype ||
+      !Number.isSafeInteger(value.length) ||
+      value.length > max
+    )
+      throw new SchemaError(field, "must be a bounded data array");
+    const keys = Reflect.ownKeys(value);
+    if (keys.length !== value.length + 1)
+      throw new SchemaError(field, "must be a dense data array");
+    for (const key of keys) {
+      if (key === "length") continue;
+      if (
+        typeof key !== "string" ||
+        !/^(?:0|[1-9]\d*)$/.test(key) ||
+        Number(key) >= value.length
+      )
+        throw new SchemaError(field, "must not contain extra array fields");
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (
+        descriptor === undefined ||
+        !descriptor.enumerable ||
+        "get" in descriptor ||
+        "set" in descriptor
+      )
+        throw new SchemaError(field, "must contain only array data fields");
+    }
+  } catch (error) {
+    if (error instanceof SchemaError) throw error;
+    throw new SchemaError(field, "must be a bounded data array");
+  }
+  return value;
+}
+
+function textArray(
+  value: unknown,
+  field: string,
+  maxItems: number,
+  maxBytes: number,
+): void {
+  const seen = new Set<string>();
+  for (const [index, item] of arrayAt(value, field, maxItems).entries()) {
+    const text = boundedText(item, `${field}[${index}]`, maxBytes, false);
+    if (seen.has(text))
+      throw new SchemaError(field, "must not contain duplicate values");
+    seen.add(text);
+  }
+}
+
+function resourceIdArray(
+  value: unknown,
+  field: string,
+  maxItems: number,
+): void {
+  const seen = new Set<string>();
+  for (const [index, item] of arrayAt(value, field, maxItems).entries()) {
+    const id = safeResourceId(item, `${field}[${index}]`);
+    if (seen.has(id))
+      throw new SchemaError(field, "must not contain duplicate identifiers");
+    seen.add(id);
+  }
+}
+
+function optionalCanonicalIso(
+  root: JsonObject,
+  key: string,
+  field: string,
+): void {
+  if (Object.hasOwn(root, key)) canonicalIso(root[key], field);
+}
+
+function validateScope(value: unknown, field: string): void {
+  const scope = objectAt(value, field);
+  exactKeys(scope, ["kind"], ["id", "label"], field);
+  const kind = member(scope.kind, SCOPE_KINDS, `${field}.kind`);
+  const hasId = Object.hasOwn(scope, "id");
+  if (kind === "global" && hasId)
+    throw new SchemaError(`${field}.id`, "must be absent for global scope");
+  if (kind !== "global" && !hasId)
+    throw new SchemaError(`${field}.id`, "is required for non-global scope");
+  if (hasId) safeResourceId(scope.id, `${field}.id`, 128);
+  if (Object.hasOwn(scope, "label"))
+    boundedText(scope.label, `${field}.label`, 256, false);
+}
+
+function validateProvenance(value: unknown): void {
+  for (const [index, entry] of arrayAt(value, "provenance", 256).entries()) {
+    const field = `provenance[${index}]`;
+    const provenance = objectAt(entry, field);
+    exactKeys(
+      provenance,
+      ["sourceType", "observedAt"],
+      [
+        "assistantId",
+        "sessionId",
+        "conversationId",
+        "sourcePath",
+        "sourceExcerpt",
+        "sourceHash",
+      ],
+      field,
+    );
+    member(provenance.sourceType, PROVENANCE_SOURCES, `${field}.sourceType`);
+    canonicalIso(provenance.observedAt, `${field}.observedAt`);
+    for (const key of ["assistantId", "sessionId", "conversationId"] as const) {
+      if (Object.hasOwn(provenance, key))
+        safeResourceId(provenance[key], `${field}.${key}`, 256);
+    }
+    if (Object.hasOwn(provenance, "sourcePath"))
+      boundedText(provenance.sourcePath, `${field}.sourcePath`, 4096, false);
+    if (Object.hasOwn(provenance, "sourceExcerpt"))
+      boundedText(provenance.sourceExcerpt, `${field}.sourceExcerpt`, 8000);
+    if (
+      Object.hasOwn(provenance, "sourceHash") &&
+      (typeof provenance.sourceHash !== "string" ||
+        !LOWER_HEX_64.test(provenance.sourceHash))
+    )
+      throw new SchemaError(`${field}.sourceHash`, "must be lowercase SHA-256");
+  }
+}
+
+function validateValidity(value: unknown): void {
+  const validity = objectAt(value, "validity");
+  exactKeys(validity, [], VALIDITY_KEYS, "validity");
+  for (const key of VALIDITY_KEYS)
+    optionalCanonicalIso(validity, key, `validity.${key}`);
+}
+
+function validateSharing(value: unknown): void {
+  const sharing = objectAt(value, "sharing");
+  exactKeys(
+    sharing,
+    [
+      "defaultDecision",
+      "allowedAssistantIds",
+      "deniedAssistantIds",
+      "allowedPurposes",
+      "deniedPurposes",
+      "allowedProjectIds",
+    ],
+    [],
+    "sharing",
+  );
+  member(sharing.defaultDecision, ["deny", "allow"], "sharing.defaultDecision");
+  resourceIdArray(
+    sharing.allowedAssistantIds,
+    "sharing.allowedAssistantIds",
+    1024,
+  );
+  resourceIdArray(
+    sharing.deniedAssistantIds,
+    "sharing.deniedAssistantIds",
+    1024,
+  );
+  textArray(sharing.allowedPurposes, "sharing.allowedPurposes", 1024, 256);
+  textArray(sharing.deniedPurposes, "sharing.deniedPurposes", 1024, 256);
+  resourceIdArray(sharing.allowedProjectIds, "sharing.allowedProjectIds", 1024);
+}
+
+function validateRelations(value: unknown): void {
+  const relations = objectAt(value, "relations");
+  exactKeys(relations, RELATION_KEYS, [], "relations");
+  for (const key of RELATION_KEYS)
+    resourceIdArray(relations[key], `relations.${key}`, 4096);
+}
+
+/** Strict exact structural validation for the persisted MemoryRecordV1 DTO. */
+export function validateMemoryRecord(
+  value: unknown,
+): asserts value is MemoryRecordV1 {
+  const record = objectAt(value, "record");
+  exactKeys(record, MEMORY_ROOT_KEYS, [], "record");
+  if (record.schemaVersion !== 1)
+    throw new SchemaError("schemaVersion", "must be 1");
+  safeResourceId(record.id, "id");
+  safeResourceId(record.vaultId, "vaultId");
+  boundedText(record.title, "title", 512, false);
+  boundedText(record.canonicalText, "canonicalText", 32_000, false);
+  member(record.type, MEMORY_TYPES, "type");
+  member(record.status, MEMORY_STATUSES, "status");
+  validateScope(record.scope, "scope");
+  textArray(record.tags, "tags", 256, 128);
+  member(record.sensitivity, SENSITIVITIES, "sensitivity");
+  textArray(record.sensitivityReasons, "sensitivityReasons", 64, 256);
+  finiteUnit(record.importance, "importance");
+  finiteUnit(record.confidence, "confidence");
+  member(record.verification, VERIFICATION_STATES, "verification");
+  validateProvenance(record.provenance);
+  validateValidity(record.validity);
+  validateSharing(record.sharing);
+  validateRelations(record.relations);
+  if (
+    typeof record.contentHash !== "string" ||
+    !LOWER_HEX_64.test(record.contentHash)
+  )
+    throw new SchemaError("contentHash", "must be lowercase SHA-256");
+  positiveInteger(record.version, "version", 2_147_483_647);
+  canonicalIso(record.createdAt, "createdAt");
+  canonicalIso(record.updatedAt, "updatedAt");
+  member(record.createdBy, CREATED_BY, "createdBy");
+
+  if (
+    (record.verification === "imported" ||
+      record.verification === "inferred") &&
+    SENSITIVITY_RANK[record.sensitivity as Sensitivity] <
+      SENSITIVITY_RANK.private
+  )
     throw new SchemaError(
       "sensitivity",
-      "imported/inferred records must be at least 'private' until reviewed",
+      "imported/inferred records must be at least private until reviewed",
     );
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(record);
+  } catch {
+    throw new SchemaError("record", "must be serializable JSON data");
   }
+  if (Buffer.byteLength(serialized, "utf8") > MAX_MEMORY_RECORD_BYTES)
+    throw new SchemaError(
+      "record",
+      "exceeds the maximum serialized byte length",
+    );
+}
+
+/** Verify the canonical complete-record hash after structural validation. */
+export function verifyMemoryRecordHash(record: MemoryRecordV1): void {
+  if (contentHashOf(record) !== record.contentHash)
+    throw new SchemaError("contentHash", "does not match the canonical record");
+}
+
+function validatePolicyScopeArray(value: unknown, field: string): void {
+  const seen = new Set<string>();
+  for (const [index, entry] of arrayAt(value, field, 256).entries()) {
+    const itemField = `${field}[${index}]`;
+    const scope = objectAt(entry, itemField);
+    exactKeys(scope, ["kind"], ["id"], itemField);
+    const kind = member(scope.kind, SCOPE_KINDS, `${itemField}.kind`);
+    const id = Object.hasOwn(scope, "id")
+      ? safeResourceId(scope.id, `${itemField}.id`)
+      : "";
+    const key = `${kind}\0${id}`;
+    if (seen.has(key))
+      throw new SchemaError(field, "must not contain duplicate scopes");
+    seen.add(key);
+  }
+}
+
+function validateMemoryTypeArray(value: unknown, field: string): void {
+  const seen = new Set<string>();
+  for (const [index, entry] of arrayAt(value, field, 256).entries()) {
+    const item = member(entry, MEMORY_TYPES, `${field}[${index}]`);
+    if (seen.has(item))
+      throw new SchemaError(field, "must not contain duplicate memory types");
+    seen.add(item);
+  }
+}
+
+/** Strict exact validator for persisted AssistantPolicyV1 files. */
+export function validateAssistantPolicy(
+  value: unknown,
+): asserts value is AssistantPolicyV1 {
+  const policy = objectAt(value, "policy");
+  exactKeys(policy, POLICY_ROOT_REQUIRED, POLICY_ROOT_OPTIONAL, "policy");
+  if (policy.schemaVersion !== 1)
+    throw new SchemaError("schemaVersion", "must be 1");
+  safeResourceId(policy.policyId, "policyId");
+  positiveInteger(policy.version, "version", 2_147_483_647);
+  safeResourceId(policy.assistantId, "assistantId", 64);
+  boundedText(policy.displayName, "displayName", 256, false);
+  if (typeof policy.enabled !== "boolean")
+    throw new SchemaError("enabled", "must be boolean");
+  if (policy.defaultDecision !== "deny")
+    throw new SchemaError("defaultDecision", "must be deny");
+  validatePolicyScopeArray(policy.allowedScopes, "allowedScopes");
+  validatePolicyScopeArray(policy.deniedScopes, "deniedScopes");
+  validateMemoryTypeArray(policy.allowedMemoryTypes, "allowedMemoryTypes");
+  validateMemoryTypeArray(policy.deniedMemoryTypes, "deniedMemoryTypes");
+  member(policy.sensitivityCeiling, SENSITIVITIES, "sensitivityCeiling");
+  textArray(policy.allowedPurposes, "allowedPurposes", 256, 256);
+  textArray(policy.deniedPurposes, "deniedPurposes", 256, 256);
+  if (Object.hasOwn(policy, "defaultProjectId"))
+    safeResourceId(policy.defaultProjectId, "defaultProjectId");
+  positiveInteger(policy.maxItems, "maxItems", 1000);
+  positiveInteger(policy.tokenBudget, "tokenBudget", 20_000);
+  if (typeof policy.requirePreview !== "boolean")
+    throw new SchemaError("requirePreview", "must be boolean");
+  if (policy.writeMode !== "propose-only")
+    throw new SchemaError("writeMode", "must be propose-only");
+  if (Object.hasOwn(policy, "expiresAt"))
+    canonicalIso(policy.expiresAt, "expiresAt");
+  canonicalIso(policy.createdAt, "createdAt");
+  canonicalIso(policy.updatedAt, "updatedAt");
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(policy);
+  } catch {
+    throw new SchemaError("policy", "must be serializable JSON data");
+  }
+  if (Buffer.byteLength(serialized, "utf8") > MAX_ASSISTANT_POLICY_BYTES)
+    throw new SchemaError(
+      "policy",
+      "exceeds the maximum serialized byte length",
+    );
+}
+
+/** Strict vault identity validation for projection and recovery boundaries. */
+export function validateVaultManifest(
+  value: unknown,
+): asserts value is VaultManifest {
+  const manifest = objectAt(value, "manifest");
+  exactKeys(
+    manifest,
+    [
+      "schemaVersion",
+      "vaultId",
+      "createdAt",
+      "updatedAt",
+      "indexRevision",
+      "capabilities",
+    ],
+    ["lastCleanShutdown"],
+    "manifest",
+  );
+  if (manifest.schemaVersion !== 1)
+    throw new SchemaError("manifest.schemaVersion", "must be 1");
+  safeResourceId(manifest.vaultId, "manifest.vaultId");
+  canonicalIso(manifest.createdAt, "manifest.createdAt");
+  canonicalIso(manifest.updatedAt, "manifest.updatedAt");
+  if (Object.hasOwn(manifest, "lastCleanShutdown"))
+    canonicalIso(manifest.lastCleanShutdown, "manifest.lastCleanShutdown");
+  nonNegativeInteger(
+    manifest.indexRevision,
+    "manifest.indexRevision",
+    2_147_483_647,
+  );
+  textArray(manifest.capabilities, "manifest.capabilities", 256, 128);
 }
 
 // Sensitivity may only ever increase across a record's lifecycle.
@@ -117,10 +647,18 @@ export function assertSensitivityNotLowered(
   current: Sensitivity,
   proposed: Sensitivity,
 ): void {
-  if (SENSITIVITY_RANK[proposed] < SENSITIVITY_RANK[current]) {
+  member(current, SENSITIVITIES, "sensitivity.current");
+  member(proposed, SENSITIVITIES, "sensitivity.proposed");
+  if (SENSITIVITY_RANK[proposed] < SENSITIVITY_RANK[current])
     throw new SchemaError(
       "sensitivity",
       `cannot lower from "${current}" to "${proposed}"; corrections outrank inference`,
     );
-  }
+}
+
+/** Exposed for defense-in-depth callers that need runtime enum membership. */
+export function isKnownMemoryType(value: unknown): value is MemoryType {
+  return (
+    typeof value === "string" && MEMORY_TYPES.includes(value as MemoryType)
+  );
 }

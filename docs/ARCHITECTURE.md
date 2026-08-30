@@ -32,11 +32,28 @@ future web client ── not implemented ────┘
 
 - Canonical Markdown records and JSON/JSONL metadata are authoritative. The current
   lexical index is a disposable in-process projection, not SQLite/FTS5.
+- P0-1 places one strict schema/hash boundary in front of recovered canonical
+  records and assistant policies. A record reaches `activeRecords` or the
+  rebuildable lexical projection only after bounded no-follow regular-file read,
+  fatal UTF-8/JSON decode, exact schema validation, complete-record hash
+  verification, vault binding, and filename/ID binding. Invalid record files are
+  quarantined by fixed reason without logging content, using collision-safe
+  non-overwriting destinations for regular files and links when safely possible;
+  invalid policies are skipped fail-closed. Projection additionally requires a
+  bounded no-follow strict manifest as its trusted vault identity. Durable writes
+  cap both compact DTO and rendered Markdown bytes before canonical/history
+  mutation. Policy creation separately caps compact and exact pretty persisted
+  JSON before policy, credential, manifest, or audit mutation. Owner HTTP record
+  hashes are optional input metadata only; the daemon always recomputes them.
+  These P0-1 controls passed two independent C2 reviews.
 - Caller identity comes only from SHA-256-digested bearer credential mappings. Public
   requests cannot set identity, policy, owner role, credentials, or authorization
   time.
 - Assistants are proposal-only for durable memory writes. Search, preview, and
   handoff delivery are filtered by the authenticated policy before composition.
+  Every record scope requires an explicit policy allow; project records and
+  nonempty record project-sharing allow-lists also bind to the effective
+  request/default project.
 - Context Passports admit only complete items under both the token budget and the
   40,000-byte UTF-8 cap; Markdown, structured items, omission evidence, token counts,
   and hashes describe the same admitted set.
@@ -86,6 +103,8 @@ port release, and child/worker cleanup.
 ## Deliberate residual boundaries
 
 - The lexical projection is not yet a durable SQLite/FTS implementation.
+- The complete-record hash intentionally rejects records written under the older
+  partial hash contract; no automatic legacy migration exists yet.
 - Complete deletion propagation, backup/restore, `.mem` archive conformance, Review
   Inbox lifecycle, browser UI, accessibility, Ollama integration, and packaging as a
   desktop application remain future work.

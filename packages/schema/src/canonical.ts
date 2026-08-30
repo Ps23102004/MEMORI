@@ -25,27 +25,13 @@ function stable(v: unknown): unknown {
   return v;
 }
 
-/** Canonical payload used for content hashing, independent of volatile fields. */
+/**
+ * Canonical persisted payload used for content hashing. MemoryRecordV1 has no
+ * unhashed mutable metadata: every field except contentHash itself is covered.
+ * Arrays retain their persisted order; canonicalStringify sorts object keys.
+ */
 export function contentPayload(rec: MemoryRecordV1): Record<string, unknown> {
   const { contentHash: _ignore, ...rest } = rec;
   void _ignore;
-  return {
-    id: rec.id,
-    vaultId: rec.vaultId,
-    version: rec.version,
-    title: rec.title,
-    canonicalText: rec.canonicalText,
-    type: rec.type,
-    status: rec.status,
-    scope: rec.scope,
-    tags: [...rec.tags].sort(),
-    sensitivity: rec.sensitivity,
-    importance: rec.importance,
-    confidence: rec.confidence,
-    verification: rec.verification,
-    provenance: rec.provenance,
-    validity: rec.validity,
-    relations: rec.relations,
-    createdAt: rec.createdAt,
-  };
+  return rest;
 }

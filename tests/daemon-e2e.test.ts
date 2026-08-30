@@ -57,6 +57,8 @@ const OTHER_VISIBLE_TEXT =
 const DENIED_TEXT = "E2E_DENIED_TEXT_6f22c718 must never reach alpha";
 const DEFAULT_PROJECT_TEXT = "E2E_DEFAULT_PROJECT_RECORD_2c287c8f";
 const CROSS_PROJECT_TEXT = "E2E_CROSS_PROJECT_RECORD_5f046ce9";
+const SHARING_PROJECT_DENIED_TEXT =
+  "E2E record context SHARING_PROJECT_DENIED_18f04ac2";
 const PROPOSAL_TEXT = "E2E_PENDING_PROPOSAL_f3bd9e28 remains non-durable";
 
 function capsuleInput(input: {
@@ -180,38 +182,53 @@ describe(
           allowedProjectIds: [],
         };
         const visible = makeMemory({
+          vaultId: "vault_local",
           title: "E2E visible record",
           canonicalText: VISIBLE_TEXT,
           sharing: shared,
         });
         const otherVisible = makeMemory({
+          vaultId: "vault_local",
           title: "E2E second visible record",
           canonicalText: OTHER_VISIBLE_TEXT,
           sharing: shared,
         });
         const denied = makeMemory({
+          vaultId: "vault_local",
           title: "E2E above-ceiling record",
           canonicalText: DENIED_TEXT,
           sensitivity: "highly_sensitive",
           sharing: shared,
         });
         const crossProjectRecord = makeMemory({
+          vaultId: "vault_local",
           title: "E2E cross-project record",
           canonicalText: CROSS_PROJECT_TEXT,
           scope: { kind: "project", id: CROSS_PROJECT_ID },
           sharing: shared,
         });
         const defaultProjectRecord = makeMemory({
+          vaultId: "vault_local",
           title: "E2E default-project record",
           canonicalText: DEFAULT_PROJECT_TEXT,
           scope: { kind: "project", id: PROJECT_ID },
           sharing: shared,
+        });
+        const sharingProjectDenied = makeMemory({
+          vaultId: "vault_local",
+          title: "E2E sharing-project denied record",
+          canonicalText: SHARING_PROJECT_DENIED_TEXT,
+          sharing: {
+            ...shared,
+            allowedProjectIds: [CROSS_PROJECT_ID],
+          },
         });
         await authority.createDurableRecord(visible);
         await authority.createDurableRecord(otherVisible);
         await authority.createDurableRecord(denied);
         await authority.createDurableRecord(crossProjectRecord);
         await authority.createDurableRecord(defaultProjectRecord);
+        await authority.createDurableRecord(sharingProjectDenied);
 
         await assert.rejects(async () => {
           void (await authority.createHandoff(
@@ -591,8 +608,10 @@ describe(
         const betaWire = JSON.stringify(betaSearch);
         assert.ok(!alphaWire.includes(denied.id));
         assert.ok(!alphaWire.includes(DENIED_TEXT));
+        assert.ok(!alphaWire.includes(SHARING_PROJECT_DENIED_TEXT));
         assert.ok(betaWire.includes(denied.id));
         assert.ok(betaWire.includes(DENIED_TEXT));
+        assert.ok(!betaWire.includes(SHARING_PROJECT_DENIED_TEXT));
         assert.ok(
           alphaWire !== betaWire,
           "policy-distinct assistants receive distinct views",

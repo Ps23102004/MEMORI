@@ -25,6 +25,14 @@ export type VerificationState =
 export type ScopeKind =
   "global" | "workspace" | "project" | "person" | "organization" | "topic";
 
+export type MemoryScope =
+  | { kind: "global"; id?: never; label?: string }
+  | {
+      kind: Exclude<ScopeKind, "global">;
+      id: string;
+      label?: string;
+    };
+
 export const SENSITIVITY_RANK: Record<Sensitivity, number> = {
   normal: 0,
   personal: 1,
@@ -46,13 +54,13 @@ export interface ProvenanceEntry {
 
 export interface MemoryRecordV1 {
   schemaVersion: 1;
-  id: string; // UUIDv7 (opaque string)
+  id: string; // bounded opaque safe identifier; UUID shape is not required
   vaultId: string;
   title: string;
   canonicalText: string;
   type: MemoryType;
   status: MemoryStatus;
-  scope: { kind: ScopeKind; id?: string; label?: string };
+  scope: MemoryScope;
   tags: string[];
   sensitivity: Sensitivity;
   sensitivityReasons: string[];
@@ -83,7 +91,7 @@ export interface MemoryRecordV1 {
     derivedFrom: string[];
     related: string[];
   };
-  contentHash: string; // SHA-256 of canonical serialization
+  contentHash: string; // SHA-256 of the complete persisted DTO except this field
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -132,7 +140,7 @@ export interface MemoryProposalV1 {
 }
 
 export interface AssistPolicyScope {
-  kind: string;
+  kind: ScopeKind;
   id?: string;
 }
 
@@ -232,6 +240,8 @@ export interface VaultManifest {
 
 export type PolicyReason =
   | "allowed"
+  | "invalid_policy"
+  | "invalid_record"
   | "assistant_disabled"
   | "policy_expired"
   | "scope_denied"

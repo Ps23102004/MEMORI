@@ -51,6 +51,20 @@
     deterministic sorted artifact manifest and rejects local repository paths in
     bundles. This does not establish cross-platform reproducible-build equivalence or
     third-party package provenance.
+13. **Malformed canonical records or policies** — P0-1 requires bounded no-follow
+    regular-file reads, fatal UTF-8, exact nested DTO validation, canonical
+    timestamps and enums, complete-record SHA-256 verification, and record
+    filename/vault or policy filename/assistant binding before the data can affect
+    delivery. Compact DTO and rendered canonical files are capped before durable
+    mutation; compact and exact persisted policy forms are also capped before
+    policy/token/manifest/audit mutation. Owner-supplied record hashes are ignored
+    and recomputed. Projection requires a bounded no-follow strict manifest-bound vault identity. The
+    policy engine repeats record/hash/policy validation, treats scope as an
+    explicit allow-list, binds project records and sharing allow-lists to the
+    effective project, and denies missing purposes or unknown runtime values.
+    Invalid regular-file/link records are quarantined under collision-safe names
+    with a fixed reason when safely possible; invalid policies are skipped. This
+    control passed two independent C2 reviews.
 
 ## Residual risk and honest limitations
 
@@ -62,6 +76,12 @@
 - Invalid persisted handoff entries remain on disk and are re-rejected because Node
   lacks a descriptor-relative safe rename/unlink primitive. Directory or aggregate
   limit failure rejects all persisted handoffs until the owner repairs the directory.
+- The record quarantine operation is fail-closed, recreates a symbolic link only
+  from its stored link text, and never overwrites an existing quarantine entry,
+  but Node still lacks a descriptor-relative rename/unlink primitive. Special
+  non-file entries remain ignored, and P0-1 does not claim a hostile same-user
+  filesystem process is contained. Legacy partial-hash records require explicit
+  owner repair or migration.
 - The current lexical projection is in-memory. Crash-safe durable indexing and full
   delete propagation are incomplete.
 - Backup/restore, archive extraction, official portable-memory conformance, the Review

@@ -3,11 +3,30 @@ import {
   canonicalStringify,
   canonicalHash,
   contentPayload,
+  contentHashOf,
+  MAX_ASSISTANT_POLICY_BYTES,
+  MAX_MEMORY_RECORD_BYTES,
+  validateAssistantPolicy,
+  validateMemoryRecord,
+  verifyMemoryRecordHash,
   assertSensitivityNotLowered,
   type ContextPreviewRequest,
   type MemoryRecordV1,
 } from "@memori/schema";
-import { makeMemory, isoNow } from "./helpers.ts";
+import { evaluatePolicy } from "@memori/policy";
+import { makeMemory, makePolicy, isoNow } from "./helpers.ts";
+
+function jsonClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function escapedPolicyPurposes(controlCount: number): string[] {
+  return Array.from(
+    { length: 256 },
+    (_, index) =>
+      `purpose_${String(index).padStart(3, "0")}_${"\u0001".repeat(controlCount)}`,
+  );
+}
 
 function hashOf(
   id: string,
@@ -84,6 +103,31 @@ describe("canonical serialization & hashing", () => {
     );
   });
 
+  it("hashes every authorization and persisted-metadata field", () => {
+    const base = makeMemory({
+      sensitivity: "private",
+      sensitivityReasons: ["owner-declared"],
+    });
+    const changes: MemoryRecordV1[] = [
+      {
+        ...base,
+        sharing: { ...base.sharing, defaultDecision: "allow" },
+      },
+      { ...base, sensitivityReasons: ["changed-reason"] },
+      { ...base, updatedAt: "2026-01-01T00:00:01.000Z" },
+      { ...base, createdBy: "migration" },
+      {
+        ...base,
+        relations: { ...base.relations, related: ["mem_related"] },
+      },
+    ];
+    for (const changed of changes)
+      assert.ok(
+        contentHashOf(changed) !== base.contentHash,
+        "every persisted DTO field except contentHash must affect the hash",
+      );
+  });
+
   it("round-trips through JSON without changing the hash", () => {
     const m = makeMemory({ title: "Round trip", canonicalText: "hello world" });
     const restored = JSON.parse(JSON.stringify(m)) as MemoryRecordV1;
@@ -91,6 +135,219 @@ describe("canonical serialization & hashing", () => {
     assert.eq(restored.canonicalText, "hello world");
   });
 });
+
+describe(
+  "strict persisted record and policy validation",
+  () => {
+    it("rejects fractional versions, null nesting, unknown fields, dates, and hashes", () => {
+      const valid = makeMemory();
+      validateMemoryRecord(valid);
+      verifyMemoryRecordHash(valid);
+
+      const invalid: unknown[] = [];
+      const fractional = jsonClone(valid) as unknown as Record<string, unknown>;
+      fractional.version = 1.5;
+      invalid.push(fractional);
+
+      const nullProvenance = jsonClone(valid) as unknown as Record<
+        string,
+        unknown
+      >;
+      nullProvenance.provenance = [null];
+      invalid.push(nullProvenance);
+
+      const missingNested = jsonClone(valid) as unknown as Record<
+        string,
+        unknown
+      >;
+      delete (missingNested.sharing as Record<string, unknown>).allowedPurposes;
+      invalid.push(missingNested);
+
+      const unknown = jsonClone(valid) as unknown as Record<string, unknown>;
+      unknown.untrusted = true;
+      invalid.push(unknown);
+
+      const noncanonicalDate = jsonClone(valid) as unknown as Record<
+        string,
+        unknown
+      >;
+      noncanonicalDate.updatedAt = "2026-01-01T00:00:00Z";
+      invalid.push(noncanonicalDate);
+
+      const uppercaseHash = jsonClone(valid) as unknown as Record<
+        string,
+        unknown
+      >;
+      uppercaseHash.contentHash = "A".repeat(64);
+      invalid.push(uppercaseHash);
+
+      for (const value of invalid)
+        assert.throws(
+          () => validateMemoryRecord(value),
+          "invalid persisted record must be rejected",
+        );
+
+      const wrongHash = jsonClone(valid);
+      wrongHash.canonicalText = "tampered after hashing";
+      validateMemoryRecord(wrongHash);
+      assert.throws(
+        () => verifyMemoryRecordHash(wrongHash),
+        "structurally valid record with wrong hash must be rejected",
+      );
+    });
+
+    it("rejects malformed persisted policy identity, enums, arrays, dates, and literals", () => {
+      const valid = makePolicy();
+      validateAssistantPolicy(valid);
+      const invalid: unknown[] = [];
+      for (const [field, value] of [
+        ["version", 1.5],
+        ["assistantId", "../assistant"],
+        ["sensitivityCeiling", "secret"],
+        ["defaultDecision", "allow"],
+        ["writeMode", "direct"],
+        ["expiresAt", "2026-01-01T00:00:00Z"],
+      ] as const) {
+        const candidate = jsonClone(valid) as unknown as Record<
+          string,
+          unknown
+        >;
+        candidate[field] = value;
+        invalid.push(candidate);
+      }
+      const badScope = jsonClone(valid) as unknown as Record<string, unknown>;
+      badScope.allowedScopes = [{ kind: "filesystem", extra: true }];
+      invalid.push(badScope);
+      const badTypes = jsonClone(valid) as unknown as Record<string, unknown>;
+      badTypes.allowedMemoryTypes = ["preference", "unknown"];
+      invalid.push(badTypes);
+      const unknown = jsonClone(valid) as unknown as Record<string, unknown>;
+      unknown.role = "owner";
+      invalid.push(unknown);
+
+      for (const value of invalid)
+        assert.throws(
+          () => validateAssistantPolicy(value),
+          "invalid persisted policy must be rejected",
+        );
+    });
+
+    it("rejects aggregate escaped policy JSON above its byte cap", () => {
+      const oversized = makePolicy({
+        assistantId: "assistant_policy_168",
+        allowedPurposes: escapedPolicyPurposes(168),
+      });
+      assert.ok(
+        oversized.allowedPurposes.every(
+          (purpose) => Buffer.byteLength(purpose, "utf8") <= 256,
+        ),
+        "each purpose remains inside its field bound",
+      );
+      assert.ok(
+        Buffer.byteLength(JSON.stringify(oversized), "utf8") >
+          MAX_ASSISTANT_POLICY_BYTES,
+        "JSON escaping pushes the aggregate DTO above the byte ceiling",
+      );
+      assert.throws(() => validateAssistantPolicy(oversized));
+      const decision = evaluatePolicy(
+        oversized,
+        makeMemory(),
+        { assistantId: oversized.assistantId, purpose: "review" },
+        isoNow(),
+      );
+      assert.eq(decision.reason, "invalid_policy");
+      assert.ok(!decision.allowed);
+    });
+
+    it("requires canonical record scope identifiers", () => {
+      const globalWithId = jsonClone(makeMemory()) as unknown as Record<
+        string,
+        unknown
+      >;
+      globalWithId.scope = { kind: "global", id: "project_forbidden" };
+      const floatingProject = jsonClone(makeMemory()) as unknown as Record<
+        string,
+        unknown
+      >;
+      floatingProject.scope = { kind: "project" };
+      assert.throws(() => validateMemoryRecord(globalWithId));
+      assert.throws(() => validateMemoryRecord(floatingProject));
+
+      const project = makeMemory({
+        scope: { kind: "project", id: "project_bound" },
+      });
+      validateMemoryRecord(project);
+    });
+
+    it("rejects aggregate records above the serialized byte cap", () => {
+      const oversized = makeMemory({
+        relations: {
+          supersedes: [],
+          supersededBy: [],
+          contradicts: [],
+          duplicates: [],
+          derivedFrom: [],
+          related: Array.from(
+            { length: 4050 },
+            (_, index) =>
+              `mem_${String(index).padStart(4, "0")}_${"x".repeat(118)}`,
+          ),
+        },
+      });
+      assert.ok(
+        Buffer.byteLength(JSON.stringify(oversized), "utf8") >
+          MAX_MEMORY_RECORD_BYTES,
+      );
+      assert.throws(() => validateMemoryRecord(oversized));
+    });
+
+    it("accepts only plain accessor-free JSON data objects", () => {
+      const valid = makeMemory();
+      const customPrototype = Object.assign(
+        Object.create({ inherited: true }) as Record<string, unknown>,
+        valid,
+      );
+      assert.throws(() => validateMemoryRecord(customPrototype));
+
+      const accessor = jsonClone(valid) as unknown as Record<string, unknown>;
+      let getterCalled = false;
+      Object.defineProperty(accessor, "title", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          getterCalled = true;
+          return "must not execute";
+        },
+      });
+      assert.throws(() => validateMemoryRecord(accessor));
+      assert.ok(
+        !getterCalled,
+        "validator rejects accessors without invoking them",
+      );
+
+      const arrayAccessor = jsonClone(valid) as unknown as Record<
+        string,
+        unknown
+      >;
+      const tags = arrayAccessor.tags as unknown[];
+      let arrayGetterCalled = false;
+      Object.defineProperty(tags, "0", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          arrayGetterCalled = true;
+          return "must-not-execute";
+        },
+      });
+      assert.throws(() => validateMemoryRecord(arrayAccessor));
+      assert.ok(
+        !arrayGetterCalled,
+        "validator rejects array accessors without invoking them",
+      );
+    });
+  },
+  ["unit", "security"],
+);
 
 describe("sensitivity invariant", () => {
   it("automated logic may raise but never lower sensitivity", () => {

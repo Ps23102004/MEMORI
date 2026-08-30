@@ -5,7 +5,9 @@ import {
   rebuildIndex,
   deleteMemory,
   recordBody,
+  openOrCreateVault,
 } from "@memori/vault";
+import { contentHashOf } from "@memori/schema";
 import { makeMemory, isoNow } from "./helpers.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -36,9 +38,10 @@ describe(
           canonicalText: "must be gone",
           status: "active",
         });
+        openOrCreateVault(root, m.vaultId);
         await atomicWrite(
           path.join(dirs.memories, `${m.id}.md`),
-          recordBody({ ...m, status: "active" }),
+          recordBody(m),
         );
 
         let entries = rebuildIndex(root, []);
@@ -72,9 +75,15 @@ describe(
         // A STALE copy of the same id (e.g. restored from a backup) must NOT
         // resurrect the record, because the tombstone is consulted on rebuild.
         fs.mkdirSync(dirs.quarantine, { recursive: true });
+        const stale = {
+          ...m,
+          canonicalText: "zombie",
+          status: "active" as const,
+        };
+        stale.contentHash = contentHashOf(stale);
         fs.writeFileSync(
           path.join(dirs.memories, `${m.id}.md`),
-          recordBody({ ...m, canonicalText: "zombie", status: "active" }),
+          recordBody(stale),
         );
         const raw = fs
           .readFileSync(tombPath, "utf8")

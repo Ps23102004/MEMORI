@@ -1,10 +1,12 @@
 import {
   SENSITIVITY_RANK,
+  validateAssistantPolicy,
+  validateMemoryRecord,
+  verifyMemoryRecordHash,
   type AccessRequest,
   type AssistantPolicyV1,
   type MemoryRecordV1,
   type PolicyDecision,
-  type PolicyReason,
   type ScopeKind,
 } from "./policy-types.ts";
 
@@ -25,12 +27,51 @@ export function evaluatePolicy(
   request: AccessRequest,
   nowIso: string,
 ): PolicyDecision {
+  const invalidBase: PolicyDecision = {
+    allowed: false,
+    reason: "allowed",
+    policyId: "invalid_policy",
+    policyVersion: 0,
+  };
+
+  try {
+    validateAssistantPolicy(policy);
+  } catch {
+    return { ...invalidBase, reason: "invalid_policy" };
+  }
   const base: PolicyDecision = {
     allowed: false,
     reason: "allowed",
     policyId: policy.policyId,
     policyVersion: policy.version,
   };
+  try {
+    validateMemoryRecord(record);
+    verifyMemoryRecordHash(record);
+  } catch {
+    return { ...base, reason: "invalid_record" };
+  }
+  if (
+    request === null ||
+    typeof request !== "object" ||
+    typeof request.assistantId !== "string" ||
+    request.assistantId !== policy.assistantId
+  )
+    return { ...base, reason: "invalid_policy" };
+  if (
+    typeof request.purpose !== "string" ||
+    request.purpose.trim().length === 0 ||
+    Buffer.byteLength(request.purpose, "utf8") > 256
+  )
+    return { ...base, reason: "purpose_denied" };
+  if (
+    request.projectId !== undefined &&
+    (typeof request.projectId !== "string" || request.projectId.length === 0)
+  )
+    return { ...base, reason: "scope_denied" };
+  const now = Date.parse(nowIso);
+  if (!Number.isFinite(now) || new Date(now).toISOString() !== nowIso)
+    return { ...base, reason: "invalid_policy" };
 
   // 1. Assistant enabled.
   if (!policy.enabled) {
@@ -38,10 +79,7 @@ export function evaluatePolicy(
   }
 
   // 2. Policy expiry (a past expiry disables the whole policy).
-  if (
-    policy.expiresAt &&
-    new Date(policy.expiresAt).getTime() < new Date(nowIso).getTime()
-  ) {
+  if (policy.expiresAt && new Date(policy.expiresAt).getTime() <= now) {
     return { ...base, reason: "policy_expired" };
   }
 
@@ -61,13 +99,15 @@ export function evaluatePolicy(
   // 4. Record validity window.
   if (
     record.validity.validFrom &&
-    new Date(record.validity.validFrom).getTime() > new Date(nowIso).getTime()
+    new Date(record.validity.validFrom).getTime() > now
   ) {
     return { ...base, reason: "record_expired" };
   }
   if (
-    record.validity.expiresAt &&
-    new Date(record.validity.expiresAt).getTime() < new Date(nowIso).getTime()
+    (record.validity.validTo &&
+      new Date(record.validity.validTo).getTime() <= now) ||
+    (record.validity.expiresAt &&
+      new Date(record.validity.expiresAt).getTime() <= now)
   ) {
     return { ...base, reason: "record_expired" };
   }
@@ -77,17 +117,20 @@ export function evaluatePolicy(
   if (record.sharing.deniedAssistantIds.includes(request.assistantId)) {
     return { ...base, reason: "record_override_denied" };
   }
-  if (
-    request.purpose &&
-    record.sharing.deniedPurposes.includes(request.purpose)
-  ) {
+  if (record.sharing.deniedPurposes.includes(request.purpose)) {
     return { ...base, reason: "record_override_denied" };
   }
+  const effectiveProjectId = request.projectId ?? policy.defaultProjectId;
+  if (
+    record.sharing.allowedProjectIds.length > 0 &&
+    (effectiveProjectId === undefined ||
+      !record.sharing.allowedProjectIds.includes(effectiveProjectId))
+  )
+    return { ...base, reason: "record_override_denied" };
   if (record.sharing.defaultDecision === "deny") {
     const allowedByRecord =
       record.sharing.allowedAssistantIds.includes(request.assistantId) ||
-      (request.purpose !== undefined &&
-        record.sharing.allowedPurposes.includes(request.purpose));
+      record.sharing.allowedPurposes.includes(request.purpose);
     if (!allowedByRecord) {
       return { ...base, reason: "record_override_denied" };
     }
@@ -131,22 +174,18 @@ function scopeDenied(
   for (const d of policy.deniedScopes) {
     if (d.kind === rs && (d.id === undefined || d.id === rid)) return true;
   }
-  // Global records are reachable unless explicitly denied above.
-  if (rs === "global") return false;
-  // Project-scoped records must match the request's project when supplied.
+  // Project records require a concrete matching request/default project before
+  // the policy allow-list is evaluated.
   if (rs === "project") {
     const reqProj = request.projectId ?? policy.defaultProjectId;
-    if (rid && reqProj && rid !== reqProj) return true;
+    if (reqProj === undefined || rid !== reqProj) return true;
   }
-  // Otherwise require an explicit allowed scope for the kind.
+  // Every scope, including global, requires an explicit matching allow entry.
+  // An omitted policy-scope id is an intentional wildcard for that kind.
   const allowed = policy.allowedScopes.some(
     (a) => a.kind === rs && (a.id === undefined || a.id === rid),
   );
-  if (!allowed) {
-    // Global/none policies default-deny non-global scopes too.
-    return true;
-  }
-  return false;
+  return !allowed;
 }
 
 function typeDenied(
@@ -163,7 +202,7 @@ function purposeDenied(
   policy: AssistantPolicyV1,
   request: AccessRequest,
 ): boolean {
-  if (!request.purpose) return false; // No declared purpose is not itself a denial.
+  if (!request.purpose) return true;
   if (policy.deniedPurposes.includes(request.purpose)) return true;
   if (policy.allowedPurposes.length === 0) return true;
   return !policy.allowedPurposes.includes(request.purpose);

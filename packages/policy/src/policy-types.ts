@@ -9,7 +9,12 @@ export type {
   PolicyReason,
   ScopeKind,
 } from "@memori/schema";
-export { SENSITIVITY_RANK } from "@memori/schema";
+export {
+  SENSITIVITY_RANK,
+  validateAssistantPolicy,
+  validateMemoryRecord,
+  verifyMemoryRecordHash,
+} from "@memori/schema";
 
 export interface AccessRequest {
   // Identity is supplied by the calling adapter/daemon, NOT by tool input.

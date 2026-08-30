@@ -12,7 +12,7 @@ export function canonicalHash(value: unknown): string {
   return sha256(canonicalStringify(value));
 }
 
-/** Hash of the canonical, version-tied content (excludes volatile contentHash). */
+/** Hash of the complete persisted record DTO except contentHash itself. */
 export function contentHashOf(
   rec: MemoryRecordV1,
   fields?: Partial<MemoryRecordV1>,

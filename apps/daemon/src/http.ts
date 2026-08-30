@@ -276,6 +276,22 @@ const scopeSchema = z
   })
   .strict();
 
+const recordScopeSchema = z.union([
+  z
+    .object({
+      kind: z.literal("global"),
+      label: z.string().min(1).max(256).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.enum(["workspace", "project", "person", "organization", "topic"]),
+      id: resourceIdSchema,
+      label: z.string().min(1).max(256).optional(),
+    })
+    .strict(),
+]);
+
 const searchBody = z
   .object({
     query: z.string().max(8000).optional(),
@@ -359,12 +375,19 @@ const createPolicyBody = z
     displayName: z.string().min(1).max(256),
     sensitivityCeiling: sensitivityEnum,
     allowedScopes: z
-      .array(z.object({ kind: z.string(), id: z.string().optional() }).strict())
+      .array(
+        z
+          .object({
+            kind: scopeSchema.shape.kind,
+            id: resourceIdSchema.optional(),
+          })
+          .strict(),
+      )
       .max(256)
       .optional(),
-    allowedMemoryTypes: z.array(z.string()).max(256).optional(),
-    allowedPurposes: z.array(z.string()).max(256).optional(),
-    defaultProjectId: z.string().max(256).optional(),
+    allowedMemoryTypes: z.array(typeEnum).max(256).optional(),
+    allowedPurposes: z.array(z.string().min(1).max(256)).max(256).optional(),
+    defaultProjectId: resourceIdSchema.optional(),
     tokenBudget: z.number().int().positive().max(20000).optional(),
     maxItems: z.number().int().positive().max(1000).optional(),
     requirePreview: z.boolean().optional(),
@@ -393,7 +416,7 @@ const createRecordBody = z
     canonicalText: z.string().min(1).max(32000),
     type: typeEnum,
     status: statusEnum,
-    scope: scopeSchema,
+    scope: recordScopeSchema,
     tags: z.array(z.string().max(128)).max(256),
     sensitivity: sensitivityEnum,
     sensitivityReasons: z.array(z.string().max(256)).max(64),
@@ -414,11 +437,11 @@ const createRecordBody = z
     sharing: z
       .object({
         defaultDecision: z.enum(["deny", "allow"]),
-        allowedAssistantIds: z.array(z.string()).max(1024),
-        deniedAssistantIds: z.array(z.string()).max(1024),
-        allowedPurposes: z.array(z.string()).max(1024),
-        deniedPurposes: z.array(z.string()).max(1024),
-        allowedProjectIds: z.array(z.string()).max(1024),
+        allowedAssistantIds: z.array(resourceIdSchema).max(1024),
+        deniedAssistantIds: z.array(resourceIdSchema).max(1024),
+        allowedPurposes: z.array(z.string().min(1).max(256)).max(1024),
+        deniedPurposes: z.array(z.string().min(1).max(256)).max(1024),
+        allowedProjectIds: z.array(resourceIdSchema).max(1024),
       })
       .strict(),
     relations: z
@@ -1263,10 +1286,15 @@ async function handleRequest(
       const parsed = createRecordBody.safeParse(body);
       if (!parsed.success)
         return fail(res, 400, "invalid_request", responseConfig);
+      const { contentHash: _untrustedHash, ...recordFields } = parsed.data;
+      void _untrustedHash;
       const record: MemoryRecordV1 = {
-        ...parsed.data,
+        ...recordFields,
         schemaVersion: 1,
-        contentHash: parsed.data.contentHash ?? "",
+        // The owner-supplied hash is never authoritative. Authority performs
+        // strict validation with this valid placeholder, then recomputes the
+        // canonical complete-record hash before any persistence mutation.
+        contentHash: "0".repeat(64),
       };
       return send(
         res,

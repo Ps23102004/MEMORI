@@ -1,39 +1,19 @@
-# MEMORI — Accessibility
+# MEMORI — Accessibility Status
 
-## Modes
+MEMORI does not currently ship a web application or accessibility fixtures.
+`pnpm test:a11y` therefore fails truthfully with zero selected tests. No claim is
+made that light/dark/high-contrast modes, keyboard navigation, WCAG contrast,
+screen-reader behavior, responsive layouts, or reduced-motion/transparency
+behavior are implemented.
 
-- Light, dark, high-contrast, reduced-transparency, reduced-motion.
-- Glass intensity: Clear / Balanced / Frosted / Opaque (tunes blur, tint,
-  saturation, border contrast, surface opacity together). Persisted locally.
-- Accessibility settings override decorative glass preferences.
+The intended future acceptance work includes:
 
-## Contrast & legibility
+- semantic keyboard navigation, visible focus, and appropriate native/ARIA
+  semantics;
+- light, dark, high-contrast, reduced-transparency, and reduced-motion modes;
+- empty, loading, success, validation, offline, unavailable-vault, rebuilding,
+  timeout, and permission-denied states;
+- nonempty axe, keyboard, screen-reader, and viewport evidence for the shipped
+  primary routes.
 
-- All text and essential icons meet WCAG AA in every mode.
-- Reduced transparency replaces blur with a high-legibility opaque surface.
-- High-contrast strengthens borders and foreground separation.
-- No important text over uncontrolled noisy content.
-
-## Keyboard
-
-- `⌘K` command palette; full keyboard navigation; visible focus rings;
-  semantic HTML; ARIA only where native semantics are insufficient.
-  A keyboard-shortcuts help sheet is provided.
-
-## Motion
-
-- 160–280ms transitions; spring/elastic removed under reduced-motion.
-  No perpetual glow, parallax, or cursor-follow effects.
-
-## Required states (every page)
-
-empty, loading/skeleton, success, validation error, daemon offline, vault missing,
-external-drive disconnected, index rebuilding, no local model, local-model
-timeout, permission denied, plus the three accessibility modes.
-
-## Test procedure
-
-- axe-core automated checks on every main screen.
-- Manual screen-reader pass.
-- Viewport screenshots at 1440×900, 1280×800, 1024×768, 390×844, 360×800 with
-  the dark, reduced-transparency, high-contrast, and reduced-motion modes.
+This list is a requirement backlog, not product evidence.

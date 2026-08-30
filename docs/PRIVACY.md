@@ -4,9 +4,10 @@
 
 The daemon uses a user-selected local vault. Canonical records, policy, handoffs,
 proposals, audit events/receipts, tombstones, credential files, and a disposable
-lexical projection are stored there. Memory-record secret values are rejected rather
-than persisted; authentication bearer credentials are necessarily stored in private
-token files and must be protected as secrets.
+lexical projection are stored there. Memory records currently accept arbitrary
+owner-approved text; a secret-value detector/rejection gate is not implemented.
+Treat all vault content as sensitive. Authentication bearer credentials are stored
+in private token files and must be protected as secrets.
 
 The current vault is not encrypted by MEMORI. A process running as the same OS user
 with unrestricted filesystem access can bypass MEMORI policy and read its files.

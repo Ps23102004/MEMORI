@@ -1,6 +1,11 @@
 import { describe, it, assert } from "@memori/testkit";
 import { makeMemory, makePolicy, isoNow } from "./helpers.ts";
 import { evaluatePolicy, filterByPolicy } from "@memori/policy";
+import {
+  contentHashOf,
+  type AssistantPolicyV1,
+  type MemoryRecordV1,
+} from "@memori/schema";
 
 const QA = "assistant_qwen";
 
@@ -131,6 +136,97 @@ describe("policy fires default-deny at each gate", () => {
     assert.eq(d.reason, "purpose_denied");
   });
 
+  it(
+    "denies when no purpose is declared",
+    () => {
+      const m = makeMemory({
+        sharing: {
+          defaultDecision: "allow",
+          allowedAssistantIds: [],
+          deniedAssistantIds: [],
+          allowedPurposes: [],
+          deniedPurposes: [],
+          allowedProjectIds: [],
+        },
+      });
+      const d = evaluatePolicy(
+        makePolicy({ assistantId: QA }),
+        m,
+        { assistantId: QA },
+        isoNow(),
+      );
+      assert.eq(d.reason, "purpose_denied");
+      assert.ok(!d.allowed);
+    },
+    ["unit", "security"],
+  );
+
+  it(
+    "denies unknown record and policy enum values even with a matching hash",
+    () => {
+      const base = makeMemory({
+        sharing: {
+          defaultDecision: "allow",
+          allowedAssistantIds: [],
+          deniedAssistantIds: [],
+          allowedPurposes: [],
+          deniedPurposes: [],
+          allowedProjectIds: [],
+        },
+      });
+      for (const [field, value] of [
+        ["type", "unknown_type"],
+        ["status", "unknown_status"],
+        ["sensitivity", "unknown_sensitivity"],
+      ] as const) {
+        const record = {
+          ...base,
+          [field]: value,
+          contentHash: "",
+        } as unknown as MemoryRecordV1;
+        record.contentHash = contentHashOf(record);
+        const decision = evaluatePolicy(
+          makePolicy({ assistantId: QA }),
+          record,
+          { assistantId: QA, purpose: "review" },
+          isoNow(),
+        );
+        assert.eq(decision.reason, "invalid_record");
+        assert.ok(!decision.allowed);
+      }
+
+      const malformedScope = {
+        ...base,
+        scope: { kind: "filesystem" },
+        contentHash: "",
+      } as unknown as MemoryRecordV1;
+      malformedScope.contentHash = contentHashOf(malformedScope);
+      assert.eq(
+        evaluatePolicy(
+          makePolicy({ assistantId: QA }),
+          malformedScope,
+          { assistantId: QA, purpose: "review" },
+          isoNow(),
+        ).reason,
+        "invalid_record",
+      );
+
+      const corruptPolicy = {
+        ...makePolicy({ assistantId: QA }),
+        sensitivityCeiling: "unknown_sensitivity",
+      } as unknown as AssistantPolicyV1;
+      const policyDecision = evaluatePolicy(
+        corruptPolicy,
+        base,
+        { assistantId: QA, purpose: "review" },
+        isoNow(),
+      );
+      assert.eq(policyDecision.reason, "invalid_policy");
+      assert.ok(!policyDecision.allowed);
+    },
+    ["unit", "security"],
+  );
+
   it("denies a project scope that mismatches the request project", () => {
     const m = makeMemory({
       type: "project",
@@ -155,6 +251,149 @@ describe("policy fires default-deny at each gate", () => {
     );
     assert.eq(d.reason, "scope_denied");
   });
+
+  it(
+    "requires an explicit global allow and a concrete matching project",
+    () => {
+      const global = makeMemory({
+        sharing: {
+          defaultDecision: "allow",
+          allowedAssistantIds: [],
+          deniedAssistantIds: [],
+          allowedPurposes: [],
+          deniedPurposes: [],
+          allowedProjectIds: [],
+        },
+      });
+      const noGlobal = evaluatePolicy(
+        makePolicy({ assistantId: QA, allowedScopes: [] }),
+        global,
+        { assistantId: QA, purpose: "review" },
+        isoNow(),
+      );
+      assert.eq(noGlobal.reason, "scope_denied");
+
+      const project = makeMemory({
+        scope: { kind: "project", id: "project_bound" },
+        sharing: {
+          defaultDecision: "allow",
+          allowedAssistantIds: [],
+          deniedAssistantIds: [],
+          allowedPurposes: [],
+          deniedPurposes: [],
+          allowedProjectIds: [],
+        },
+      });
+      const wildcard = makePolicy({
+        assistantId: QA,
+        allowedScopes: [{ kind: "project" }],
+      });
+      assert.eq(
+        evaluatePolicy(
+          wildcard,
+          project,
+          { assistantId: QA, purpose: "review" },
+          isoNow(),
+        ).reason,
+        "scope_denied",
+      );
+      assert.eq(
+        evaluatePolicy(
+          wildcard,
+          project,
+          {
+            assistantId: QA,
+            purpose: "review",
+            projectId: "project_other",
+          },
+          isoNow(),
+        ).reason,
+        "scope_denied",
+      );
+      assert.ok(
+        evaluatePolicy(
+          wildcard,
+          project,
+          {
+            assistantId: QA,
+            purpose: "review",
+            projectId: "project_bound",
+          },
+          isoNow(),
+        ).allowed,
+      );
+      assert.ok(
+        evaluatePolicy(
+          makePolicy({
+            assistantId: QA,
+            allowedScopes: [{ kind: "project" }],
+            defaultProjectId: "project_bound",
+          }),
+          project,
+          { assistantId: QA, purpose: "review" },
+          isoNow(),
+        ).allowed,
+        "a matching policy default is the effective project",
+      );
+    },
+    ["unit", "security"],
+  );
+
+  it(
+    "enforces per-record allowed projects for allow and deny sharing shapes",
+    () => {
+      for (const defaultDecision of ["allow", "deny"] as const) {
+        const record = makeMemory({
+          sharing: {
+            defaultDecision,
+            allowedAssistantIds: defaultDecision === "deny" ? [QA] : [],
+            deniedAssistantIds: [],
+            allowedPurposes: [],
+            deniedPurposes: [],
+            allowedProjectIds: ["project_shared"],
+          },
+        });
+        const policy = makePolicy({ assistantId: QA });
+        const matching = evaluatePolicy(
+          policy,
+          record,
+          {
+            assistantId: QA,
+            purpose: "review",
+            projectId: "project_shared",
+          },
+          isoNow(),
+        );
+        assert.ok(matching.allowed, `${defaultDecision} matching project`);
+        const matchingDefault = evaluatePolicy(
+          makePolicy({
+            assistantId: QA,
+            defaultProjectId: "project_shared",
+          }),
+          record,
+          { assistantId: QA, purpose: "review" },
+          isoNow(),
+        );
+        assert.ok(
+          matchingDefault.allowed,
+          `${defaultDecision} matching default project`,
+        );
+        for (const request of [
+          { assistantId: QA, purpose: "review" },
+          {
+            assistantId: QA,
+            purpose: "review",
+            projectId: "project_other",
+          },
+        ]) {
+          const denied = evaluatePolicy(policy, record, request, isoNow());
+          assert.eq(denied.reason, "record_override_denied");
+          assert.ok(!denied.allowed);
+        }
+      }
+    },
+    ["unit", "security"],
+  );
 
   it("denies records that are not active", () => {
     for (const status of ["superseded", "disputed", "proposed"] as const) {

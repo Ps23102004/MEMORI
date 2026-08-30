@@ -1,34 +1,29 @@
-# MEMORI — Portable Memory `.mem` Adapter
+# MEMORI — Portable Memory `.mem` Status
 
-## Implemented
+## Implemented object seam
 
-- **L0.** Deterministic export + validation of active records + tombstones with
-  SHA-256 checksums (`packages/portable-memory`).
-- **L1.** Idempotent import/merge by (id, version); tombstones applied before
-  additions so deleted content is not resurrected.
-- **Internal deletion-propagation.** Tested across the projection.
-- **Security.** Tampered checksums, oversized records, and schema mismatch are
-  rejected. Path-traversal/symlink/oversized acceptance = 0 (enforced at the
-  vault containment layer, `isInsideRoot`).
+`packages/portable-memory` has a basic in-memory object-bundle seam with checksum
+round-trip/tamper tests, active-record filtering, a same-bundle count check, and
+an oversized ASCII fixture. This is not evidence of deterministic export,
+tombstone-correct merge, or a UTF-8 byte-safe limit, and it is not a complete
+`.mem` file adapter.
 
-## Honest conformance status
+## Not implemented or not proven
 
-This is an **internal** `.mem`-style seam (schema version
-`memori-portable/0.1`). It is **NOT** claimed conformant with an official
-Portable Memory conformance suite, because the official schemas are not yet
-vendored to the repository. The adapter seam is implemented and isolated in
-`packages/portable-memory`; official conformance is claimed only after the pinned
-spec version's official fixtures/probes pass.
+- No file/archive container, JSONL streaming workflow, safe extraction boundary,
+  or end-to-end CLI/daemon import/export path is shipped.
+- Archive traversal, absolute paths, links, special files, compression/entry/byte
+  limits, unknown resource kinds/fields, duplicate entries, and transactional
+  rollback do not have a complete production security matrix.
+- Complete deletion propagation through export/import is not proven.
+- The current merge leaves an existing record in place when a matching incoming
+  or existing tombstone should remove it, so resurrection prevention is not
+  established.
+- The current record-size check uses JavaScript string length rather than UTF-8
+  bytes and can accept an oversized multibyte record.
+- Official Portable Memory schemas and conformance fixtures are not vendored, so
+  official conformance is not claimed.
 
-## Mapping
-
-| Internal     | `.mem` intent                          |
-| ------------ | -------------------------------------- |
-| `records`    | JSONL records                          |
-| `tombstones` | deletion audit, first-applied          |
-| `checksums`  | SHA-256 per resource                   |
-| `ext`        | lossless passthrough of unknown fields |
-
-## Encryption warning
-
-Plain `.mem` bundles are **not** encrypted. Encrypted envelopes are P1.
+Plain future bundles would not be encrypted unless an explicit encrypted envelope
+is implemented. P0-1 validates canonical memory records at daemon recovery and
+projection boundaries; it does not repair the portable object/file gaps above.

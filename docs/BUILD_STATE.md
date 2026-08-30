@@ -2,13 +2,52 @@
 
 ## Current phase
 
-Phase 5A recovery is **COMPLETE**. `P5A-1` through `P5A-5D` restored and hardened the shared wire contract, test infrastructure, API client, daemon credential/HTTP boundary, official MCP adapter, CLI/configuration, handoff delivery/loader, and active-handoff preview. `P5A-8` emits deterministic runnable daemon/MCP/CLI/worker artifacts, enforces a real formatter gate, runs a nonempty built-process E2E smoke, and updates the architecture/security/privacy boundary documents. Two independent read-only reviews passed with no required corrections; the commit carrying this state is the local Phase 5A checkpoint.
+Phase 5A recovery is checkpointed at `80331ce`. The renewed Phase 0 audit found
+that malformed persisted records and policies could cross the canonical boundary,
+record hashing omitted authorization-relevant fields, and the policy engine did
+not fail closed for every malformed value or missing purpose. `P0-1` implements
+that first dependency and has **DUAL INDEPENDENT C2 REVIEW PASS**. It does not
+complete deletion, portable file workflows,
+backup/restore, durable indexing, Review Inbox, or web work.
 
 ## Current revision and working tree
 
 - Branch: `main`
-- Recovery baseline HEAD: `827801e`
-- The authoritative recovery tree is preserved in the local Phase 5A checkpoint; generated `dist` artifacts remain ignored and reproducible from source.
+- P0-1 base checkpoint: `80331ce`
+- This document is part of the reviewed P0-1 checkpoint. Generated `dist`
+  artifacts remain ignored.
+
+## P0-1 implemented / dual independent C2 review PASS
+
+- `MemoryRecordV1.contentHash` is now the canonical SHA-256 of every persisted
+  DTO field except the hash itself; array order is significant.
+- Strict exact record and assistant-policy validators enforce bounded safe IDs,
+  plain accessor-free data structures, nested shapes, arrays, numbers, enum
+  domains, canonical timestamps, policy literals, the imported/inferred
+  sensitivity floor, and the complete record DTO byte ceiling. Global records
+  omit a scope ID; every non-global record scope requires one.
+- Assistant policies enforce the aggregate compact JSON byte ceiling after all
+  field checks. Policy creation also caps the exact pretty persisted form before
+  policy, credential, manifest, or audit mutation and writes that checked string.
+- Daemon recovery uses bounded fatal-UTF-8 no-follow regular-file reads and admits
+  only hash-, filename-, and vault-bound records. Invalid record candidates are
+  quarantined with fixed metadata and collision-safe, non-overwriting names when
+  the candidate is a regular file or symbolic link; invalid or
+  filename-mismatched policies are skipped fail-closed.
+- Durable writes are validated before mutation, rehashed over the complete DTO,
+  and rejected before canonical/history mutation if either compact DTO or
+  rendered Markdown exceeds the byte ceiling. The rebuildable lexical
+  projection requires a bounded no-follow strict manifest/trusted vault identity and excludes
+  schema-, hash-, filename-, and vault-invalid records.
+- The policy engine validates both inputs defensively, denies invalid values and
+  undeclared purpose, treats `allowedScopes` as an allow-list for global records,
+  binds project records to the effective request/default project, and enforces
+  record `allowedProjectIds`. Owner authority paths remain separate.
+- The owner HTTP record route treats optional `contentHash` input as
+  non-authoritative: it validates through a known-valid placeholder and always
+  persists the daemon-recomputed complete-record hash.
+- Compatibility is explicit: legacy partial-hash records are rejected and need
+  owner repair or a future migration; P0-1 performs no silent migration.
 
 ## Verified product state
 
@@ -38,7 +77,7 @@ Phase 5A recovery is **COMPLETE**. `P5A-1` through `P5A-5D` restored and hardene
 - Context preview can include the latest authorized requested/default-project handoff through the official MCP flag. Preview and explicit read share canonical selection; default-project record filtering/header/receipt metadata agree; consumed capsules retain canonical deliverability; unauthorized capsules do not influence the response; and the 40,000-byte UTF-8 passport ceiling omits whole memory/handoff items without Markdown/structure/hash drift.
 - Pinned esbuild emits five executable Node 22 ESM artifacts for daemon library/server/worker, official MCP, and CLI. Two consecutive builds produce the same sorted byte/hash manifest and reject repository paths in artifacts.
 - Package `main`, `bin`, `build`, and `start` fields resolve the emitted entries; source tests use an explicit source-only export condition so test behavior does not depend on stale `dist` state.
-- Pinned Prettier checks an explicit 119-file production/test/script/doc/config scope and fails on drift.
+- Pinned Prettier checks an explicit deterministic maintained scope and fails on drift; P0-1 expands it to 120 files by adding one focused test file.
 - The nonempty built-artifact E2E starts an OS-port-assigned daemon with a path-containing-spaces vault, creates real owner/assistant/handoff state, runs the executable CLI, initializes the built official MCP through its SDK client, delivers an active handoff through the emitted worker, and proves clean signal shutdown, port release, and process cleanup.
 
 ### PARTIAL
@@ -61,26 +100,28 @@ Phase 5A recovery is **COMPLETE**. `P5A-1` through `P5A-5D` restored and hardene
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
 
-## Current command evidence
+## Current P0-1 command evidence
 
-- `pnpm typecheck` — **PASS** from the final P5A-8 formatted tree; `tsc --showConfig` proves 17 effective aliases and includes current package/app/test/script TypeScript, including the benchmark.
-- `pnpm lint` — exit 0; narrow custom core source-pattern scan only, recorded **PARTIAL** rather than a general lint claim.
-- `pnpm format:check` — **PASS** over the explicit 119-file Prettier scope.
-- `pnpm test:unit` — **PASS**, 52/52.
-- `pnpm test:integration` — **PASS**, 50/50 current assertions.
-- `pnpm test:security` — **PASS**, 60/60 current assertions; an isolated run left its temporary root empty.
-- `pnpm test` — **PASS**, 95/95 current assertions.
-- `pnpm test:e2e` — **PASS**, one nonempty built daemon/CLI/official-MCP/handoff-worker process smoke.
-- `pnpm test:a11y` — exit 1 at 0/0; **FAIL/EMPTY**, not PASS.
-- `pnpm benchmark` — exit 0; 200 memories, 50 queries, Hit@5 0.64, Precision@5 0.128, p50 0.341 ms, p95 0.785 ms; four currently implemented floors reported zero. This is not yet a release benchmark PASS.
-- `pnpm build` — **PASS**, five sorted executable artifacts; consecutive builds have identical byte counts and SHA-256 hashes.
+- `pnpm typecheck` — **PASS**.
+- `pnpm lint` — exit 0; the narrow custom source-pattern scan remains **PARTIAL** rather than a general lint claim.
+- `pnpm format:check` — **PASS** over 120 explicitly selected files.
+- Test discovery — exactly 15 sorted test files under `tests/`.
+- `pnpm test:unit` — **PASS**, 63/63.
+- `pnpm test:integration` — **PASS**, 57/57.
+- `pnpm test:security` — **PASS**, 77/77; an isolated run left its exact temporary root empty.
+- `pnpm test` — **PASS**, 113/113.
+- `pnpm verify` — **PASS**, including build plus the nonempty built-artifact E2E.
+
+The built E2E was rerun for P0-1 and passed for the daemon, CLI, official MCP,
+and handoff worker. The final P0-1 build emitted:
+
+- five sorted executable artifacts:
   - CLI `32,352` bytes — `c60a269966444661c6bb423ac65e3e5fe31049343a5135c3e675dcec883ca749`
-  - handoff worker `19,374` bytes — `4ab3b160eb0f8eb38480939458e4ed4b82c4f077e15fd9d98abbd09d76e42bc3`
-  - daemon library `781,117` bytes — `7d29c8ae9c3bc61bd8ec8d7ebcdf2ff902121a69fdcc672dbc1a39c44c476ca2`
-  - daemon server `780,218` bytes — `fc8273920e6d66790228f62d8b6e2fd958ffaf182ee241a56157576c6709d929`
+  - handoff worker `19,461` bytes — `2b5088c5dfe13c1e49a7b024d7edaa3dde286897784a76f58fed97f8bcbdc0ff`
+  - daemon library `809,972` bytes — `11a8056488438014706e360651a802297312b7fe7e87777b583ceb101e2a3d17`
+  - daemon server `809,073` bytes — `e70922882b796a38d9f2e6dcba3356a43fb9fb6426783a4ec1f5c078ef9a9059`
   - MCP `1,282,937` bytes — `a6c4e7063872cc66987d593955008b59b60109839a943eb6225a766daf3500ea`
-- `pnpm verify` — **PASS** for the current non-web product scope: typecheck, narrow lint, real format check, build, 95-test source suite, and nonempty built E2E. Accessibility remains a separate honest nonzero-empty gate until a web application exists.
-- `pnpm exec tsc --showConfig -p tsconfig.check.json` — 17 aliases are effective and current package/app/test/script sources are included.
+- The web accessibility gate remains truthfully empty/nonzero at 0/0.
 
 ## Security and privacy caveats
 
@@ -90,10 +131,15 @@ Phase 5A recovery is **COMPLETE**. `P5A-1` through `P5A-5D` restored and hardene
 - Current filtered security cleanup is proven under an isolated temporary root; remaining negative-path coverage is concentrated in incomplete import, backup/restore, and deletion propagation.
 - No P0 claim of encrypted backup, physical flash erasure, third-party log deletion, or official Portable Memory conformance is supported.
 
-## Files changed in the current recovery tree
+## Files changed in the current P0-1 tree
 
-See `git status --short`. The authoritative recovery work remains under `packages/api-client`, `apps/daemon`, `apps/mcp`, `apps/cli`, `packages/index`, `tests`, root TypeScript/test/build/format configuration, and the durable state documents. P5A-8 also applies the declared 119-file Prettier scope; that large mechanical formatting diff is intentional and is covered by the semantic gates above.
+P0-1 is limited to canonical schema/hash validation, policy defense in depth,
+daemon record/policy recovery and record writes, lexical projection validation,
+focused tests/fixture alignment, and the directly relevant truth-state documents.
 
 ## Exact next implementation action
 
-Audit every Phase 0 product, architecture, threat, data-model, deletion, recovery, accessibility, portable-memory, ADR, acceptance, and build-state requirement, then resume implementation from the earliest failing P0 dependency.
+Implement P0-2: repair the audited tombstone-first daemon deletion transaction
+and prove non-resurrection across the currently implemented retrieval, projection,
+handoff, and audit paths. Do not treat portable-memory object/file workflows,
+backup/restore, durable FTS, Review Inbox, or web/accessibility as complete.

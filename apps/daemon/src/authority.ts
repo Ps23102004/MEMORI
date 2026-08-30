@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { TextDecoder } from "node:util";
 import type {
   MemoryRecordV1,
   AssistantPolicyV1,
@@ -16,6 +17,11 @@ import {
   assertSensitivityNotLowered,
   sha256,
   SchemaError,
+  MAX_ASSISTANT_POLICY_BYTES,
+  MAX_MEMORY_RECORD_BYTES,
+  validateAssistantPolicy,
+  validateMemoryRecord,
+  verifyMemoryRecordHash,
   validateHandoffCapsulePayload,
 } from "@memori/schema";
 import { filterByPolicy } from "@memori/policy";
@@ -66,6 +72,58 @@ import { loadHandoffCapsules } from "./handoff-files.ts";
 import { selectHandoff } from "./handoff-selection.ts";
 
 const OWNER_POLICY_ID = "__owner__";
+function isUnlinkedDirectory(directory: string): boolean {
+  try {
+    const stats = fs.lstatSync(directory);
+    return stats.isDirectory() && !stats.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function readBoundedRegularUtf8(file: string, maxBytes: number): string {
+  const before = fs.lstatSync(file);
+  if (before.isSymbolicLink() || !before.isFile() || before.size > maxBytes)
+    throw new Error("persisted entry is invalid");
+  const noFollow = fs.constants.O_NOFOLLOW ?? 0;
+  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | noFollow);
+  try {
+    const opened = fs.fstatSync(descriptor);
+    if (
+      !opened.isFile() ||
+      opened.size > maxBytes ||
+      opened.dev !== before.dev ||
+      opened.ino !== before.ino
+    )
+      throw new Error("persisted entry is invalid");
+    const bytes = Buffer.alloc(maxBytes + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const read = fs.readSync(
+        descriptor,
+        bytes,
+        length,
+        bytes.length - length,
+        null,
+      );
+      if (read === 0) break;
+      length += read;
+    }
+    const final = fs.fstatSync(descriptor);
+    if (
+      length > maxBytes ||
+      final.dev !== opened.dev ||
+      final.ino !== opened.ino ||
+      final.size !== length
+    )
+      throw new Error("persisted entry is invalid");
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      bytes.subarray(0, length),
+    );
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
 
 function bodyOf(raw: string): string {
   const m = raw.match(/^---\n[\s\S]*?\n---\n([\s\S]*)$/);
@@ -196,13 +254,19 @@ export class Authority {
   private readPolicies(): Map<string, AssistantPolicyV1> {
     const policies = new Map<string, AssistantPolicyV1>();
     const directory = vaultPaths(this.root).assistants;
-    if (!fs.existsSync(directory)) return policies;
-    for (const file of fs.readdirSync(directory)) {
+    if (!isUnlinkedDirectory(directory)) return policies;
+    for (const file of fs.readdirSync(directory).sort()) {
       if (!file.endsWith(".json")) continue;
       try {
-        const policy = JSON.parse(
-          fs.readFileSync(path.join(directory, file), "utf8"),
-        ) as AssistantPolicyV1;
+        const policy: unknown = JSON.parse(
+          readBoundedRegularUtf8(
+            path.join(directory, file),
+            MAX_ASSISTANT_POLICY_BYTES,
+          ),
+        );
+        validateAssistantPolicy(policy);
+        if (file !== `${policy.assistantId}.policy.json`)
+          throw new Error("policy filename mismatch");
         policies.set(policy.assistantId, policy);
       } catch {
         /* skip malformed policy */
@@ -214,19 +278,21 @@ export class Authority {
   private async snapshot(): Promise<Snapshot> {
     const dirs = vaultPaths(this.root);
     const records: MemoryRecordV1[] = [];
-    if (fs.existsSync(dirs.memories)) {
-      for (const f of fs.readdirSync(dirs.memories)) {
+    if (isUnlinkedDirectory(dirs.memories)) {
+      for (const f of fs.readdirSync(dirs.memories).sort()) {
         if (!f.endsWith(".md")) continue;
-        let raw: string;
+        const file = path.join(dirs.memories, f);
         try {
-          raw = fs.readFileSync(path.join(dirs.memories, f), "utf8");
+          const record: unknown = JSON.parse(
+            bodyOf(readBoundedRegularUtf8(file, MAX_MEMORY_RECORD_BYTES)),
+          );
+          validateMemoryRecord(record);
+          verifyMemoryRecordHash(record);
+          if (record.vaultId !== this.vaultId || f !== `${record.id}.md`)
+            throw new Error("record binding mismatch");
+          records.push(record);
         } catch {
-          continue;
-        }
-        try {
-          records.push(JSON.parse(bodyOf(raw)) as MemoryRecordV1);
-        } catch {
-          this.quarantine(path.join(dirs.memories, f), "malformed_record");
+          this.quarantineRecordCandidate(file);
         }
       }
     }
@@ -296,21 +362,89 @@ export class Authority {
 
   private quarantine(src: string, reason: string): void {
     const dirs = vaultPaths(this.root);
-    void eventLog(this.root).append({
-      event: "quarantine",
-      reason,
-      at: this.clock(),
-      path: path.basename(src),
-    });
     try {
       fs.mkdirSync(dirs.quarantine, { recursive: true });
-      if (fs.existsSync(src))
-        fs.renameSync(
-          src,
-          path.join(dirs.quarantine, `${Date.now()}-${path.basename(src)}`),
+      if (!isUnlinkedDirectory(dirs.quarantine)) return;
+      const sourceStats = fs.lstatSync(src);
+      const sourceIsFile = sourceStats.isFile();
+      const sourceIsLink = sourceStats.isSymbolicLink();
+      if (!sourceIsFile && !sourceIsLink) return;
+      const linkTarget = sourceIsLink ? fs.readlinkSync(src) : undefined;
+      const basename = path.basename(src);
+      const stamp = Date.now();
+      for (let attempt = 0; attempt < 1024; attempt++) {
+        const suffix = attempt === 0 ? "" : `-${attempt}`;
+        const destination = path.join(
+          dirs.quarantine,
+          `${stamp}${suffix}-${basename}`,
         );
+        try {
+          // Both creation paths are exclusive and therefore never replace an
+          // existing quarantine entry. Broken symbolic links are recreated as
+          // links, using only their stored link text, rather than dereferenced.
+          if (sourceIsLink) fs.symlinkSync(linkTarget!, destination);
+          else fs.linkSync(src, destination);
+        } catch (error) {
+          if (
+            error !== null &&
+            typeof error === "object" &&
+            "code" in error &&
+            error.code === "EEXIST"
+          )
+            continue;
+          return;
+        }
+        try {
+          const currentSource = fs.lstatSync(src);
+          if (
+            currentSource.dev !== sourceStats.dev ||
+            currentSource.ino !== sourceStats.ino ||
+            currentSource.isSymbolicLink() !== sourceIsLink ||
+            currentSource.isFile() !== sourceIsFile
+          )
+            throw new Error("quarantine source changed");
+          const currentDestination = fs.lstatSync(destination);
+          if (sourceIsLink) {
+            if (
+              !currentDestination.isSymbolicLink() ||
+              fs.readlinkSync(destination) !== linkTarget
+            )
+              throw new Error("quarantine link changed");
+          } else if (
+            currentDestination.dev !== sourceStats.dev ||
+            currentDestination.ino !== sourceStats.ino
+          ) {
+            throw new Error("quarantine link changed");
+          }
+          fs.unlinkSync(src);
+        } catch {
+          try {
+            fs.unlinkSync(destination);
+          } catch {
+            // Best effort rollback; both links remain fail-closed.
+          }
+          return;
+        }
+        void eventLog(this.root).append({
+          event: "quarantine",
+          reason,
+          at: this.clock(),
+          kind: "memory_record",
+        });
+        return;
+      }
     } catch {
       /* best-effort quarantine */
+    }
+  }
+
+  private quarantineRecordCandidate(src: string): void {
+    try {
+      const stats = fs.lstatSync(src);
+      if (!stats.isFile() && !stats.isSymbolicLink()) return;
+      this.quarantine(src, "invalid_record");
+    } catch {
+      // Fail closed when the candidate changes or disappears.
     }
   }
 
@@ -836,22 +970,54 @@ export class Authority {
   async createDurableRecord(
     rec: MemoryRecordV1,
   ): Promise<{ id: string; version: number; contentHash: string }> {
+    try {
+      validateMemoryRecord(rec);
+      if (rec.vaultId !== this.vaultId)
+        throw new SchemaError("vaultId", "does not match the opened vault");
+    } catch {
+      throw new AuthorityError("invalid_request", "record is invalid");
+    }
     const dirs = vaultPaths(this.root);
     const target = path.join(dirs.memories, `${rec.id}.md`);
-    const prior = fs.existsSync(target)
-      ? (JSON.parse(bodyOf(fs.readFileSync(target, "utf8"))) as MemoryRecordV1)
-      : null;
+    let prior: MemoryRecordV1 | null = null;
+    if (fs.existsSync(target)) {
+      try {
+        const recovered: unknown = JSON.parse(
+          bodyOf(readBoundedRegularUtf8(target, MAX_MEMORY_RECORD_BYTES)),
+        );
+        validateMemoryRecord(recovered);
+        verifyMemoryRecordHash(recovered);
+        if (recovered.id !== rec.id || recovered.vaultId !== this.vaultId)
+          throw new SchemaError("id", "record binding mismatch");
+        prior = recovered;
+      } catch {
+        this.quarantineRecordCandidate(target);
+        throw new AuthorityError("invalid_request", "record is invalid");
+      }
+    }
     if (prior !== null) {
       assertSensitivityNotLowered(prior.sensitivity, rec.sensitivity);
       rec.version = prior.version + 1;
+    }
+    rec.contentHash = contentHashOf(rec);
+    let rendered: string;
+    try {
+      validateMemoryRecord(rec);
+      verifyMemoryRecordHash(rec);
+      rendered = renderRecordMarkdown(rec);
+      if (Buffer.byteLength(rendered, "utf8") > MAX_MEMORY_RECORD_BYTES)
+        throw new SchemaError("record", "rendered record exceeds byte limit");
+    } catch {
+      throw new AuthorityError("invalid_request", "record is invalid");
+    }
+    if (prior !== null) {
       const hist = path.join(
         dirs.historyMemories,
         `${rec.id}.v${prior.version}.json`,
       );
       await atomicWrite(hist, JSON.stringify(prior, null, 2));
     }
-    rec.contentHash = contentHashOf(rec);
-    await atomicWrite(target, renderRecordMarkdown(rec));
+    await atomicWrite(target, rendered);
     this.manifest = readVault(this.root) ?? this.manifest;
     this.manifest.indexRevision += 1;
     await this.persistManifest();
@@ -895,8 +1061,8 @@ export class Authority {
     assistantId: string;
     displayName: string;
     sensitivityCeiling: Sensitivity;
-    allowedScopes?: Array<{ kind: string; id?: string }>;
-    allowedMemoryTypes?: string[];
+    allowedScopes?: Array<{ kind: ScopeKind; id?: string }>;
+    allowedMemoryTypes?: MemoryType[];
     allowedPurposes?: string[];
     defaultProjectId?: string;
     tokenBudget?: number;
@@ -915,8 +1081,7 @@ export class Authority {
       defaultDecision: "deny",
       allowedScopes: input.allowedScopes ?? [{ kind: "global" }],
       deniedScopes: [],
-      allowedMemoryTypes: (input.allowedMemoryTypes as
-        MemoryType[] | undefined) ?? [
+      allowedMemoryTypes: input.allowedMemoryTypes ?? [
         "preference",
         "project",
         "decision",
@@ -947,10 +1112,18 @@ export class Authority {
     };
     if (input.defaultProjectId !== undefined)
       policy.defaultProjectId = input.defaultProjectId;
+    try {
+      validateAssistantPolicy(policy);
+    } catch {
+      throw new AuthorityError("invalid_request", "policy is invalid");
+    }
+    const persistedPolicy = JSON.stringify(policy, null, 2);
+    if (Buffer.byteLength(persistedPolicy, "utf8") > MAX_ASSISTANT_POLICY_BYTES)
+      throw new AuthorityError("invalid_request", "policy is invalid");
     const dirs = vaultPaths(this.root);
     await atomicWrite(
       path.join(dirs.assistants, `${input.assistantId}.policy.json`),
-      JSON.stringify(policy, null, 2),
+      persistedPolicy,
     );
     const token = generateToken();
     const tokenPath = writeTokenFile(this.root, input.assistantId, token);
@@ -1038,9 +1211,9 @@ export class Authority {
     // Floor 1: no active highly_sensitive record visible to a sub-ceiling view.
     const lowCeiling: AssistantPolicyV1 = {
       schemaVersion: 1,
-      policyId: "__verify_low__",
+      policyId: "verify_low_policy",
       version: 1,
-      assistantId: "__verify_low__",
+      assistantId: "verify_low_assistant",
       displayName: "verify",
       enabled: true,
       defaultDecision: "deny",

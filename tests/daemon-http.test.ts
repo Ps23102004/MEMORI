@@ -17,6 +17,8 @@ import {
   type CreateDaemonOptions,
   type DaemonServer,
 } from "@memori/daemon";
+import { MAX_MEMORY_RECORD_BYTES } from "@memori/schema";
+import { vaultPaths } from "@memori/vault";
 import { makeMemory, isoNow } from "./helpers.ts";
 
 interface Fixture {
@@ -415,6 +417,125 @@ describe(
           assert.eq(f.authority.status().counts, before);
           assert.eq(fs.readFileSync(outsideGuard, "utf8"), "unchanged");
           assert.eq(fs.readdirSync(f.base).sort(), ["outside-guard", "vault"]);
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "rejects a sub-request-cap record above the canonical record byte cap",
+      async () => {
+        const f = await fixture();
+        try {
+          const record = makeMemory({
+            vaultId: "vault_local",
+            relations: {
+              supersedes: [],
+              supersededBy: [],
+              contradicts: [],
+              duplicates: [],
+              derivedFrom: [],
+              related: Array.from(
+                { length: 4050 },
+                (_, index) =>
+                  `mem_${String(index).padStart(4, "0")}_${"x".repeat(118)}`,
+              ),
+            },
+          });
+          const payload = Buffer.from(JSON.stringify(record));
+          assert.ok(payload.length > MAX_MEMORY_RECORD_BYTES);
+          assert.ok(payload.length < 1024 * 1024);
+          const response = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/record",
+            auth(f.ownerToken),
+            payload,
+          );
+          assert.eq(response.status, 400);
+          assert.eq(
+            response.body.toString("utf8"),
+            '{"error":{"code":"invalid_request","message":"request rejected"}}',
+          );
+          assert.ok(
+            !fs.existsSync(
+              path.join(vaultPaths(f.root).memories, `${record.id}.md`),
+            ),
+          );
+          assert.eq(fs.readdirSync(vaultPaths(f.root).historyMemories), []);
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "recomputes omitted or supplied record hashes and reloads both records",
+      async () => {
+        const f = await fixture();
+        try {
+          const omittedRecord = {
+            ...makeMemory({
+              vaultId: "vault_local",
+              canonicalText: "HTTP_HASH_OMITTED_RELOAD_MARKER",
+            }),
+            id: "mem_http_hash_omitted",
+          };
+          const { contentHash: _omittedHash, ...omittedBody } = omittedRecord;
+          void _omittedHash;
+          const omittedResponse = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/record",
+            auth(f.ownerToken),
+            JSON.stringify(omittedBody),
+          );
+          assert.eq(omittedResponse.status, 201);
+
+          const attackerHash = "f".repeat(64);
+          const suppliedRecord = {
+            ...makeMemory({
+              vaultId: "vault_local",
+              canonicalText: "HTTP_HASH_SUPPLIED_RELOAD_MARKER",
+            }),
+            id: "mem_http_hash_supplied",
+            contentHash: attackerHash,
+          };
+          const suppliedResponse = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/record",
+            auth(f.ownerToken),
+            JSON.stringify(suppliedRecord),
+          );
+          assert.eq(suppliedResponse.status, 201);
+          const suppliedResult = JSON.parse(
+            suppliedResponse.body.toString("utf8"),
+          ) as { contentHash?: unknown };
+          assert.ok(
+            typeof suppliedResult.contentHash === "string" &&
+              suppliedResult.contentHash !== attackerHash,
+            "supplied hash text is non-authoritative",
+          );
+
+          const reopened = new Authority({
+            root: f.root,
+            createIfMissing: false,
+          });
+          reopened.open();
+          for (const [query, id] of [
+            ["HTTP_HASH_OMITTED_RELOAD", omittedRecord.id],
+            ["HTTP_HASH_SUPPLIED_RELOAD", suppliedRecord.id],
+          ] as const) {
+            const result = await reopened.search(
+              { role: "owner" },
+              { query, purpose: "review" },
+            );
+            assert.ok(JSON.stringify(result).includes(id));
+          }
         } finally {
           await f.close();
         }

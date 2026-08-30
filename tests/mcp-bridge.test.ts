@@ -30,6 +30,8 @@ const DAEMON_ENTRY = join(
 );
 const ASSISTANT_ID = "asst_mcp_sdk";
 const SECRET_MEMORY = "MCP_SECRET_MEMORY_4ddfc2b3";
+const PROJECT_RESTRICTED_MEMORY =
+  "MCP_PROJECT_RESTRICTED_MEMORY_9db2a701 official sdk loopback";
 const LEGACY_RAW_TOKEN = "MCP_LEGACY_RAW_TOKEN_8c6f2d9a";
 const HOSTILE_ARGUMENT = "MCP_HOSTILE_ARGUMENT_79f1c38e";
 const WRONG_TARGET_HANDOFF = "MCP_WRONG_TARGET_HANDOFF_77a28db1";
@@ -197,6 +199,7 @@ async function seedVault(root: string): Promise<SeededVault> {
     tokenBudget: 800,
   });
   const visible = makeMemory({
+    vaultId: "vault_local",
     title: "Visible MCP record",
     canonicalText: "official sdk loopback evidence",
     sharing: {
@@ -209,6 +212,7 @@ async function seedVault(root: string): Promise<SeededVault> {
     },
   });
   const secret = makeMemory({
+    vaultId: "vault_local",
     title: "Denied MCP record",
     canonicalText: SECRET_MEMORY,
     sensitivity: "highly_sensitive",
@@ -221,8 +225,22 @@ async function seedVault(root: string): Promise<SeededVault> {
       allowedProjectIds: [],
     },
   });
+  const projectRestricted = makeMemory({
+    vaultId: "vault_local",
+    title: "Project-restricted MCP record",
+    canonicalText: PROJECT_RESTRICTED_MEMORY,
+    sharing: {
+      defaultDecision: "allow",
+      allowedAssistantIds: [],
+      deniedAssistantIds: [],
+      allowedPurposes: [],
+      deniedPurposes: [],
+      allowedProjectIds: ["project_other"],
+    },
+  });
   await authority.createDurableRecord(visible);
   await authority.createDurableRecord(secret);
+  await authority.createDurableRecord(projectRestricted);
   await authority.createHandoff({
     schemaVersion: 1,
     id: "handoff_mcp_sdk",
@@ -709,6 +727,10 @@ describe(
           !firstText(search).includes(SECRET_MEMORY),
           "denied memory is absent from MCP output",
         );
+        assert.ok(
+          !firstText(search).includes(PROJECT_RESTRICTED_MEMORY),
+          "a record restricted to another project is absent from MCP output",
+        );
 
         const preview = await fixture.client.callTool({
           name: "memori_context_preview",
@@ -738,6 +760,7 @@ describe(
           !firstText(preview).includes(SECRET_MEMORY),
           "active preview never exposes referenced denied record content",
         );
+        assert.ok(!firstText(preview).includes(PROJECT_RESTRICTED_MEMORY));
 
         const budgetedPreview = await fixture.client.callTool({
           name: "memori_context_preview",
