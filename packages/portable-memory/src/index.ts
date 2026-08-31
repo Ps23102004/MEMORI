@@ -1,30 +1,92 @@
 /**
- * Portable Memory `.mem` adapter -- MEMORI internal L0 deterministic export.
+ * Canonical in-memory portable object contract.
  *
- * Honest status (spec 15): this is an internal, inspectable, checksummed,
- * tombstone-first export seam. It is NOT claimed conformant with official
- * Portable Memory fixtures, which are not vendored locally. A plain `.mem`
- * bundle is NOT encrypted. Unknown fields are preserved via `ext`.
+ * This module deliberately does not implement a `.mem` file/archive, streaming
+ * parser, vault mutation, encryption, or official Portable Memory conformance.
  */
 import { createHash } from "node:crypto";
-import type { MemoryRecordV1 } from "@memori/schema";
-import type { Tombstone } from "@memori/audit";
+import {
+  MAX_MEMORY_RECORD_BYTES,
+  validateMemoryRecord,
+  verifyMemoryRecordHash,
+  type MemoryRecordV1,
+} from "@memori/schema";
+import { validateTombstone, type Tombstone } from "@memori/audit";
 
-export const MEMBUNDLE_SCHEMA_VERSION = "memori-portable/0.1";
+export const MEMBUNDLE_SCHEMA_VERSION = "memori-portable/0.2";
+
+const CHECKSUM_KEYS = [
+  "manifest.json",
+  "records.jsonl",
+  "tombstones.jsonl",
+] as const;
+const ENVELOPE_KEYS = [
+  "schema",
+  "exportedAt",
+  "vaultId",
+  "manifest",
+  "records",
+  "tombstones",
+  "checksums",
+  "ext",
+  "encryption",
+] as const;
+const MANIFEST_KEYS = [
+  "schemaVersion",
+  "vaultId",
+  "recordCount",
+  "tombstoneIds",
+] as const;
+const SAFE_RESOURCE_ID = /^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/;
+const CANONICAL_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const LOWER_HEX_64 = /^[0-9a-f]{64}$/;
+const RESERVED_NAMES = new Set([
+  "con",
+  "prn",
+  "aux",
+  "nul",
+  "clock$",
+  "owner",
+  "root",
+  "admin",
+  "administrator",
+  "system",
+]);
+
+export const SAFETY = Object.freeze({
+  maxRecordBytes: MAX_MEMORY_RECORD_BYTES,
+  maxRecords: 10_000,
+  maxTombstones: 10_000,
+  maxTombstoneBytes: 64 * 1024,
+  maxExtBytes: 256 * 1024,
+  maxAggregateBytes: 64 * 1024 * 1024,
+  maxJsonDepth: 64,
+  maxJsonNodes: 250_000,
+  maxJsonContainerEntries: 100_000,
+} as const);
+
+type JsonPrimitive = null | boolean | number | string;
+type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;
+type JsonObject = { [key: string]: JsonValue };
+type DataObject = Record<string, unknown>;
 
 export interface MemBundle {
-  schema: string;
+  schema: typeof MEMBUNDLE_SCHEMA_VERSION;
   exportedAt: string;
   vaultId: string;
   manifest: {
-    schemaVersion: number;
+    schemaVersion: 2;
     vaultId: string;
     recordCount: number;
     tombstoneIds: string[];
   };
   records: MemoryRecordV1[];
   tombstones: Tombstone[];
-  checksums: Record<string, string>;
+  checksums: {
+    "manifest.json": string;
+    "records.jsonl": string;
+    "tombstones.jsonl": string;
+  };
   ext: Record<string, unknown>;
   encryption: "plaintext";
 }
@@ -38,14 +100,628 @@ export class BundleValidationError extends Error {
   }
 }
 
-export const SAFETY = {
-  maxRecordBytes: 512 * 1024,
-  maxRecords: 100000,
-  maxTombstones: 100000,
-} as const;
+interface CloneBudget {
+  nodes: number;
+}
 
-function sha256(s: string): string {
-  return createHash("sha256").update(s).digest("hex");
+interface AggregateBudget {
+  bytes: number;
+}
+
+interface ComponentDigests {
+  checksums: MemBundle["checksums"];
+  aggregateBytes: number;
+}
+
+function boundary<T>(operation: () => T): T {
+  try {
+    return operation();
+  } catch (error) {
+    if (error instanceof BundleValidationError) throw error;
+    throw new BundleValidationError(
+      "invalid_json",
+      "portable input is not canonical JSON data",
+    );
+  }
+}
+
+function invalid(code: string, message: string): never {
+  throw new BundleValidationError(code, message);
+}
+
+function ordinal(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function hasUnpairedSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function ownDataObject(value: unknown, code: string): DataObject {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    invalid(code, "must be a plain data object");
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null)
+    invalid(code, "must be a plain data object");
+  const keys = Reflect.ownKeys(value);
+  if (keys.length > SAFETY.maxJsonContainerEntries)
+    invalid(code, "contains too many fields");
+  for (const key of keys) {
+    if (typeof key !== "string") invalid(code, "contains a symbol field");
+    if (hasUnpairedSurrogate(key))
+      invalid(code, "contains an invalid Unicode field name");
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (
+      descriptor === undefined ||
+      !descriptor.enumerable ||
+      !("value" in descriptor)
+    )
+      invalid(code, "must contain only enumerable data fields");
+  }
+  return value as DataObject;
+}
+
+function ownDenseArray(
+  value: unknown,
+  code: string,
+  maxLength: number,
+): unknown[] {
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype)
+    invalid(code, "must be a plain array");
+  if (value.length > maxLength) invalid(code, "contains too many entries");
+  const ownKeys = Reflect.ownKeys(value);
+  if (ownKeys.some((key) => typeof key === "symbol"))
+    invalid(code, "contains a symbol field");
+  const stringKeys = ownKeys.filter(
+    (key): key is string => typeof key === "string" && key !== "length",
+  );
+  if (stringKeys.length !== value.length)
+    invalid(code, "must not be sparse or contain extra fields");
+  for (let index = 0; index < value.length; index++) {
+    const key = String(index);
+    if (stringKeys[index] !== key)
+      invalid(code, "must not be sparse or contain extra fields");
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (
+      descriptor === undefined ||
+      !descriptor.enumerable ||
+      !("value" in descriptor)
+    )
+      invalid(code, "must contain only enumerable data entries");
+  }
+  return value;
+}
+
+function exactKeys(
+  object: DataObject,
+  required: readonly string[],
+  optional: readonly string[] = [],
+  code = "invalid_shape",
+): void {
+  const allowed = new Set([...required, ...optional]);
+  for (const key of Object.keys(object)) {
+    if (!allowed.has(key)) invalid(code, "contains an unknown field");
+  }
+  for (const key of required) {
+    if (!Object.hasOwn(object, key)) invalid(code, "is missing a field");
+  }
+}
+
+function cloneJson(
+  value: unknown,
+  code: string,
+  depth = 0,
+  ancestors = new Set<object>(),
+  budget: CloneBudget = { nodes: 0 },
+): JsonValue {
+  budget.nodes++;
+  if (budget.nodes > SAFETY.maxJsonNodes)
+    invalid(code, "contains too many JSON values");
+  if (depth > SAFETY.maxJsonDepth) invalid(code, "is nested too deeply");
+  if (value === null || typeof value === "boolean") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) invalid(code, "contains a non-finite number");
+    return Object.is(value, -0) ? 0 : value;
+  }
+  if (typeof value === "string") {
+    if (hasUnpairedSurrogate(value))
+      invalid(code, "contains invalid Unicode text");
+    return value;
+  }
+  if (typeof value !== "object") invalid(code, "contains a non-JSON value");
+  if (ancestors.has(value)) invalid(code, "contains a cycle");
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const source = ownDenseArray(value, code, SAFETY.maxJsonContainerEntries);
+      const result: JsonValue[] = [];
+      for (const entry of source)
+        result.push(cloneJson(entry, code, depth + 1, ancestors, budget));
+      return result;
+    }
+    const source = ownDataObject(value, code);
+    const result: JsonObject = {};
+    for (const key of Object.keys(source).sort(ordinal)) {
+      Object.defineProperty(result, key, {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: cloneJson(source[key], code, depth + 1, ancestors, budget),
+      });
+    }
+    return result;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+function canonicalJson(value: JsonValue): string {
+  if (value === null) return "null";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number" || typeof value === "boolean")
+    return JSON.stringify(value);
+  if (Array.isArray(value))
+    return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+  return `{${Object.keys(value)
+    .sort(ordinal)
+    .map(
+      (key) =>
+        `${JSON.stringify(key)}:${canonicalJson(value[key] as JsonValue)}`,
+    )
+    .join(",")}}`;
+}
+
+function quotedStringBytes(value: string, limit: number): number {
+  let bytes = 2;
+  for (let index = 0; index < value.length && bytes <= limit; index++) {
+    const unit = value.charCodeAt(index);
+    if (unit === 0x22 || unit === 0x5c) bytes += 2;
+    else if (
+      unit === 0x08 ||
+      unit === 0x09 ||
+      unit === 0x0a ||
+      unit === 0x0c ||
+      unit === 0x0d
+    )
+      bytes += 2;
+    else if (unit <= 0x1f) bytes += 6;
+    else if (unit <= 0x7f) bytes += 1;
+    else if (unit <= 0x7ff) bytes += 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff) {
+      bytes += 4;
+      index++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+function canonicalByteLength(value: JsonValue, limit: number): number {
+  if (value === null) return 4;
+  if (typeof value === "string") return quotedStringBytes(value, limit);
+  if (typeof value === "boolean") return value ? 4 : 5;
+  if (typeof value === "number")
+    return Buffer.byteLength(JSON.stringify(value));
+  let bytes = 2;
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length && bytes <= limit; index++) {
+      if (index > 0) bytes++;
+      bytes += canonicalByteLength(value[index] as JsonValue, limit - bytes);
+    }
+    return bytes;
+  }
+  const keys = Object.keys(value).sort(ordinal);
+  for (let index = 0; index < keys.length && bytes <= limit; index++) {
+    if (index > 0) bytes++;
+    const key = keys[index] as string;
+    bytes += quotedStringBytes(key, limit - bytes) + 1;
+    if (bytes <= limit)
+      bytes += canonicalByteLength(value[key] as JsonValue, limit - bytes);
+  }
+  return bytes;
+}
+
+function chargeAggregate(
+  value: unknown,
+  budget: AggregateBudget | undefined,
+  finalLf: boolean,
+): void {
+  if (budget === undefined) return;
+  const canonical = canonicalJson(value as JsonValue);
+  budget.bytes += Buffer.byteLength(canonical, "utf8") + (finalLf ? 1 : 0);
+  if (budget.bytes > SAFETY.maxAggregateBytes)
+    invalid("bundle_too_large", "bundle exceeds aggregate byte limit");
+}
+
+function safeVaultId(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 128 ||
+    hasUnpairedSurrogate(value)
+  )
+    invalid("invalid_vault", "vault identifier is invalid");
+  const lower = value.toLowerCase();
+  if (
+    !SAFE_RESOURCE_ID.test(value) ||
+    RESERVED_NAMES.has(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower) ||
+    lower.startsWith("tmp") ||
+    lower.startsWith("temp") ||
+    lower.endsWith("tmp") ||
+    lower.endsWith("temp")
+  )
+    invalid("invalid_vault", "vault identifier is invalid");
+  return value;
+}
+
+function canonicalIso(value: unknown): string {
+  if (typeof value !== "string" || !CANONICAL_ISO.test(value))
+    invalid("invalid_date", "export timestamp is invalid");
+  const milliseconds = Date.parse(value);
+  if (
+    !Number.isFinite(milliseconds) ||
+    new Date(milliseconds).toISOString() !== value
+  )
+    invalid("invalid_date", "export timestamp is invalid");
+  return value;
+}
+
+function normalizeRecord(value: unknown, vaultId: string): MemoryRecordV1 {
+  const normalized = cloneJson(value, "invalid_record");
+  try {
+    validateMemoryRecord(normalized);
+    verifyMemoryRecordHash(normalized);
+  } catch {
+    invalid("invalid_record", "record is invalid");
+  }
+  if (normalized.vaultId !== vaultId)
+    invalid("vault_mismatch", "record vault does not match bundle vault");
+  const bytes = Buffer.byteLength(
+    canonicalJson(normalized as unknown as JsonValue),
+    "utf8",
+  );
+  if (bytes > SAFETY.maxRecordBytes)
+    invalid("record_too_large", "record exceeds byte limit");
+  return normalized;
+}
+
+function normalizeTombstone(value: unknown, memoryOnly: boolean): Tombstone {
+  const normalized = cloneJson(value, "invalid_tombstone");
+  let tombstone: Tombstone;
+  try {
+    tombstone = validateTombstone(normalized);
+  } catch {
+    invalid("invalid_tombstone", "tombstone is invalid");
+  }
+  if (memoryOnly && tombstone.kind !== "memory")
+    invalid("invalid_tombstone", "portable tombstones must target memory");
+  const bytes = Buffer.byteLength(
+    canonicalJson(tombstone as unknown as JsonValue),
+    "utf8",
+  );
+  if (bytes > SAFETY.maxTombstoneBytes)
+    invalid("tombstone_too_large", "tombstone exceeds byte limit");
+  return tombstone;
+}
+
+function normalizeRecords(
+  source: unknown,
+  vaultId: string,
+  requireActive: boolean,
+  aggregate?: AggregateBudget,
+): MemoryRecordV1[] {
+  const values = ownDenseArray(source, "invalid_records", SAFETY.maxRecords);
+  const records: MemoryRecordV1[] = [];
+  const ids = new Set<string>();
+  for (const value of values) {
+    const record = normalizeRecord(value, vaultId);
+    if (ids.has(record.id))
+      invalid("duplicate_record", "record identifiers must be unique");
+    ids.add(record.id);
+    if (requireActive && record.status !== "active")
+      invalid("invalid_record_status", "bundle records must be active");
+    chargeAggregate(record, aggregate, true);
+    records.push(record);
+  }
+  return records.sort((left, right) => ordinal(left.id, right.id));
+}
+
+function normalizeExportRecords(
+  source: unknown,
+  vaultId: string,
+  tombstoned: ReadonlySet<string>,
+  aggregate: AggregateBudget,
+): MemoryRecordV1[] {
+  const values = ownDenseArray(source, "invalid_records", SAFETY.maxRecords);
+  const records: MemoryRecordV1[] = [];
+  const ids = new Set<string>();
+  for (const value of values) {
+    const record = normalizeRecord(value, vaultId);
+    if (ids.has(record.id))
+      invalid("duplicate_record", "record identifiers must be unique");
+    ids.add(record.id);
+    if (record.status === "active" && !tombstoned.has(record.id)) {
+      chargeAggregate(record, aggregate, true);
+      records.push(record);
+    }
+  }
+  return records.sort((left, right) => ordinal(left.id, right.id));
+}
+
+function tombstoneKey(tombstone: Tombstone): string {
+  return `${tombstone.kind}\0${tombstone.targetId}`;
+}
+
+function normalizeTombstones(
+  source: unknown,
+  memoryOnly: boolean,
+  aggregate?: AggregateBudget,
+): Tombstone[] {
+  const values = ownDenseArray(
+    source,
+    "invalid_tombstones",
+    SAFETY.maxTombstones,
+  );
+  const tombstones: Tombstone[] = [];
+  const ids = new Set<string>();
+  const targets = new Set<string>();
+  for (const value of values) {
+    const tombstone = normalizeTombstone(value, memoryOnly);
+    const key = tombstoneKey(tombstone);
+    if (ids.has(tombstone.id))
+      invalid("duplicate_tombstone", "tombstone identifiers must be unique");
+    if (targets.has(key))
+      invalid("duplicate_tombstone", "tombstone targets must be unique");
+    ids.add(tombstone.id);
+    targets.add(key);
+    chargeAggregate(tombstone, aggregate, true);
+    tombstones.push(tombstone);
+  }
+  return tombstones.sort(
+    (left, right) =>
+      ordinal(left.targetId, right.targetId) || ordinal(left.id, right.id),
+  );
+}
+
+function normalizeExt(
+  value: unknown,
+  aggregate?: AggregateBudget,
+): Record<string, unknown> {
+  const normalized = cloneJson(value, "invalid_ext");
+  if (
+    normalized === null ||
+    typeof normalized !== "object" ||
+    Array.isArray(normalized)
+  )
+    invalid("invalid_ext", "extension data must be an object");
+  const bytes = canonicalByteLength(normalized, SAFETY.maxExtBytes);
+  if (bytes > SAFETY.maxExtBytes)
+    invalid("ext_too_large", "extension data exceeds byte limit");
+  if (aggregate !== undefined) {
+    aggregate.bytes += bytes;
+    if (aggregate.bytes > SAFETY.maxAggregateBytes)
+      invalid("bundle_too_large", "bundle exceeds aggregate byte limit");
+  }
+  return normalized;
+}
+
+function metadataComponent(bundle: {
+  schema: typeof MEMBUNDLE_SCHEMA_VERSION;
+  exportedAt: string;
+  vaultId: string;
+  manifest: MemBundle["manifest"];
+  ext: Record<string, unknown>;
+  encryption: "plaintext";
+}): JsonValue {
+  return cloneJson(
+    {
+      schema: bundle.schema,
+      exportedAt: bundle.exportedAt,
+      vaultId: bundle.vaultId,
+      manifest: bundle.manifest,
+      ext: bundle.ext,
+      encryption: bundle.encryption,
+    },
+    "invalid_manifest",
+  );
+}
+
+function rowDigest(
+  rows: readonly (MemoryRecordV1 | Tombstone)[],
+  perRowLimit: number,
+  code: string,
+): { digest: string; bytes: number } {
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for (const row of rows) {
+    const canonical = canonicalJson(row as unknown as JsonValue);
+    const rowBytes = Buffer.byteLength(canonical, "utf8");
+    if (rowBytes > perRowLimit) invalid(code, "row exceeds byte limit");
+    hash.update(canonical, "utf8");
+    hash.update("\n", "utf8");
+    bytes += rowBytes + 1;
+    if (bytes > SAFETY.maxAggregateBytes)
+      invalid("bundle_too_large", "bundle exceeds aggregate byte limit");
+  }
+  return { digest: hash.digest("hex"), bytes };
+}
+
+function componentDigests(input: {
+  schema: typeof MEMBUNDLE_SCHEMA_VERSION;
+  exportedAt: string;
+  vaultId: string;
+  manifest: MemBundle["manifest"];
+  records: readonly MemoryRecordV1[];
+  tombstones: readonly Tombstone[];
+  ext: Record<string, unknown>;
+  encryption: "plaintext";
+}): ComponentDigests {
+  const metadata = canonicalJson(metadataComponent(input));
+  const metadataBytes = Buffer.byteLength(metadata, "utf8");
+  const records = rowDigest(
+    input.records,
+    SAFETY.maxRecordBytes,
+    "record_too_large",
+  );
+  const tombstones = rowDigest(
+    input.tombstones,
+    SAFETY.maxTombstoneBytes,
+    "tombstone_too_large",
+  );
+  const aggregateBytes = metadataBytes + records.bytes + tombstones.bytes;
+  if (aggregateBytes > SAFETY.maxAggregateBytes)
+    invalid("bundle_too_large", "bundle exceeds aggregate byte limit");
+  return {
+    aggregateBytes,
+    checksums: {
+      "manifest.json": createHash("sha256")
+        .update(metadata, "utf8")
+        .digest("hex"),
+      "records.jsonl": records.digest,
+      "tombstones.jsonl": tombstones.digest,
+    },
+  };
+}
+
+function normalizedManifest(
+  value: unknown,
+  vaultId: string,
+  records: readonly MemoryRecordV1[],
+  tombstones: readonly Tombstone[],
+): MemBundle["manifest"] {
+  const source = ownDataObject(value, "invalid_manifest");
+  exactKeys(source, MANIFEST_KEYS, [], "invalid_manifest");
+  if (source.schemaVersion !== 2)
+    invalid("invalid_manifest", "manifest version must be 2");
+  if (safeVaultId(source.vaultId) !== vaultId)
+    invalid("vault_mismatch", "manifest vault does not match bundle vault");
+  if (
+    typeof source.recordCount !== "number" ||
+    !Number.isSafeInteger(source.recordCount) ||
+    source.recordCount < 0 ||
+    source.recordCount > SAFETY.maxRecords ||
+    source.recordCount !== records.length
+  )
+    invalid("invalid_manifest", "manifest record count is invalid");
+  const ids = ownDenseArray(
+    source.tombstoneIds,
+    "invalid_manifest",
+    SAFETY.maxTombstones,
+  );
+  const expected = tombstones.map((tombstone) => tombstone.id);
+  if (
+    ids.length !== expected.length ||
+    ids.some((id, index) => id !== expected[index])
+  )
+    invalid("invalid_manifest", "manifest tombstone order is invalid");
+  return {
+    schemaVersion: 2,
+    vaultId,
+    recordCount: records.length,
+    tombstoneIds: [...expected],
+  };
+}
+
+function normalizedChecksums(value: unknown): MemBundle["checksums"] {
+  const source = ownDataObject(value, "invalid_checksums");
+  exactKeys(source, CHECKSUM_KEYS, [], "invalid_checksums");
+  const manifest = source["manifest.json"];
+  const records = source["records.jsonl"];
+  const tombstones = source["tombstones.jsonl"];
+  if (
+    typeof manifest !== "string" ||
+    !LOWER_HEX_64.test(manifest) ||
+    typeof records !== "string" ||
+    !LOWER_HEX_64.test(records) ||
+    typeof tombstones !== "string" ||
+    !LOWER_HEX_64.test(tombstones)
+  )
+    invalid("invalid_checksums", "checksum is invalid");
+  return {
+    "manifest.json": manifest,
+    "records.jsonl": records,
+    "tombstones.jsonl": tombstones,
+  };
+}
+
+function assertChecksums(
+  actual: MemBundle["checksums"],
+  expected: MemBundle["checksums"],
+): void {
+  for (const key of CHECKSUM_KEYS) {
+    if (actual[key] !== expected[key])
+      invalid("checksum_mismatch", "bundle checksum does not match");
+  }
+}
+
+function assembleBundle(input: {
+  exportedAt: string;
+  vaultId: string;
+  records: MemoryRecordV1[];
+  tombstones: Tombstone[];
+  ext: Record<string, unknown>;
+}): MemBundle {
+  const manifest: MemBundle["manifest"] = {
+    schemaVersion: 2,
+    vaultId: input.vaultId,
+    recordCount: input.records.length,
+    tombstoneIds: input.tombstones.map((tombstone) => tombstone.id),
+  };
+  const metadata = {
+    schema: MEMBUNDLE_SCHEMA_VERSION as typeof MEMBUNDLE_SCHEMA_VERSION,
+    exportedAt: input.exportedAt,
+    vaultId: input.vaultId,
+    manifest,
+    records: input.records,
+    tombstones: input.tombstones,
+    ext: input.ext,
+    encryption: "plaintext" as const,
+  };
+  return { ...metadata, checksums: componentDigests(metadata).checksums };
+}
+
+function exportBundleInternal(params: {
+  vaultId: string;
+  records: MemoryRecordV1[];
+  tombstones: Tombstone[];
+  exportedAt: string;
+  ext?: Record<string, unknown>;
+}): MemBundle {
+  const source = ownDataObject(params, "invalid_export");
+  exactKeys(
+    source,
+    ["vaultId", "records", "tombstones", "exportedAt"],
+    ["ext"],
+    "invalid_export",
+  );
+  const vaultId = safeVaultId(source.vaultId);
+  const exportedAt = canonicalIso(source.exportedAt);
+  const aggregate = { bytes: 0 };
+  const tombstones = normalizeTombstones(source.tombstones, true, aggregate);
+  const tombstoned = new Set(tombstones.map((tombstone) => tombstone.targetId));
+  // Every source record is validated before status filtering, while omitted
+  // records are not retained in a second aggregate allocation.
+  const records = normalizeExportRecords(
+    source.records,
+    vaultId,
+    tombstoned,
+    aggregate,
+  );
+  const ext = normalizeExt(
+    source.ext === undefined ? {} : source.ext,
+    aggregate,
+  );
+  return assembleBundle({ exportedAt, vaultId, records, tombstones, ext });
 }
 
 export function exportBundle(params: {
@@ -55,112 +731,140 @@ export function exportBundle(params: {
   exportedAt: string;
   ext?: Record<string, unknown>;
 }): MemBundle {
-  const active = params.records.filter((r) => r.status === "active");
-  const tombstones = params.tombstones;
-  const checksums: Record<string, string> = {};
-  checksums["records.jsonl"] = sha256(
-    active.map((r) => JSON.stringify(r)).join("\n"),
-  );
-  checksums["tombstones.jsonl"] = sha256(
-    tombstones.map((t) => JSON.stringify(t)).join("\n"),
-  );
-  if (active.length > SAFETY.maxRecords)
-    throw new BundleValidationError(
-      "too_many_records",
-      `export has ${active.length} records`,
-    );
-  if (tombstones.length > SAFETY.maxTombstones)
-    throw new BundleValidationError(
-      "too_many_tombstones",
-      "too many tombstones",
-    );
-  for (const r of active) {
-    if (JSON.stringify(r).length > SAFETY.maxRecordBytes)
-      throw new BundleValidationError(
-        "record_too_large",
-        `record ${r.id} exceeds byte limit`,
-      );
-  }
-  return {
-    schema: MEMBUNDLE_SCHEMA_VERSION,
-    exportedAt: params.exportedAt,
-    vaultId: params.vaultId,
-    manifest: {
-      schemaVersion: 1,
-      vaultId: params.vaultId,
-      recordCount: active.length,
-      tombstoneIds: tombstones.map((t) => t.targetId),
-    },
-    records: active,
+  return boundary(() => exportBundleInternal(params));
+}
+
+/** Validate and return a fresh, canonical, input-independent bundle. */
+function validateBundleInternal(value: unknown): MemBundle {
+  const source = ownDataObject(value, "invalid_envelope");
+  exactKeys(source, ENVELOPE_KEYS, [], "invalid_envelope");
+  if (source.schema !== MEMBUNDLE_SCHEMA_VERSION)
+    invalid("schema_mismatch", "portable schema is unsupported");
+  if (source.encryption !== "plaintext")
+    invalid("unsupported_encryption", "portable encryption is unsupported");
+  const vaultId = safeVaultId(source.vaultId);
+  const exportedAt = canonicalIso(source.exportedAt);
+  const aggregate = { bytes: 0 };
+  const records = normalizeRecords(source.records, vaultId, true, aggregate);
+  const tombstones = normalizeTombstones(source.tombstones, true, aggregate);
+  const tombstoned = new Set(tombstones.map((tombstone) => tombstone.targetId));
+  if (records.some((record) => tombstoned.has(record.id)))
+    invalid("record_tombstone_conflict", "bundle contradicts its tombstones");
+  const ext = normalizeExt(source.ext, aggregate);
+  const manifest = normalizedManifest(
+    source.manifest,
+    vaultId,
+    records,
     tombstones,
-    checksums,
-    ext: params.ext ?? {},
-    encryption: "plaintext",
+  );
+  const actualChecksums = normalizedChecksums(source.checksums);
+  const normalized = {
+    schema: MEMBUNDLE_SCHEMA_VERSION as typeof MEMBUNDLE_SCHEMA_VERSION,
+    exportedAt,
+    vaultId,
+    manifest,
+    records,
+    tombstones,
+    ext,
+    encryption: "plaintext" as const,
+  };
+  const expectedChecksums = componentDigests(normalized).checksums;
+  assertChecksums(actualChecksums, expectedChecksums);
+  return { ...normalized, checksums: { ...expectedChecksums } };
+}
+
+export function validateBundle(value: unknown): MemBundle {
+  return boundary(() => validateBundleInternal(value));
+}
+
+function stableMergedTombstones(tombstones: Tombstone[]): Tombstone[] {
+  return tombstones.sort(
+    (left, right) =>
+      ordinal(left.kind, right.kind) ||
+      ordinal(left.targetId, right.targetId) ||
+      ordinal(left.id, right.id),
+  );
+}
+
+/**
+ * Pure, deterministic merge. Local tombstone metadata wins for a repeated
+ * kind+target authority key; memory tombstones suppress records.
+ */
+function mergeBundleIntoInternal(
+  existing: MemoryRecordV1[],
+  existingTombstones: Tombstone[],
+  value: unknown,
+): { merged: MemoryRecordV1[]; tombstones: Tombstone[] } {
+  const bundle = validateBundle(value);
+  const localAggregate = { bytes: 0 };
+  const localRecords = normalizeRecords(
+    existing,
+    bundle.vaultId,
+    true,
+    localAggregate,
+  );
+  const localTombstones = normalizeTombstones(
+    existingTombstones,
+    false,
+    localAggregate,
+  );
+
+  const tombstonesByKey = new Map<string, Tombstone>();
+  const tombstoneIdKeys = new Map<string, string>();
+  for (const tombstone of localTombstones) {
+    const key = tombstoneKey(tombstone);
+    tombstonesByKey.set(key, tombstone);
+    tombstoneIdKeys.set(tombstone.id, key);
+  }
+  for (const tombstone of bundle.tombstones) {
+    const key = tombstoneKey(tombstone);
+    const priorIdKey = tombstoneIdKeys.get(tombstone.id);
+    if (priorIdKey !== undefined && priorIdKey !== key)
+      invalid("tombstone_id_conflict", "tombstone identifier is ambiguous");
+    if (tombstonesByKey.has(key)) continue;
+    tombstonesByKey.set(key, tombstone);
+    tombstoneIdKeys.set(tombstone.id, key);
+  }
+  const tombstones = stableMergedTombstones([...tombstonesByKey.values()]);
+  const deletedMemoryIds = new Set(
+    tombstones
+      .filter((tombstone) => tombstone.kind === "memory")
+      .map((tombstone) => tombstone.targetId),
+  );
+
+  const recordsById = new Map<string, MemoryRecordV1>();
+  for (const record of localRecords) {
+    if (!deletedMemoryIds.has(record.id)) recordsById.set(record.id, record);
+  }
+  for (const record of bundle.records) {
+    if (deletedMemoryIds.has(record.id)) continue;
+    const prior = recordsById.get(record.id);
+    if (prior === undefined || record.version > prior.version) {
+      recordsById.set(record.id, record);
+      continue;
+    }
+    if (
+      record.version === prior.version &&
+      record.contentHash !== prior.contentHash
+    )
+      invalid("record_version_conflict", "record version is ambiguous");
+  }
+  const merged = [...recordsById.values()].sort((left, right) =>
+    ordinal(left.id, right.id),
+  );
+  const outputAggregate = { bytes: 0 };
+  return {
+    merged: normalizeRecords(merged, bundle.vaultId, true, outputAggregate),
+    tombstones: normalizeTombstones(tombstones, false, outputAggregate),
   };
 }
 
-/**
- * Validate a bundle: schema match, checksum integrity, and safety limits.
- * Throws on any violation. Tombstone-aware callers must apply tombstones before
- * additions on import.
- */
-export function validateBundle(bundle: MemBundle): MemBundle {
-  if (bundle.schema !== MEMBUNDLE_SCHEMA_VERSION)
-    throw new BundleValidationError(
-      "schema_mismatch",
-      `expected ${MEMBUNDLE_SCHEMA_VERSION}`,
-    );
-  if (bundle.encryption !== "plaintext")
-    throw new BundleValidationError(
-      "unsupported_encryption",
-      "only plaintext bundles supported; envelopes are P1",
-    );
-  const expectedRecords = sha256(
-    bundle.records.map((r) => JSON.stringify(r)).join("\n"),
-  );
-  if (expectedRecords !== bundle.checksums["records.jsonl"])
-    throw new BundleValidationError(
-      "records_checksum",
-      "records checksum mismatch",
-    );
-  const expectedTomb = sha256(
-    bundle.tombstones.map((t) => JSON.stringify(t)).join("\n"),
-  );
-  if (expectedTomb !== bundle.checksums["tombstones.jsonl"])
-    throw new BundleValidationError(
-      "tombstones_checksum",
-      "tombstones checksum mismatch",
-    );
-  for (const r of bundle.records) {
-    if (JSON.stringify(r).length > SAFETY.maxRecordBytes)
-      throw new BundleValidationError(
-        "record_too_large",
-        "record exceeds limit",
-      );
-  }
-  return bundle;
-}
-
-/**
- * Idempotent merge by (id, version): newer version wins; tombstones win over
- * any record with the same id, so deleted content is not resurrected.
- */
 export function mergeBundleInto(
   existing: MemoryRecordV1[],
-  tombstones: Tombstone[],
-  bundle: MemBundle,
+  existingTombstones: Tombstone[],
+  value: unknown,
 ): { merged: MemoryRecordV1[]; tombstones: Tombstone[] } {
-  validateBundle(bundle);
-  const tombById = new Map<string, Tombstone>(
-    [...tombstones, ...bundle.tombstones].map((t) => [t.targetId, t]),
+  return boundary(() =>
+    mergeBundleIntoInternal(existing, existingTombstones, value),
   );
-  const tomb = Array.from(tombById.values());
-  const byId = new Map<string, MemoryRecordV1>();
-  for (const r of existing) byId.set(r.id, r);
-  for (const r of bundle.records) {
-    if (tombById.has(r.id)) continue;
-    const prev = byId.get(r.id);
-    if (!prev || r.version > prev.version) byId.set(r.id, r);
-  }
-  return { merged: Array.from(byId.values()), tombstones: tomb };
 }
