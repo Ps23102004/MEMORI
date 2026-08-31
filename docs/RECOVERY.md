@@ -50,6 +50,11 @@
 
 ## Not implemented or not proven
 
+- The shipped web F0 surface can diagnose only credential-free daemon/vault
+  health and retry the bounded request. It performs no recovery mutation and
+  exposes no owner credential. Browser backup/restore controls remain
+  unimplemented.
+
 - P0-4D exposes owner-only backup create/status and isolated restore
   preview/commit/recover/status through bounded loopback HTTP, API-client, and
   CLI contracts. Prepared capabilities persist in a strict private 32-entry,

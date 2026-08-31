@@ -9,7 +9,7 @@ MCP SDK server ── credential-backed HTTP ├──► daemon ──► canon
   ▲                                      │                  │
   └── official SDK stdio client          │                  ├── records/audit/policy
                                          │                  └── bounded handoff loader
-future web client ── not implemented ────┘
+web health client ── credential-free GET /health ─┘
 ```
 
 - The **daemon** is the storage, policy, authorization-time, audit, and mutation
@@ -25,8 +25,21 @@ future web client ── not implemented ────┘
   assistant setup/config, safe daemon startup, and the bounded assistant operations.
   Generated generic and Qwen Code descriptors point to the built MCP entry when the
   CLI itself is built and never embed token content.
-- `apps/web` currently has no application source. Browser UI, accessibility, and
-  end-user CSRF integration are not production claims in Phase 5A.
+- The **web F0** app is a static browser bundle and exact-loopback server. Its
+  browser-only client can call only credential-free `GET /health`; it sends no
+  bearer, cookie, CSRF token, body, or owner mutation. Owner workflows remain
+  visibly locked until a separate credential ceremony is reviewed.
+
+## Browser health boundary
+
+The browser client accepts only `http://127.0.0.1:<port>`,
+`http://localhost:<port>`, or `http://[::1]:<port>` at the exact root. It rejects
+credentials, paths, queries, fragments, redirects, alternate host spellings,
+implicit ports, oversized bodies, malformed UTF-8/JSON, and non-exact health
+records. Timeout and caller cancellation cover both headers and body streaming.
+The daemon still requires the browser's exact configured Origin before returning
+health. An opaque fetch failure is reported honestly as unreachable or Origin not
+configured; the UI does not infer that the daemon is offline.
 
 ## Data and authorization
 
@@ -97,28 +110,32 @@ operations, while assistant MCP remains exactly four non-backup tools.
 
 ## Build and process artifacts
 
-`pnpm build` uses pinned esbuild to emit five ignored Node 22 ESM artifacts:
+`pnpm build` uses pinned esbuild to emit five ignored Node 22 ESM artifacts and
+three ignored static browser artifacts:
 
 - `apps/daemon/dist/index.js`
 - `apps/daemon/dist/server.js`
 - `apps/daemon/dist/handoff-loader-worker.js`
 - `apps/mcp/dist/index.js`
 - `apps/cli/dist/index.js`
+- `apps/web/dist/index.html`
+- `apps/web/dist/assets/index.js`
+- `apps/web/dist/assets/index.css`
 
-Each build compiles before replacing only these three known `dist` directories,
-rejects repository paths in output, marks entries executable, and prints a sorted
-byte count and SHA-256 list. Package `main`, `bin`, `build`, and `start` fields point
-to these artifacts. The source test runner uses an explicit `source` export condition;
-ordinary package resolution uses `dist`.
+Each build compiles before replacing only the four known `dist` directories,
+rejects repository paths in output, applies executable modes only to Node entry
+artifacts, and prints a sorted byte count and SHA-256 list. The web server exposes
+only the three fixed files, validates its exact Host, binds only loopback, and
+sets a restrictive CSP and no-store/security headers.
 
 The CLI keeps its optional daemon-start import as an explicit workspace package
 boundary so that the daemon resolves its sibling worker from the daemon `dist`
-directory. All five artifacts are built together by the root build and package-local
+directory. All eight artifacts are built together by the root build and package-local
 start scripts use their corresponding emitted entry.
 
 The built daemon reports its OS-assigned port to its parent over a fixed IPC message.
 The artifact E2E smoke starts the daemon with a path-containing-spaces vault, creates
-real credentials/policy/handoff state, exercises the executable CLI and official MCP
+real credentials/policy/handoff state, verifies substantive web artifacts, exercises the executable CLI and official MCP
 SDK client including active-handoff worker delivery, then proves signal shutdown,
 port release, and child/worker cleanup.
 
@@ -129,7 +146,8 @@ port release, and child/worker cleanup.
   partial hash contract; no automatic legacy migration exists yet.
 - Complete deletion propagation through cache/vector/durable FTS, a web backup
   and restore workflow, `.mem` archive conformance, Review Inbox lifecycle,
-  browser UI, accessibility, Ollama integration, and packaging as a desktop
-  application remain future work. Strict local `.mbak` publication, isolated
+  owner/review UI, automated axe/Playwright coverage, Ollama integration, and
+  packaging as a desktop application remain future work. A truthful read-only
+  browser health surface, strict local `.mbak` publication, isolated
   absent-destination restore, and owner HTTP/API-client/CLI workflows exist.
 - MEMORI is an application authorization boundary, not an operating-system sandbox.

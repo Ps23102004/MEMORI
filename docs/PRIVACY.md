@@ -24,6 +24,13 @@ Optional Ollama support and a browser Privacy Center are design intentions, not
 implemented Phase 5A features. No claim is made about data handling by future model,
 browser, plugin, or third-party integrations.
 
+P0-WEB-F0 ships only a credential-free local health view. Its request omits
+credentials and cookies and contains no owner token, CSRF value, body, memory
+content, or mutation. Only an exact configured loopback Origin can read the
+bounded health record. Presentation preferences may be stored locally; the
+daemon address is not persisted as a connection claim. Browser owner authority
+and the Privacy Center remain unimplemented.
+
 ## Logs and errors
 
 MCP stdout is reserved for official protocol frames. MCP and daemon lifecycle

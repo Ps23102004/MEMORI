@@ -13,7 +13,7 @@
     "dev:daemon": "pnpm --filter @memori/daemon run dev",
     "build": "node scripts/build.mjs",
     "start": "pnpm --filter @memori/daemon start",
-    "typecheck": "tsc -p tsconfig.check.json",
+    "typecheck": "tsc -p tsconfig.check.json && tsc -p apps/web/tsconfig.json",
     "lint": "node scripts/lint.mjs",
     "format": "node scripts/format-check.mjs --write",
     "format:check": "node scripts/format-check.mjs",
@@ -24,7 +24,7 @@
     "test:e2e": "pnpm build && node scripts/smoke-built.mjs",
     "test:a11y": "node --conditions=source --experimental-strip-types scripts/run-tests.mjs a11y",
     "benchmark": "node --experimental-strip-types scripts/benchmark.ts",
-    "verify": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm build && pnpm test && pnpm test:e2e"
+    "verify": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm build && pnpm test && pnpm test:a11y && pnpm test:e2e"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",

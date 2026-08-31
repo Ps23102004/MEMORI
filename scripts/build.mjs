@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -7,10 +13,12 @@ import { build, formatMessages } from "esbuild";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const requestedTarget = process.argv[2] ?? "all";
-const validTargets = new Set(["all", "daemon", "mcp", "cli"]);
+const validTargets = new Set(["all", "daemon", "mcp", "cli", "web"]);
 
 if (process.argv.length > 3 || !validTargets.has(requestedTarget)) {
-  process.stderr.write("build failed: expected all, daemon, mcp, or cli\n");
+  process.stderr.write(
+    "build failed: expected all, daemon, mcp, cli, or web\n",
+  );
   process.exit(2);
 }
 
@@ -29,12 +37,22 @@ const packages = {
   },
   cli: {
     directory: join(repositoryRoot, "apps", "cli", "dist"),
-    entries: [["apps/cli/src/index.ts", "index.js"]],
+    entries: [["apps/cli/src/index.ts", "index.js", "node"]],
+  },
+  web: {
+    directory: join(repositoryRoot, "apps", "web", "dist"),
+    entries: [
+      ["apps/web/index.html", "index.html", "static"],
+      ["apps/web/src/main.ts", "assets/index.js", "browser"],
+      ["apps/web/src/styles.css", "assets/index.css", "css"],
+    ],
   },
 };
 
 const selectedNames =
-  requestedTarget === "all" ? ["daemon", "mcp", "cli"] : [requestedTarget];
+  requestedTarget === "all"
+    ? ["daemon", "mcp", "cli", "web"]
+    : [requestedTarget];
 
 function repositoryPath(value) {
   return relative(repositoryRoot, value).split(sep).join("/");
@@ -44,17 +62,20 @@ function compareOrdinal(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-async function compile(source, output) {
+async function compile(source, output, kind) {
   const sourcePath = join(repositoryRoot, source);
   const outputPath = join(output.directory, output.name);
+  if (kind === "static") {
+    return { path: outputPath, contents: readFileSync(sourcePath) };
+  }
   const result = await build({
     absWorkingDir: repositoryRoot,
     entryPoints: [sourcePath],
     outfile: outputPath,
     bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node22",
+    platform: kind === "node" ? "node" : "browser",
+    format: kind === "node" ? "esm" : undefined,
+    target: kind === "node" ? "node22" : "es2022",
     charset: "utf8",
     legalComments: "none",
     minify: false,
@@ -62,9 +83,10 @@ async function compile(source, output) {
     treeShaking: true,
     write: false,
     logLevel: "silent",
+    conditions: kind === "node" ? ["source", "node"] : ["source", "browser"],
     external: source === "apps/cli/src/index.ts" ? ["@memori/daemon"] : [],
     banner:
-      source === "apps/cli/src/index.ts"
+      kind !== "node" || source === "apps/cli/src/index.ts"
         ? undefined
         : { js: "#!/usr/bin/env node" },
   });
@@ -78,12 +100,16 @@ try {
   const compiled = [];
   for (const name of selectedNames) {
     const packageBuild = packages[name];
-    for (const [source, outputName] of packageBuild.entries) {
+    for (const [source, outputName, kind = "node"] of packageBuild.entries) {
       compiled.push(
-        await compile(source, {
-          directory: packageBuild.directory,
-          name: outputName,
-        }),
+        await compile(
+          source,
+          {
+            directory: packageBuild.directory,
+            name: outputName,
+          },
+          kind,
+        ),
       );
     }
   }
@@ -99,8 +125,13 @@ try {
   )) {
     if (artifact.contents.indexOf(forbiddenPath) >= 0)
       throw new Error("build output contains a local source path");
-    writeFileSync(artifact.path, artifact.contents, { mode: 0o755 });
-    chmodSync(artifact.path, 0o755);
+    mkdirSync(dirname(artifact.path), { recursive: true, mode: 0o755 });
+    const executable =
+      artifact.path.endsWith(".js") && !artifact.path.includes("/web/");
+    writeFileSync(artifact.path, artifact.contents, {
+      mode: executable ? 0o755 : 0o644,
+    });
+    chmodSync(artifact.path, executable ? 0o755 : 0o644);
     const digest = createHash("sha256").update(artifact.contents).digest("hex");
     process.stdout.write(
       `artifact ${repositoryPath(artifact.path)} bytes=${artifact.contents.byteLength} ` +

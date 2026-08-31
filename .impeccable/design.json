@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "name": "Signal Patchbay",
+  "direction": "Meter Bridge option 2",
+  "composition": {
+    "route": "browser → daemon → vault",
+    "first_viewport": "Low rail, dominant bridge, and real health ledger with the first row visible",
+    "desktop_viewports": [
+      "1440x900",
+      "1280x800"
+    ],
+    "mobile_viewports": [
+      "390x844",
+      "360x800"
+    ],
+    "mobile_transform": "Vertical connectors preserving the same verified-state semantics"
+  },
+  "seed": "8566ec1a",
+  "approved": true,
+  "approved_reference": ".impeccable/mocks/meter-bridge.png",
+  "approved_reference_metadata": ".impeccable/mocks/meter-bridge.json",
+  "surface_brief": "apps/web/.impeccable/surfaces/apps-web.md",
+  "screenshots": {
+    "glob": "docs/screenshots/web-f0/*.jpg",
+    "list": [
+      "docs/screenshots/web-f0/1440x900-light-available.jpg",
+      "docs/screenshots/web-f0/1280x800-dark-available.jpg",
+      "docs/screenshots/web-f0/1280x800-high-contrast-available.jpg",
+      "docs/screenshots/web-f0/390x844-light-available.jpg",
+      "docs/screenshots/web-f0/390x844-reduced-transparency-available.jpg",
+      "docs/screenshots/web-f0/360x800-dark-reduced-motion-unreachable.jpg"
+    ]
+  },
+  "implementation_targets": [
+    "1440x900",
+    "1280x800",
+    "390x844",
+    "360x800",
+    "light",
+    "dark",
+    "high-contrast",
+    "reduced-transparency",
+    "reduced-motion"
+  ],
+  "finish": {
+    "verdict": "PASS",
+    "review_rounds": 2,
+    "correction_rounds": 1,
+    "principle": "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md"
+  },
+  "corrected_issues": [
+    "Dark Retry control uses a contrast-safe signal foreground",
+    "The health ledger first row remains visible in both desktop first viewports",
+    "HTTP, oversized, and malformed health failures remain distinct; Fetch-hidden redirects use the honest combined no-response state",
+    "Mobile connectors illuminate only through verified route segments"
+  ],
+  "truth_boundary": {
+    "request": "GET /health",
+    "bounded": true,
+    "credential_free": true,
+    "credentials": false,
+    "cookies": false,
+    "csrf": false,
+    "owner_mutation": false,
+    "fake_data": false,
+    "owner_controls": "visibly locked",
+    "states": [
+      "loading",
+      "available",
+      "degraded health",
+      "vault unavailable",
+      "unreachable or Origin",
+      "timeout",
+      "HTTP",
+      "too-large",
+      "malformed",
+      "invalid",
+      "cancelled"
+    ]
+  },
+  "last-reviewed": "2026-08-31"
+}

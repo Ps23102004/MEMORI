@@ -48,10 +48,27 @@ for (const pkg of [
   }
 }
 
+for (const directory of ["apps/web/src", "packages/api-client/src"]) {
+  if (!existsSync(directory)) continue;
+  for (const file of readdirSync(directory)) {
+    if (!file.endsWith(".ts")) continue;
+    const text = readFileSync(join(directory, file), "utf8");
+    for (const bad of ["LOREM", "FAKE_", "TODO(FIX", "placeholder feature"])
+      if (text.includes(bad))
+        failures.push(`${directory}/${file}: contains ${bad}`);
+    if (
+      /(console\.(log|error|warn)\([^)]*(token|authorization|canonicalText))/i.test(
+        text,
+      )
+    )
+      failures.push(`${directory}/${file}: may log private material`);
+  }
+}
+
 if (failures.length > 0) {
   console.log("LINT FAIL:");
   for (const f of failures) console.log("  -", f);
   process.exit(1);
 }
-console.log("LINT PASS: no placeholder/leak patterns in core src/");
+console.log("LINT PASS: no placeholder/leak patterns in maintained source");
 process.exit(0);

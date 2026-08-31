@@ -42,5 +42,5 @@
     "apps/cli/src/**/*.ts",
     "scripts/**/*.ts"
   ],
-  "exclude": ["node_modules", "**/node_modules/**", "apps/web"]
+  "exclude": ["node_modules", "**/node_modules/**", "apps/web/src"]
 }

@@ -28,8 +28,9 @@
 6. **Loopback exposure, DNS rebinding, and CSRF** — the client and daemon accept only
    exact loopback authorities. The daemon validates Host and listener port before all
    routes. Browser Origin is denied unless exactly configured; browser owner mutations
-   additionally require an owner-only, expiring, single-use CSRF token. No web client
-   is currently shipped.
+   additionally require an owner-only, expiring, single-use CSRF token. The shipped
+   web F0 client is credential-free and read-only; no browser owner mutation is
+   exposed.
 7. **Request/response ambiguity and leakage** — request bodies have Content-Length and
    streaming caps, fatal UTF-8/JSON decoding, strict operation schemas, and an input
    deadline before mutation dispatch. Responses are serialized and capped before
@@ -37,6 +38,9 @@
    server bodies, stacks, or arbitrary network failures.
 8. **Redirect and retry exfiltration** — the API client refuses redirects at fetch,
    never follows hostile `Location` values, and never retries a proposal/mutation.
+   Native browser Fetch intentionally collapses `redirect: "error"` into an opaque
+   rejection, so the web UI classifies it with unreachable/Origin failures instead
+   of claiming it identified a redirect.
 9. **MCP protocol corruption** — production uses the official SDK stdio lifecycle,
    bounds input and serialized tool output, propagates cancellation, keeps stdout
    protocol-only, and emits only fixed diagnostics to stderr.
@@ -115,6 +119,9 @@
   syscalls. A destination-parent replacement after `mkdir` but before open fails
   before data is written yet can leave an empty transaction directory under the
   displaced parent.
+- The web F0 browser boundary proves exact-loopback health only. It does not yet
+  prove a safe owner-credential ceremony, browser mutation/CSRF lifecycle, or
+  automated axe/Playwright regression suite. Those remain P0 release blockers.
 - The built-artifact smoke uses only loopback listeners and proves local process
   behavior; it is not a general network sandbox or installer/package-signing test.
 - SSD secure erase and deletion from third-party systems are out of scope and are not

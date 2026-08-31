@@ -6,14 +6,14 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "scripts": {
-    "build": "echo 'no native build (TS-only)'",
+    "build": "node ../../scripts/build.mjs web",
+    "dev": "node ../../scripts/serve-web.mjs",
     "test": "node ../../scripts/run-tests.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@memori/ui": "workspace:*",
     "@memori/api-client": "workspace:*",
-    "@memori/brand": "workspace:*",
-    "@memori/config": "workspace:*"
+    "@memori/brand": "workspace:*"
   }
 }

@@ -15,6 +15,7 @@ const selectedDirectories = [
   "apps/cli/src",
   "apps/daemon/src",
   "apps/mcp/src",
+  "apps/web",
   "packages",
   "scripts",
   "tests",
@@ -29,6 +30,8 @@ const selectedFiles = [
   "apps/cli/package.json",
   "apps/daemon/package.json",
   "apps/mcp/package.json",
+  "apps/web/package.json",
+  "apps/web/tsconfig.json",
 ];
 const supportedExtensions = new Set([
   ".ts",
@@ -37,6 +40,8 @@ const supportedExtensions = new Set([
   ".md",
   ".yaml",
   ".yml",
+  ".css",
+  ".html",
 ]);
 const skippedDirectories = new Set([
   "node_modules",
@@ -62,9 +67,10 @@ function collect(directory, files) {
   }
 }
 
-const files = selectedFiles.map((file) => join(repositoryRoot, file));
+const selectedPaths = selectedFiles.map((file) => join(repositoryRoot, file));
 for (const directory of selectedDirectories)
-  collect(join(repositoryRoot, directory), files);
+  collect(join(repositoryRoot, directory), selectedPaths);
+const files = [...new Set(selectedPaths)];
 files.sort(compareOrdinal);
 
 const changed = [];

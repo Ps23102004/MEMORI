@@ -28,6 +28,23 @@ const daemonWorker = join(
 );
 const mcpEntry = join(repositoryRoot, "apps", "mcp", "dist", "index.js");
 const cliEntry = join(repositoryRoot, "apps", "cli", "dist", "index.js");
+const webHtml = join(repositoryRoot, "apps", "web", "dist", "index.html");
+const webScript = join(
+  repositoryRoot,
+  "apps",
+  "web",
+  "dist",
+  "assets",
+  "index.js",
+);
+const webStyles = join(
+  repositoryRoot,
+  "apps",
+  "web",
+  "dist",
+  "assets",
+  "index.css",
+);
 const apiClientSource = pathToFileURL(
   join(repositoryRoot, "packages", "api-client", "src", "index.ts"),
 ).href;
@@ -230,6 +247,27 @@ function createPrivateDirectory(pathname) {
   mkdirSync(pathname, { mode: 0o700 });
   if (process.platform !== "win32") chmodSync(pathname, 0o700);
   return realpathSync(pathname);
+}
+
+function assertBuiltWeb() {
+  for (const pathname of [webHtml, webScript, webStyles])
+    assert(existsSync(pathname), "built web artifact is missing");
+  const html = readFileSync(webHtml, "utf8");
+  const script = readFileSync(webScript, "utf8");
+  const styles = readFileSync(webStyles, "utf8");
+  assert(html.includes("8566ec1a"), "built web lost its direction contract");
+  assert(
+    html.includes("./assets/index.css") && html.includes("./assets/index.js"),
+    "built web does not reference deterministic assets",
+  );
+  assert(script.length > 1_000, "built web script is not substantive");
+  assert(styles.length > 1_000, "built web styles are not substantive");
+  assert(
+    !html.includes(".impeccable/mocks") &&
+      !script.includes(".impeccable/mocks") &&
+      !styles.includes(".impeccable/mocks"),
+    "built web shipped a design-reference raster",
+  );
 }
 
 async function startDaemon({ vaultRoot, restoreParentDirectory }) {
@@ -435,6 +473,7 @@ let sourceAssistantToken = "";
 let mcpPid;
 
 try {
+  assertBuiltWeb();
   sourceDaemon = await startDaemon({
     vaultRoot: sourceVaultRoot,
     restoreParentDirectory: restoreParent,
@@ -778,7 +817,7 @@ try {
     "handoff worker residue remained after preview",
   );
   process.stdout.write(
-    "built artifact e2e passed: daemon cli api mcp backup-restore handoff-worker\n",
+    "built artifact e2e passed: web daemon cli api mcp backup-restore handoff-worker\n",
   );
 } finally {
   try {
