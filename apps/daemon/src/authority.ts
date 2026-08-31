@@ -20,6 +20,7 @@ import {
   MAX_ASSISTANT_POLICY_BYTES,
   MAX_MEMORY_RECORD_BYTES,
   validateAssistantPolicy,
+  validateVaultManifest,
   validateMemoryRecord,
   verifyMemoryRecordHash,
   validateHandoffCapsulePayload,
@@ -72,12 +73,15 @@ import { loadHandoffCapsules } from "./handoff-files.ts";
 import { selectHandoff } from "./handoff-selection.ts";
 import {
   assertPortableApproval,
+  commitPreparedPortableImport,
   commitPortableExportFile,
   issuePortablePlan,
   immutablePortablePlan,
   MAX_PORTABLE_PLAN_CACHE_BYTES,
+  PortableTransactionError,
   preparePortableExport,
   preparePortableImport,
+  recoverPortableImportTransactions,
   validatePortableCommitInput,
   validatePortableExportInput,
   validatePortableFileInput,
@@ -85,6 +89,8 @@ import {
   type IssuedPortablePlan,
   type PortableApproval,
   type PortableExportResult,
+  type PortableImportResult,
+  type PortableRecoveryResult,
   type PortablePlan,
   type PreparedPortablePlan,
 } from "./portable-transaction.ts";
@@ -301,6 +307,12 @@ export class Authority {
   private memoryMutationTail: Promise<void> = Promise.resolve();
   private preparedPortablePlans = new Map<string, IssuedPortablePlan>();
   private preparedPortablePlanBytes = 0;
+  private portableAdmissionClosed = false;
+  private portableBarrierOwner: "import" | "recovery" | undefined;
+  private portableRecoveryPending = false;
+  private portableCleanupPending = false;
+  private activePortableReads = 0;
+  private portableReadDrain: (() => void)[] = [];
 
   constructor(opts: AuthorityOptions) {
     this.root = path.resolve(opts.root);
@@ -325,13 +337,63 @@ export class Authority {
   }
 
   open(): void {
-    const existing = readVault(this.root);
+    let transactionStatePresent = false;
+    try {
+      fs.lstatSync(path.join(this.root, ".transactions"));
+      transactionStatePresent = true;
+    } catch (error) {
+      if (
+        error !== null &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )
+        transactionStatePresent = false;
+      else transactionStatePresent = true;
+    }
+    let existing: VaultManifest | null;
+    try {
+      existing = readVault(this.root);
+    } catch (error) {
+      if (!transactionStatePresent) throw error;
+      this.portableRecoveryPending = true;
+      this.portableAdmissionClosed = true;
+      throw new AuthorityError(
+        "recovery_pending",
+        "portable import recovery is pending",
+      );
+    }
+    if (transactionStatePresent && existing !== null) {
+      try {
+        validateVaultManifest(existing);
+      } catch {
+        this.portableRecoveryPending = true;
+        this.portableAdmissionClosed = true;
+        throw new AuthorityError(
+          "recovery_pending",
+          "portable import recovery is pending",
+        );
+      }
+    }
     if (existing !== null) {
       this.vaultId = existing.vaultId;
       this.manifest = existing;
-    } else if (this.createIfMissing) {
+    }
+    if (transactionStatePresent) {
+      if (existing === null) {
+        this.portableRecoveryPending = true;
+        this.portableAdmissionClosed = true;
+        throw new AuthorityError(
+          "recovery_pending",
+          "portable import recovery is pending",
+        );
+      }
+      this.performPortableRecovery();
+      return;
+    }
+    if (existing === null && this.createIfMissing) {
       this.manifest = openOrCreateVault(this.root, this.vaultId);
-    } else {
+    } else if (existing === null) {
       this.manifest = {
         schemaVersion: 1,
         vaultId: this.vaultId,
@@ -452,6 +514,104 @@ export class Authority {
       () => undefined,
     );
     return result;
+  }
+
+  private assertPortableAvailable(): void {
+    if (this.portableAdmissionClosed || this.portableRecoveryPending)
+      throw new AuthorityError(
+        "recovery_pending",
+        "portable import recovery is pending",
+      );
+  }
+
+  private acquirePortableBarrier(owner: "import" | "recovery"): void {
+    if (this.portableBarrierOwner !== undefined)
+      throw new AuthorityError(
+        "recovery_pending",
+        "portable import recovery is pending",
+      );
+    this.portableBarrierOwner = owner;
+    this.portableAdmissionClosed = true;
+  }
+
+  private releasePortableBarrier(
+    owner: "import" | "recovery",
+    reopen: boolean,
+  ): void {
+    if (this.portableBarrierOwner !== owner)
+      throw new AuthorityError(
+        "recovery_pending",
+        "portable import recovery is pending",
+      );
+    this.portableBarrierOwner = undefined;
+    this.portableAdmissionClosed = !reopen;
+  }
+
+  private async withPortableRead<T>(operation: () => Promise<T>): Promise<T> {
+    this.assertPortableAvailable();
+    this.activePortableReads++;
+    try {
+      this.assertPortableAvailable();
+      return await operation();
+    } finally {
+      this.activePortableReads--;
+      if (this.activePortableReads === 0) {
+        const waiters = this.portableReadDrain.splice(0);
+        for (const resolve of waiters) resolve();
+      }
+    }
+  }
+
+  private waitForPortableReads(): Promise<void> {
+    if (this.activePortableReads === 0) return Promise.resolve();
+    return new Promise((resolve) => this.portableReadDrain.push(resolve));
+  }
+
+  private performPortableRecovery(): PortableRecoveryResult {
+    const acquiredHere = this.portableBarrierOwner === undefined;
+    if (acquiredHere) this.acquirePortableBarrier("recovery");
+    if (
+      this.portableBarrierOwner !== "recovery" ||
+      this.activePortableReads !== 0
+    ) {
+      if (acquiredHere && this.portableBarrierOwner === "recovery")
+        this.releasePortableBarrier("recovery", true);
+      throw new AuthorityError(
+        "recovery_pending",
+        "portable import recovery is pending",
+      );
+    }
+    try {
+      const result = recoverPortableImportTransactions(this.root, this.clock());
+      this.portableRecoveryPending = false;
+      this.portableCleanupPending = result.cleanupPending;
+      this.manifest = readVault(this.root) ?? this.manifest;
+      this.releasePortableBarrier("recovery", true);
+      return result;
+    } catch {
+      this.portableRecoveryPending = true;
+      this.portableBarrierOwner = undefined;
+      this.portableAdmissionClosed = true;
+      throw new AuthorityError(
+        "recovery_pending",
+        "portable import recovery is pending",
+      );
+    }
+  }
+
+  recoverPortableTransactionsForStartup(): PortableRecoveryResult {
+    return this.performPortableRecovery();
+  }
+
+  async recoverPortableTransactions(
+    caller: Caller,
+  ): Promise<PortableRecoveryResult> {
+    this.assertOwner(caller);
+    this.acquirePortableBarrier("recovery");
+    await this.waitForPortableReads();
+    return this.serializeMemoryMutation(async () =>
+      this.performPortableRecovery(),
+    );
   }
 
   private cachePortablePlan(prepared: PreparedPortablePlan): PortablePlan {
@@ -854,6 +1014,13 @@ export class Authority {
   }
 
   async search(caller: Caller, req: SearchRequest = {}): Promise<SearchResult> {
+    return this.withPortableRead(() => this.performSearch(caller, req));
+  }
+
+  private async performSearch(
+    caller: Caller,
+    req: SearchRequest,
+  ): Promise<SearchResult> {
     const start = process.hrtime.bigint();
     const s = await this.snapshot();
     const shared = await this.composeAccess(
@@ -871,6 +1038,13 @@ export class Authority {
     caller: Caller,
     req: ContextPreviewRequest = {},
   ): Promise<ContextPreviewResult> {
+    return this.withPortableRead(() => this.performPreview(caller, req));
+  }
+
+  private async performPreview(
+    caller: Caller,
+    req: ContextPreviewRequest,
+  ): Promise<ContextPreviewResult> {
     const start = process.hrtime.bigint();
     const s = await this.snapshot();
     const shared = await this.composeAccess(
@@ -887,6 +1061,13 @@ export class Authority {
   async readHandoff(
     caller: Caller,
     req: HandoffRequest = {},
+  ): Promise<HandoffResult> {
+    return this.withPortableRead(() => this.performReadHandoff(caller, req));
+  }
+
+  private async performReadHandoff(
+    caller: Caller,
+    req: HandoffRequest,
   ): Promise<HandoffResult> {
     const start = process.hrtime.bigint();
     const s = await this.snapshot();
@@ -1074,6 +1255,13 @@ export class Authority {
 
   /** PROP-ONLY write: create a pending proposal, never durable memory. */
   async propose(caller: Caller, req: ProposeRequest): Promise<ProposalResult> {
+    return this.withPortableRead(() => this.performPropose(caller, req));
+  }
+
+  private async performPropose(
+    caller: Caller,
+    req: ProposeRequest,
+  ): Promise<ProposalResult> {
     if (caller.role !== "assistant" && caller.role !== "owner")
       throw new AuthorityError(
         "not_authorized",
@@ -1171,6 +1359,7 @@ export class Authority {
   async createDurableRecord(
     rec: MemoryRecordV1,
   ): Promise<{ id: string; version: number; contentHash: string }> {
+    this.assertPortableAvailable();
     return this.serializeMemoryMutation(() =>
       this.performCreateDurableRecord(rec),
     );
@@ -1249,6 +1438,7 @@ export class Authority {
     memoryId: string,
     reason: string,
   ): Promise<DeleteMemoryResult> {
+    this.assertPortableAvailable();
     return this.serializeMemoryMutation(() =>
       this.performDeleteMemory(memoryId, reason),
     );
@@ -1348,6 +1538,7 @@ export class Authority {
     input: PortableExportInput,
   ): Promise<PortablePlan> {
     this.assertOwner(caller);
+    this.assertPortableAvailable();
     const request = validatePortableExportInput(input);
     return this.serializeMemoryMutation(async () => {
       const prepared = await preparePortableExport({
@@ -1366,6 +1557,7 @@ export class Authority {
     approval: PortableCommitInput,
   ): Promise<PortableExportResult> {
     this.assertOwner(caller);
+    this.assertPortableAvailable();
     const request = validatePortableCommitInput(approval);
     return this.serializeMemoryMutation(async () => {
       const prepared = this.preparedPortablePlan("export", request.planHash);
@@ -1396,6 +1588,7 @@ export class Authority {
     input: PortableFileInput,
   ): Promise<PortablePlan> {
     this.assertOwner(caller);
+    this.assertPortableAvailable();
     const request = validatePortableFileInput(input);
     return this.serializeMemoryMutation(async () => {
       const prepared = await preparePortableImport({
@@ -1405,6 +1598,76 @@ export class Authority {
         preparedAt: this.clock(),
       });
       return this.cachePortablePlan(prepared);
+    });
+  }
+
+  async commitPortableImport(
+    caller: Caller,
+    approval: PortableCommitInput,
+  ): Promise<PortableImportResult> {
+    this.assertOwner(caller);
+    const request = validatePortableCommitInput(approval);
+    this.assertPortableAvailable();
+    if (this.portableCleanupPending)
+      throw new AuthorityError(
+        "recovery_pending",
+        "portable import cleanup is pending",
+      );
+    this.acquirePortableBarrier("import");
+    await this.waitForPortableReads();
+    return this.serializeMemoryMutation(async () => {
+      let admitted = false;
+      try {
+        const issued = this.preparedPortablePlan("import", request.planHash);
+        assertPortableApproval(issued.authority, {
+          planHash: request.planHash,
+          sourceHash: request.sourceHash,
+          destinationHash: request.destinationHash,
+          secretReviewApproved: request.secretReviewApproved,
+        });
+        const current = preparePortableImport({
+          root: this.root,
+          directory: request.directory,
+          filename: request.filename,
+          preparedAt: issued.authority.preparedAt,
+        });
+        verifyPreparedEquivalent(issued, current);
+        admitted = true;
+        const result = commitPreparedPortableImport({
+          root: this.root,
+          prepared: current,
+          admittedAt: this.clock(),
+        });
+        this.deletePortablePlan(issued.authority.planHash);
+        this.manifest = readVault(this.root) ?? this.manifest;
+        this.portableRecoveryPending = false;
+        this.portableCleanupPending = result.cleanupPending;
+        this.releasePortableBarrier("import", true);
+        return result;
+      } catch (error) {
+        if (
+          error instanceof PortableTransactionError &&
+          error.code === "recovery_pending"
+        ) {
+          this.portableRecoveryPending = true;
+          this.portableBarrierOwner = undefined;
+          this.portableAdmissionClosed = true;
+          throw new AuthorityError(
+            "recovery_pending",
+            "portable import recovery is pending",
+          );
+        }
+        if (
+          error instanceof PortableTransactionError &&
+          error.code === "cleanup_pending"
+        )
+          this.portableCleanupPending = true;
+        if (!admitted || !this.portableRecoveryPending) {
+          if (this.portableBarrierOwner === "import")
+            this.releasePortableBarrier("import", true);
+        }
+        throw error;
+      }
     });
   }
 
@@ -1420,6 +1683,23 @@ export class Authority {
   }
 
   async createPolicy(input: {
+    assistantId: string;
+    displayName: string;
+    sensitivityCeiling: Sensitivity;
+    allowedScopes?: Array<{ kind: ScopeKind; id?: string }>;
+    allowedMemoryTypes?: MemoryType[];
+    allowedPurposes?: string[];
+    defaultProjectId?: string;
+    tokenBudget?: number;
+    maxItems?: number;
+    requirePreview?: boolean;
+    enabled?: boolean;
+  }): Promise<{ assistantId: string; tokenPath: string; token: string }> {
+    this.assertPortableAvailable();
+    return this.serializeMemoryMutation(() => this.performCreatePolicy(input));
+  }
+
+  private async performCreatePolicy(input: {
     assistantId: string;
     displayName: string;
     sensitivityCeiling: Sensitivity;
@@ -1503,6 +1783,7 @@ export class Authority {
   async createHandoff(
     input: Omit<HandoffCapsuleV1, "contentHash">,
   ): Promise<HandoffCapsuleV1> {
+    this.assertPortableAvailable();
     return this.serializeMemoryMutation(() => this.performCreateHandoff(input));
   }
 
@@ -1537,14 +1818,19 @@ export class Authority {
   }
 
   async receipts(): Promise<AccessReceiptV1[]> {
-    return (await receiptLog(this.root).readAll()).slice();
+    return this.withPortableRead(async () =>
+      (await receiptLog(this.root).readAll()).slice(),
+    );
   }
 
   async events(): Promise<Array<Record<string, unknown>>> {
-    return (await eventLog(this.root).readAll()).slice();
+    return this.withPortableRead(async () =>
+      (await eventLog(this.root).readAll()).slice(),
+    );
   }
 
   status(): DaemonStatus {
+    this.assertPortableAvailable();
     const dirs = vaultPaths(this.root);
     const count = (dir: string, ext: string): number =>
       fs.existsSync(dir)
@@ -1570,6 +1856,10 @@ export class Authority {
   }
 
   async verify(): Promise<VerifyReport> {
+    return this.withPortableRead(() => this.performVerify());
+  }
+
+  private async performVerify(): Promise<VerifyReport> {
     const s = await this.snapshot();
     const active = this.activeRecords(s);
     const tombs = new Set(
@@ -1674,6 +1964,7 @@ export class Authority {
   }
 
   async rebuild(): Promise<{ indexRevision: number; entries: number }> {
+    this.assertPortableAvailable();
     return this.serializeMemoryMutation(() => this.performRebuild());
   }
 

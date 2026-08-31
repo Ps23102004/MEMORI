@@ -1,9 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { TextDecoder } from "node:util";
 import {
   exportBundle,
+  MEM_FILE_SAFETY,
+  parseMemFileBytes,
   readMemFile,
   SAFETY,
   serializeMemFile,
@@ -32,8 +34,22 @@ export const PORTABLE_PLAN_SCHEMA = "memori-portable-plan/1" as const;
 export const MAX_PORTABLE_PLAN_ACTIONS = 512;
 export const MAX_PORTABLE_CONFLICT_SAMPLES = 16;
 export const MAX_PORTABLE_PLAN_CACHE_BYTES = 2 * 1024 * 1024;
+export const PORTABLE_IMPORT_JOURNAL_SCHEMA =
+  "memori-portable-import-journal/1" as const;
+export const PORTABLE_IMPORT_PRIOR_SCHEMA =
+  "memori-portable-import-prior/1" as const;
+export const MAX_PORTABLE_IMPORT_INTENT_BYTES = 256 * 1024;
+export const MAX_PORTABLE_IMPORT_JOURNAL_BYTES = 8 * 1024 * 1024;
+export const MAX_PORTABLE_IMPORT_JOURNAL_ROWS = 128;
 const MAX_RECORDS = 10_000;
 const MAX_MANIFEST_BYTES = 64 * 1024;
+const TRANSACTION_DIRECTORY = ".transactions";
+const JOURNAL_FILE = "journal.jsonl";
+const INCOMING_STAGE_FILE = "incoming.mem";
+const PRIOR_STAGE_FILE = "prior.json";
+const TRANSACTION_DIRECTORY_MODE = 0o700;
+const TRANSACTION_FILE_MODE = 0o600;
+const POSIX_MODES = process.platform !== "win32";
 
 export type PortableOperation = "export" | "import";
 
@@ -99,6 +115,101 @@ export interface PortableExportResult {
   tombstoneCount: number;
 }
 
+export interface PortableImportResult {
+  transactionId: string;
+  actionsApplied: number;
+  recordsAdded: number;
+  recordsUpdated: number;
+  recordsDeleted: number;
+  tombstonesAdded: number;
+  indexRevision: number;
+  cleanupPending: boolean;
+}
+
+export interface PortableRecoveryResult {
+  recovered: boolean;
+  transactionId?: string;
+  committed: boolean;
+  cleanupPending: boolean;
+}
+
+interface PortableImportPriorStage {
+  schema: typeof PORTABLE_IMPORT_PRIOR_SCHEMA;
+  vaultId: string;
+  records: Array<{
+    record: MemoryRecordV1;
+    canonicalBase64: string;
+    canonicalHash: string;
+  }>;
+  inventory: Array<{
+    id: string;
+    version: number;
+    contentHash: string;
+    status: MemoryRecordV1["status"];
+    sensitivity: MemoryRecordV1["sensitivity"];
+  }>;
+  tombstones: Tombstone[];
+}
+
+interface PortableImportIntent {
+  schema: typeof PORTABLE_IMPORT_JOURNAL_SCHEMA;
+  type: "intent";
+  transactionId: string;
+  admittedAt: string;
+  preparedAt: string;
+  locationHash: string;
+  planHash: string;
+  sourceHash: string;
+  destinationHash: string;
+  outputHash: string;
+  actionDigest: string;
+  counts: PortablePlan["counts"];
+  conflicts: string[];
+  committable: boolean;
+  secretReviewRequired: true;
+  incomingStageHash: string;
+  priorStageHash: string;
+  manifestPreFileHash: string;
+  manifestPostFileHash: string;
+  projectionPreHash: string;
+  projectionPostHash: string;
+  actions: PortableAction[];
+  preManifest: VaultManifest;
+  postManifest: VaultManifest;
+}
+
+interface PortableImportCommit {
+  schema: typeof PORTABLE_IMPORT_JOURNAL_SCHEMA;
+  type: "commit";
+  transactionId: string;
+  intentHash: string;
+  committedAt: string;
+}
+
+interface PortableImportCheckpoint {
+  schema: typeof PORTABLE_IMPORT_JOURNAL_SCHEMA;
+  type: "checkpoint";
+  transactionId: string;
+  intentHash: string;
+  priorJournalHash: string;
+  planHash: string;
+  sourceHash: string;
+  destinationHash: string;
+  outputHash: string;
+  actionDigest: string;
+  actionCount: number;
+  committedAt: string;
+}
+
+type PortableImportJournalRow =
+  PortableImportIntent | PortableImportCommit | PortableImportCheckpoint;
+
+interface ParsedImportJournal {
+  rows: PortableImportJournalRow[];
+  pending?: PortableImportIntent;
+  completedTransactionIds: Set<string>;
+}
+
 export class PortableTransactionError extends Error {
   readonly code: string;
 
@@ -112,6 +223,7 @@ export class PortableTransactionError extends Error {
 interface StrictRecord {
   record: MemoryRecordV1;
   rawHash: string;
+  rawByteLength: number;
 }
 
 export interface StrictPortableVaultState {
@@ -119,6 +231,7 @@ export interface StrictPortableVaultState {
   records: StrictRecord[];
   tombstones: Tombstone[];
   authoritativeTombstones: Tombstone[];
+  tombstoneLogBytes: number;
   destinationHash: string;
 }
 
@@ -136,6 +249,13 @@ interface RawBudget {
 interface OpenDirectory {
   descriptor: number;
   stats: fs.Stats;
+}
+
+interface BoundDirectory {
+  parentPath: string;
+  path: string;
+  parent: OpenDirectory;
+  opened: OpenDirectory;
 }
 
 interface ImportDerivation {
@@ -424,6 +544,10 @@ function sameDirectory(left: fs.Stats, right: fs.Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
+function sameInode(left: fs.Stats, right: fs.Stats): boolean {
+  return left.dev === right.dev && left.ino === right.ino;
+}
+
 function sameFile(left: fs.Stats, right: fs.Stats): boolean {
   return (
     left.dev === right.dev &&
@@ -520,6 +644,7 @@ function readRegular(
   openedDirectory: OpenDirectory,
   filename: string,
   maxBytes: number,
+  expectedMode?: number,
 ): Buffer {
   assertDirectory(directory, openedDirectory);
   const file = path.join(directory, filename);
@@ -527,6 +652,9 @@ function readRegular(
   if (
     before.isSymbolicLink() ||
     !before.isFile() ||
+    (POSIX_MODES &&
+      expectedMode !== undefined &&
+      (before.mode & 0o777) !== expectedMode) ||
     before.size < 0 ||
     before.size > maxBytes
   )
@@ -534,7 +662,13 @@ function readRegular(
   const descriptor = fs.openSync(file, fs.constants.O_RDONLY | noFollow());
   try {
     const opened = fs.fstatSync(descriptor);
-    if (!opened.isFile() || !sameFile(before, opened))
+    if (
+      !opened.isFile() ||
+      !sameFile(before, opened) ||
+      (POSIX_MODES &&
+        expectedMode !== undefined &&
+        (opened.mode & 0o777) !== expectedMode)
+    )
       fail("storage_changed", "portable vault storage changed");
     const bytes = readExact(descriptor, opened.size);
     const finalDescriptor = fs.fstatSync(descriptor);
@@ -560,6 +694,7 @@ function readOptionalRegular(
   openedDirectory: OpenDirectory,
   filename: string,
   maxBytes: number,
+  expectedMode?: number,
 ): Buffer | undefined {
   assertDirectory(directory, openedDirectory);
   const file = path.join(directory, filename);
@@ -579,7 +714,13 @@ function readOptionalRegular(
     return undefined;
   }
   try {
-    return readRegular(directory, openedDirectory, filename, maxBytes);
+    return readRegular(
+      directory,
+      openedDirectory,
+      filename,
+      maxBytes,
+      expectedMode,
+    );
   } catch (error) {
     if (errorCode(error) === "ENOENT")
       fail("storage_changed", "portable vault storage changed");
@@ -668,7 +809,11 @@ function strictRecords(
       )
         fail("invalid_record", "vault record binding is invalid");
       ids.add(value.id);
-      records.push({ record: clone(value), rawHash: hash(raw) });
+      records.push({
+        record: clone(value),
+        rawHash: hash(raw),
+        rawByteLength: raw.length,
+      });
     }
     assertDirectory(directory, opened);
     succeeded = true;
@@ -686,6 +831,7 @@ function strictTombstones(
   rows: Tombstone[];
   authoritative: Tombstone[];
   rawHash: string;
+  rawByteLength: number;
 } {
   const directory = vaultPaths(root).audit;
   const opened = openDirectory(directory);
@@ -699,7 +845,12 @@ function strictTombstones(
     );
     if (raw === undefined) {
       succeeded = true;
-      return { rows: [], authoritative: [], rawHash: hash(Buffer.alloc(0)) };
+      return {
+        rows: [],
+        authoritative: [],
+        rawHash: hash(Buffer.alloc(0)),
+        rawByteLength: 0,
+      };
     }
     chargeRaw(budget, raw.length);
     if (raw.length > 0 && raw[raw.length - 1] !== 0x0a)
@@ -744,6 +895,7 @@ function strictTombstones(
       rows,
       authoritative: sortRows(authoritative),
       rawHash: hash(raw),
+      rawByteLength: raw.length,
     };
     succeeded = true;
     return result;
@@ -770,6 +922,7 @@ export function readStrictPortableVaultState(
       records,
       tombstones: tombstones.rows,
       authoritativeTombstones: tombstones.authoritative,
+      tombstoneLogBytes: tombstones.rawByteLength,
       destinationHash: dataHash({
         manifest,
         records: records.map(({ record, rawHash }) => ({ record, rawHash })),
@@ -918,10 +1071,13 @@ function assemblePlan(
   });
 }
 
-function deriveImport(
-  state: StrictPortableVaultState,
+type PortableRecordSummary = PortableImportPriorStage["inventory"][number];
+
+function deriveImportAuthority(
+  localRecords: readonly PortableRecordSummary[],
+  localTombstones: readonly Tombstone[],
   bundle: MemBundle,
-): ImportDerivation {
+): Omit<ImportDerivation, "outputRecords"> & { deletedIds: Set<string> } {
   const actions: PortableAction[] = [];
   let actionCount = 0;
   const conflicts: string[] = [];
@@ -938,10 +1094,10 @@ function deriveImport(
 
   const localByKey = new Map<string, Tombstone>();
   const tombstoneIdKey = new Map<string, string>();
-  for (const tombstone of state.tombstones) {
+  for (const tombstone of localTombstones) {
     tombstoneIdKey.set(tombstone.id, `${tombstone.kind}:${tombstone.targetId}`);
   }
-  for (const tombstone of state.authoritativeTombstones) {
+  for (const tombstone of localTombstones) {
     const key = `${tombstone.kind}:${tombstone.targetId}`;
     if (!localByKey.has(key)) localByKey.set(key, tombstone);
   }
@@ -973,10 +1129,7 @@ function deriveImport(
       .filter((entry) => entry.kind === "memory")
       .map((entry) => entry.targetId),
   );
-  const localById = new Map(
-    state.records.map(({ record }) => [record.id, record]),
-  );
-  const outputById = new Map<string, MemoryRecordV1>();
+  const localById = new Map(localRecords.map((record) => [record.id, record]));
   for (const local of localById.values()) {
     if (deletedIds.has(local.id)) {
       addAction({
@@ -985,15 +1138,12 @@ function deriveImport(
         preHash: local.contentHash,
         preVersion: local.version,
       });
-    } else {
-      outputById.set(local.id, clone(local));
     }
   }
   for (const incoming of bundle.records) {
     if (deletedIds.has(incoming.id)) continue;
     const local = localById.get(incoming.id);
     if (local === undefined) {
-      outputById.set(incoming.id, clone(incoming));
       addAction({
         kind: "add",
         id: incoming.id,
@@ -1018,7 +1168,6 @@ function deriveImport(
       addConflict(`sensitivity:${incoming.id}`);
       continue;
     }
-    outputById.set(incoming.id, clone(incoming));
     addAction({
       kind: "update",
       id: incoming.id,
@@ -1034,10 +1183,51 @@ function deriveImport(
     actionCount,
     conflicts: [...new Set(conflicts)].sort(ordinal),
     conflictCount,
+    outputTombstones,
+    deletedIds,
+  };
+}
+
+function deriveImport(
+  state: StrictPortableVaultState,
+  bundle: MemBundle,
+): ImportDerivation {
+  const localRecords = state.records.map(({ record }) => ({
+    id: record.id,
+    version: record.version,
+    contentHash: record.contentHash,
+    status: record.status,
+    sensitivity: record.sensitivity,
+  }));
+  const authority = deriveImportAuthority(
+    localRecords,
+    state.tombstones,
+    bundle,
+  );
+  const outputById = new Map<string, MemoryRecordV1>();
+  for (const { record } of state.records) {
+    if (!authority.deletedIds.has(record.id))
+      outputById.set(record.id, clone(record));
+  }
+  const incomingById = new Map(
+    bundle.records.map((record) => [record.id, record]),
+  );
+  for (const action of authority.actions) {
+    if (action.kind !== "add" && action.kind !== "update") continue;
+    const incoming = incomingById.get(action.id);
+    if (incoming === undefined)
+      fail("invalid_source", "portable source is invalid");
+    outputById.set(action.id, clone(incoming));
+  }
+  return {
+    actions: authority.actions,
+    actionCount: authority.actionCount,
+    conflicts: authority.conflicts,
+    conflictCount: authority.conflictCount,
     outputRecords: [...outputById.values()].sort((left, right) =>
       ordinal(left.id, right.id),
     ),
-    outputTombstones,
+    outputTombstones: authority.outputTombstones,
   };
 }
 
@@ -1128,9 +1318,58 @@ export function preparePortableImport(input: {
       location,
     );
     const state = readStrictPortableVaultState(input.root);
+    optionalFileHash(
+      vaultPaths(input.root).index,
+      "projection.json",
+      SAFETY.maxAggregateBytes,
+    );
     if (bundle.vaultId !== state.manifest.vaultId)
       fail("vault_mismatch", "portable source belongs to another vault");
     const derived = deriveImport(state, bundle);
+    let stageConflict = false;
+    try {
+      priorStageBytes(buildPriorStage(input.root, state, derived));
+    } catch (error) {
+      if (
+        error instanceof PortableTransactionError &&
+        error.code === "stage_too_large"
+      )
+        stageConflict = true;
+      else throw error;
+    }
+    let projectionConflict = false;
+    try {
+      projectedBytes(derived.outputRecords, derived.outputTombstones);
+    } catch (error) {
+      if (
+        error instanceof PortableTransactionError &&
+        error.code === "projection_limit"
+      )
+        projectionConflict = true;
+      else throw error;
+    }
+    let outputConflict = false;
+    try {
+      assertFinalStrictOutputFits(state, derived, bundle, input.preparedAt);
+    } catch (error) {
+      if (
+        error instanceof PortableTransactionError &&
+        error.code === "output_limit"
+      )
+        outputConflict = true;
+      else throw error;
+    }
+    const planConflicts = [
+      ...derived.conflicts,
+      ...(stageConflict ? ["stage_limit"] : []),
+      ...(projectionConflict ? ["projection_limit"] : []),
+      ...(outputConflict ? ["output_limit"] : []),
+    ].sort(ordinal);
+    const planConflictCount =
+      derived.conflictCount +
+      (stageConflict ? 1 : 0) +
+      (projectionConflict ? 1 : 0) +
+      (outputConflict ? 1 : 0);
     const sourceHash = hash(serializeMemFile(bundle));
     const outputHash = dataHash({
       records: derived.outputRecords,
@@ -1153,12 +1392,12 @@ export function preparePortableImport(input: {
         records: bundle.records.length,
         tombstones: bundle.tombstones.length,
         actions: derived.actionCount,
-        conflicts: derived.conflictCount,
+        conflicts: planConflictCount,
       },
       actions: derived.actions,
-      conflicts: derived.conflicts,
+      conflicts: planConflicts,
       committable:
-        derived.conflictCount === 0 &&
+        planConflictCount === 0 &&
         derived.actionCount <= MAX_PORTABLE_PLAN_ACTIONS,
       secretReviewRequired: true as const,
     };
@@ -1251,5 +1490,2497 @@ export function commitPortableExportFile(
     };
   } catch {
     fail("export_failed", "portable export failed");
+  }
+}
+
+function canonicalIso(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
+  )
+    fail("invalid_journal", "portable import journal is invalid");
+  const milliseconds = Date.parse(value);
+  if (
+    !Number.isFinite(milliseconds) ||
+    new Date(milliseconds).toISOString() !== value
+  )
+    fail("invalid_journal", "portable import journal is invalid");
+  return value;
+}
+
+function digest(value: unknown, code = "invalid_journal"): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
+    fail(code, "portable import transaction is invalid");
+  return value;
+}
+
+function safeTransactionId(value: unknown): string {
+  if (typeof value !== "string" || !/^ptx_[0-9a-f]{32}$/.test(value))
+    fail("invalid_journal", "portable import journal is invalid");
+  return value;
+}
+
+function validateJournalAction(value: unknown): PortableAction {
+  const base = exactOwnData(
+    value,
+    ["kind", "id"],
+    ["targetId", "preHash", "postHash", "preVersion", "postVersion"],
+    "invalid_journal",
+    "portable import journal is invalid",
+  );
+  const kind = base.get("kind");
+  const id = base.get("id");
+  if (
+    (kind !== "add" &&
+      kind !== "update" &&
+      kind !== "delete" &&
+      kind !== "tombstone_add") ||
+    typeof id !== "string" ||
+    id.length === 0 ||
+    id.length > 128 ||
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(id)
+  )
+    fail("invalid_journal", "portable import journal is invalid");
+  const numberField = (
+    key: "preVersion" | "postVersion",
+  ): number | undefined => {
+    if (!base.has(key)) return undefined;
+    const item = base.get(key);
+    if (!Number.isSafeInteger(item) || (item as number) < 1)
+      fail("invalid_journal", "portable import journal is invalid");
+    return item as number;
+  };
+  const stringField = (
+    key: "targetId" | "preHash" | "postHash",
+  ): string | undefined => {
+    if (!base.has(key)) return undefined;
+    const item = base.get(key);
+    if (typeof item !== "string")
+      fail("invalid_journal", "portable import journal is invalid");
+    return item;
+  };
+  const result: PortableAction = { kind, id };
+  const targetId = stringField("targetId");
+  const preHash = stringField("preHash");
+  const postHash = stringField("postHash");
+  const preVersion = numberField("preVersion");
+  const postVersion = numberField("postVersion");
+  if (preHash !== undefined) result.preHash = digest(preHash);
+  if (postHash !== undefined) result.postHash = digest(postHash);
+  if (targetId !== undefined) result.targetId = targetId;
+  if (preVersion !== undefined) result.preVersion = preVersion;
+  if (postVersion !== undefined) result.postVersion = postVersion;
+  const keys = Object.keys(result).sort(ordinal).join(",");
+  const expected =
+    kind === "add"
+      ? "id,kind,postHash,postVersion"
+      : kind === "update"
+        ? "id,kind,postHash,postVersion,preHash,preVersion"
+        : kind === "delete"
+          ? "id,kind,preHash,preVersion"
+          : "id,kind,postHash,targetId";
+  if (keys !== expected)
+    fail("invalid_journal", "portable import journal is invalid");
+  return result;
+}
+
+function validatedManifest(value: unknown): VaultManifest {
+  try {
+    validateVaultManifest(value);
+    return clone(value);
+  } catch {
+    fail("invalid_journal", "portable import journal is invalid");
+  }
+}
+
+function validatedIntentCounts(value: unknown): PortablePlan["counts"] {
+  const fields = exactOwnData(
+    value,
+    ["records", "tombstones", "actions", "conflicts"],
+    [],
+    "invalid_journal",
+    "portable import journal is invalid",
+  );
+  const records = fields.get("records");
+  const tombstones = fields.get("tombstones");
+  const actions = fields.get("actions");
+  const conflicts = fields.get("conflicts");
+  if (
+    !Number.isSafeInteger(records) ||
+    (records as number) < 0 ||
+    (records as number) > MAX_RECORDS ||
+    !Number.isSafeInteger(tombstones) ||
+    (tombstones as number) < 0 ||
+    (tombstones as number) > MAX_RECORDS ||
+    !Number.isSafeInteger(actions) ||
+    (actions as number) < 0 ||
+    (actions as number) > MAX_PORTABLE_PLAN_ACTIONS ||
+    conflicts !== 0
+  )
+    fail("invalid_journal", "portable import journal is invalid");
+  return {
+    records: records as number,
+    tombstones: tombstones as number,
+    actions: actions as number,
+    conflicts: 0,
+  };
+}
+
+function validateIntent(value: unknown): PortableImportIntent {
+  const fields = exactOwnData(
+    value,
+    [
+      "schema",
+      "type",
+      "transactionId",
+      "admittedAt",
+      "preparedAt",
+      "locationHash",
+      "planHash",
+      "sourceHash",
+      "destinationHash",
+      "outputHash",
+      "actionDigest",
+      "counts",
+      "conflicts",
+      "committable",
+      "secretReviewRequired",
+      "incomingStageHash",
+      "priorStageHash",
+      "manifestPreFileHash",
+      "manifestPostFileHash",
+      "projectionPreHash",
+      "projectionPostHash",
+      "actions",
+      "preManifest",
+      "postManifest",
+    ],
+    [],
+    "invalid_journal",
+    "portable import journal is invalid",
+  );
+  if (
+    fields.get("schema") !== PORTABLE_IMPORT_JOURNAL_SCHEMA ||
+    fields.get("type") !== "intent"
+  )
+    fail("invalid_journal", "portable import journal is invalid");
+  const rawActions = fields.get("actions");
+  if (
+    !Array.isArray(rawActions) ||
+    rawActions.length > MAX_PORTABLE_PLAN_ACTIONS
+  )
+    fail("invalid_journal", "portable import journal is invalid");
+  const actions = rawActions.map(validateJournalAction);
+  for (let index = 1; index < actions.length; index++) {
+    if (actionOrder(actions[index - 1]!, actions[index]!) >= 0)
+      fail("invalid_journal", "portable import journal is invalid");
+  }
+  const preManifest = validatedManifest(fields.get("preManifest"));
+  const postManifest = validatedManifest(fields.get("postManifest"));
+  const admittedAt = canonicalIso(fields.get("admittedAt"));
+  const preparedAt = canonicalIso(fields.get("preparedAt"));
+  const counts = validatedIntentCounts(fields.get("counts"));
+  const conflicts = fields.get("conflicts");
+  if (
+    !Array.isArray(conflicts) ||
+    conflicts.length !== 0 ||
+    fields.get("committable") !== true ||
+    fields.get("secretReviewRequired") !== true ||
+    counts.actions !== actions.length
+  )
+    fail("invalid_journal", "portable import journal is invalid");
+  if (
+    preManifest.vaultId !== postManifest.vaultId ||
+    postManifest.indexRevision !== preManifest.indexRevision + 1 ||
+    postManifest.createdAt !== preManifest.createdAt ||
+    postManifest.updatedAt !== admittedAt ||
+    canonicalJson(postManifest) !==
+      canonicalJson({
+        ...preManifest,
+        updatedAt: admittedAt,
+        indexRevision: preManifest.indexRevision + 1,
+      })
+  )
+    fail("invalid_journal", "portable import journal is invalid");
+  return {
+    schema: PORTABLE_IMPORT_JOURNAL_SCHEMA,
+    type: "intent",
+    transactionId: safeTransactionId(fields.get("transactionId")),
+    admittedAt,
+    preparedAt,
+    locationHash: digest(fields.get("locationHash")),
+    planHash: digest(fields.get("planHash")),
+    sourceHash: digest(fields.get("sourceHash")),
+    destinationHash: digest(fields.get("destinationHash")),
+    outputHash: digest(fields.get("outputHash")),
+    actionDigest: digest(fields.get("actionDigest")),
+    counts,
+    conflicts: [],
+    committable: true,
+    secretReviewRequired: true,
+    incomingStageHash: digest(fields.get("incomingStageHash")),
+    priorStageHash: digest(fields.get("priorStageHash")),
+    manifestPreFileHash: digest(fields.get("manifestPreFileHash")),
+    manifestPostFileHash: digest(fields.get("manifestPostFileHash")),
+    projectionPreHash: digest(fields.get("projectionPreHash")),
+    projectionPostHash: digest(fields.get("projectionPostHash")),
+    actions,
+    preManifest,
+    postManifest,
+  };
+}
+
+function validateCommit(value: unknown): PortableImportCommit {
+  const fields = exactOwnData(
+    value,
+    ["schema", "type", "transactionId", "intentHash", "committedAt"],
+    [],
+    "invalid_journal",
+    "portable import journal is invalid",
+  );
+  if (
+    fields.get("schema") !== PORTABLE_IMPORT_JOURNAL_SCHEMA ||
+    fields.get("type") !== "commit"
+  )
+    fail("invalid_journal", "portable import journal is invalid");
+  return {
+    schema: PORTABLE_IMPORT_JOURNAL_SCHEMA,
+    type: "commit",
+    transactionId: safeTransactionId(fields.get("transactionId")),
+    intentHash: digest(fields.get("intentHash")),
+    committedAt: canonicalIso(fields.get("committedAt")),
+  };
+}
+
+function validateCheckpoint(value: unknown): PortableImportCheckpoint {
+  const fields = exactOwnData(
+    value,
+    [
+      "schema",
+      "type",
+      "transactionId",
+      "intentHash",
+      "priorJournalHash",
+      "planHash",
+      "sourceHash",
+      "destinationHash",
+      "outputHash",
+      "actionDigest",
+      "actionCount",
+      "committedAt",
+    ],
+    [],
+    "invalid_journal",
+    "portable import journal is invalid",
+  );
+  if (
+    fields.get("schema") !== PORTABLE_IMPORT_JOURNAL_SCHEMA ||
+    fields.get("type") !== "checkpoint"
+  )
+    fail("invalid_journal", "portable import journal is invalid");
+  return {
+    schema: PORTABLE_IMPORT_JOURNAL_SCHEMA,
+    type: "checkpoint",
+    transactionId: safeTransactionId(fields.get("transactionId")),
+    intentHash: digest(fields.get("intentHash")),
+    priorJournalHash: digest(fields.get("priorJournalHash")),
+    planHash: digest(fields.get("planHash")),
+    sourceHash: digest(fields.get("sourceHash")),
+    destinationHash: digest(fields.get("destinationHash")),
+    outputHash: digest(fields.get("outputHash")),
+    actionDigest: digest(fields.get("actionDigest")),
+    actionCount:
+      Number.isSafeInteger(fields.get("actionCount")) &&
+      (fields.get("actionCount") as number) >= 0 &&
+      (fields.get("actionCount") as number) <= MAX_PORTABLE_PLAN_ACTIONS
+        ? (fields.get("actionCount") as number)
+        : fail("invalid_journal", "portable import journal is invalid"),
+    committedAt: canonicalIso(fields.get("committedAt")),
+  };
+}
+
+function validateJournalRow(value: unknown): PortableImportJournalRow {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    fail("invalid_journal", "portable import journal is invalid");
+  const descriptor = Object.getOwnPropertyDescriptor(value, "type");
+  if (descriptor === undefined || !("value" in descriptor))
+    fail("invalid_journal", "portable import journal is invalid");
+  if (descriptor.value === "intent") return validateIntent(value);
+  if (descriptor.value === "commit") return validateCommit(value);
+  if (descriptor.value === "checkpoint") return validateCheckpoint(value);
+  fail("invalid_journal", "portable import journal is invalid");
+}
+
+function txCloseCleanup(descriptor: number): void {
+  try {
+    fs.closeSync(descriptor);
+  } catch {
+    try {
+      fs.closeSync(descriptor);
+    } catch {
+      // The primary fixed error remains authoritative.
+    }
+  }
+}
+
+function txCloseChecked(descriptor: number): void {
+  try {
+    fs.closeSync(descriptor);
+  } catch {
+    try {
+      fs.closeSync(descriptor);
+    } catch {
+      fail("transaction_io", "portable import storage failed");
+    }
+    fail("transaction_io", "portable import storage failed");
+  }
+}
+
+function txWriteAll(descriptor: number, bytes: Buffer, position: number): void {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const remaining = bytes.length - offset;
+    const count = fs.writeSync(
+      descriptor,
+      bytes,
+      offset,
+      remaining,
+      position + offset,
+    );
+    if (!Number.isSafeInteger(count) || count < 1 || count > remaining)
+      fail("transaction_io", "portable import storage failed");
+    offset += count;
+  }
+}
+
+function tightenPrivate(descriptor: number, mode: number): void {
+  if (!POSIX_MODES) return;
+  fs.fchmodSync(descriptor, mode);
+  if ((fs.fstatSync(descriptor).mode & 0o777) !== mode)
+    fail("transaction_io", "portable import storage failed");
+}
+
+function transactionRoot(root: string): string {
+  return path.join(root, TRANSACTION_DIRECTORY);
+}
+
+function openBoundPrivateChild(
+  parentPath: string,
+  childName: string,
+  create: boolean,
+): BoundDirectory | undefined {
+  const parent = openDirectory(parentPath);
+  const childPath = path.join(parentPath, childName);
+  try {
+    assertDirectory(parentPath, parent);
+    let exists = true;
+    try {
+      fs.lstatSync(childPath);
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+      assertDirectory(parentPath, parent);
+      try {
+        fs.lstatSync(childPath);
+      } catch (secondError) {
+        if (errorCode(secondError) !== "ENOENT") throw secondError;
+        exists = false;
+      }
+      assertDirectory(parentPath, parent);
+    }
+    if (!exists) {
+      if (!create) {
+        txCloseChecked(parent.descriptor);
+        return undefined;
+      }
+      fs.mkdirSync(childPath, { mode: TRANSACTION_DIRECTORY_MODE });
+      assertDirectory(parentPath, parent);
+      syncDirectory(parent);
+    }
+    const opened = openDirectory(childPath);
+    try {
+      assertDirectory(parentPath, parent);
+      const childPathStats = fs.lstatSync(childPath);
+      if (
+        childPathStats.isSymbolicLink() ||
+        !childPathStats.isDirectory() ||
+        !sameDirectory(childPathStats, opened.stats)
+      )
+        fail("transaction_io", "portable import storage failed");
+      tightenPrivate(opened.descriptor, TRANSACTION_DIRECTORY_MODE);
+      assertDirectory(parentPath, parent);
+      assertDirectory(childPath, opened);
+      return { parentPath, path: childPath, parent, opened };
+    } catch (error) {
+      txCloseCleanup(opened.descriptor);
+      throw error;
+    }
+  } catch (error) {
+    txCloseCleanup(parent.descriptor);
+    if (error instanceof PortableTransactionError) throw error;
+    fail("transaction_io", "portable import storage failed");
+  }
+}
+
+function closeBoundDirectory(bound: BoundDirectory, checked: boolean): void {
+  if (!checked) {
+    txCloseCleanup(bound.opened.descriptor);
+    txCloseCleanup(bound.parent.descriptor);
+    return;
+  }
+  let failed = false;
+  try {
+    txCloseChecked(bound.opened.descriptor);
+  } catch {
+    failed = true;
+  } finally {
+    try {
+      txCloseChecked(bound.parent.descriptor);
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) fail("transaction_io", "portable import storage failed");
+}
+
+function closeBoundDirectories(
+  bounds: Array<BoundDirectory | undefined>,
+  checked: boolean,
+): void {
+  let failed = false;
+  for (const bound of bounds) {
+    if (bound === undefined) continue;
+    try {
+      closeBoundDirectory(bound, checked);
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) fail("transaction_io", "portable import storage failed");
+}
+
+function syncDirectory(opened: OpenDirectory): void {
+  try {
+    fs.fsyncSync(opened.descriptor);
+  } catch {
+    fail("transaction_io", "portable import storage failed");
+  }
+}
+
+function writePrivateExclusive(
+  directory: string,
+  filename: string,
+  bytes: Buffer,
+): void {
+  const openedDirectory = openDirectory(directory);
+  let descriptor: number | undefined;
+  let createdStats: fs.Stats | undefined;
+  let succeeded = false;
+  const target = path.join(directory, filename);
+  try {
+    assertDirectory(directory, openedDirectory);
+    descriptor = fs.openSync(
+      target,
+      fs.constants.O_WRONLY |
+        fs.constants.O_CREAT |
+        fs.constants.O_EXCL |
+        noFollow(),
+      TRANSACTION_FILE_MODE,
+    );
+    createdStats = fs.fstatSync(descriptor);
+    if (!createdStats.isFile())
+      fail("transaction_io", "portable import storage failed");
+    tightenPrivate(descriptor, TRANSACTION_FILE_MODE);
+    txWriteAll(descriptor, bytes, 0);
+    const final = fs.fstatSync(descriptor);
+    if (!final.isFile() || final.size !== bytes.length)
+      fail("transaction_io", "portable import storage failed");
+    fs.fsyncSync(descriptor);
+    txCloseChecked(descriptor);
+    descriptor = undefined;
+    const verified = readRegular(
+      directory,
+      openedDirectory,
+      filename,
+      bytes.length,
+      TRANSACTION_FILE_MODE,
+    );
+    if (!verified.equals(bytes))
+      fail("transaction_io", "portable import storage failed");
+    syncDirectory(openedDirectory);
+    succeeded = true;
+  } catch (error) {
+    if (descriptor !== undefined) txCloseCleanup(descriptor);
+    try {
+      const stats = fs.lstatSync(target);
+      if (
+        createdStats !== undefined &&
+        stats.isFile() &&
+        !stats.isSymbolicLink() &&
+        sameInode(stats, createdStats)
+      ) {
+        assertDirectory(directory, openedDirectory);
+        fs.unlinkSync(target);
+      }
+    } catch {
+      // Exact cleanup is best effort; a leftover blocks later recovery.
+    }
+    if (error instanceof PortableTransactionError) throw error;
+    fail("transaction_io", "portable import storage failed");
+  } finally {
+    if (succeeded) txCloseChecked(openedDirectory.descriptor);
+    else txCloseCleanup(openedDirectory.descriptor);
+  }
+}
+
+function journalBytes(root: string): Buffer {
+  const bound = openBoundPrivateChild(root, TRANSACTION_DIRECTORY, false);
+  if (bound === undefined) return Buffer.alloc(0);
+  const directory = bound.path;
+  let succeeded = false;
+  try {
+    const raw = readOptionalRegular(
+      directory,
+      bound.opened,
+      JOURNAL_FILE,
+      MAX_PORTABLE_IMPORT_JOURNAL_BYTES,
+      TRANSACTION_FILE_MODE,
+    );
+    succeeded = true;
+    return raw ?? Buffer.alloc(0);
+  } catch (error) {
+    if (error instanceof PortableTransactionError) throw error;
+    fail("invalid_journal", "portable import journal is unavailable");
+  } finally {
+    closeBoundDirectory(bound, succeeded);
+  }
+}
+
+function parseImportJournalBytes(raw: Buffer): ParsedImportJournal {
+  if (raw.length === 0) return { rows: [], completedTransactionIds: new Set() };
+  if (raw[raw.length - 1] !== 0x0a)
+    fail("invalid_journal", "portable import journal is invalid");
+  const rows: PortableImportJournalRow[] = [];
+  let start = 0;
+  for (let index = 0; index < raw.length; index++) {
+    if (raw[index] !== 0x0a) continue;
+    const line = raw.subarray(start, index);
+    if (line.length === 0 || line.length > MAX_PORTABLE_IMPORT_INTENT_BYTES)
+      fail("invalid_journal", "portable import journal is invalid");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fatalUtf8(line)) as unknown;
+    } catch {
+      fail("invalid_journal", "portable import journal is invalid");
+    }
+    const row = validateJournalRow(parsed);
+    if (!Buffer.from(canonicalJson(row), "utf8").equals(line))
+      fail("invalid_journal", "portable import journal is invalid");
+    rows.push(row);
+    if (rows.length > MAX_PORTABLE_IMPORT_JOURNAL_ROWS)
+      fail("invalid_journal", "portable import journal is invalid");
+    start = index + 1;
+  }
+  const completedTransactionIds = new Set<string>();
+  let pending: PortableImportIntent | undefined;
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]!;
+    if (row.type === "checkpoint") {
+      if (index !== 0 || pending !== undefined)
+        fail("invalid_journal", "portable import journal is invalid");
+      completedTransactionIds.add(row.transactionId);
+      continue;
+    }
+    if (row.type === "intent") {
+      if (
+        pending !== undefined ||
+        completedTransactionIds.has(row.transactionId)
+      )
+        fail("invalid_journal", "portable import journal is invalid");
+      pending = row;
+    } else {
+      if (
+        pending === undefined ||
+        row.transactionId !== pending.transactionId ||
+        row.intentHash !== dataHash(pending)
+      )
+        fail("invalid_journal", "portable import journal is invalid");
+      completedTransactionIds.add(row.transactionId);
+      pending = undefined;
+    }
+  }
+  return {
+    rows,
+    completedTransactionIds,
+    ...(pending === undefined ? {} : { pending }),
+  };
+}
+
+function parseImportJournal(root: string): ParsedImportJournal {
+  return parseImportJournalBytes(journalBytes(root));
+}
+
+function appendJournalRow(root: string, row: PortableImportJournalRow): void {
+  const bytes = Buffer.from(`${canonicalJson(row)}\n`, "utf8");
+  if (bytes.length > MAX_PORTABLE_IMPORT_INTENT_BYTES)
+    fail("intent_too_large", "portable import intent is too large");
+  const bound = openBoundPrivateChild(root, TRANSACTION_DIRECTORY, true);
+  if (bound === undefined)
+    fail("transaction_io", "portable import storage failed");
+  const directory = bound.path;
+  const openedDirectory = bound.opened;
+  const target = path.join(directory, JOURNAL_FILE);
+  let descriptor: number | undefined;
+  let preSize = 0;
+  let succeeded = false;
+  try {
+    const currentRaw = readOptionalRegular(
+      directory,
+      openedDirectory,
+      JOURNAL_FILE,
+      MAX_PORTABLE_IMPORT_JOURNAL_BYTES,
+      TRANSACTION_FILE_MODE,
+    );
+    const parsed = parseImportJournalBytes(currentRaw ?? Buffer.alloc(0));
+    if (parsed.rows.length >= MAX_PORTABLE_IMPORT_JOURNAL_ROWS)
+      fail("journal_full", "portable import journal is full");
+    try {
+      const before = fs.lstatSync(target);
+      if (before.isSymbolicLink() || !before.isFile())
+        fail("invalid_journal", "portable import journal is invalid");
+      descriptor = fs.openSync(target, fs.constants.O_RDWR | noFollow());
+      const opened = fs.fstatSync(descriptor);
+      if (!sameFile(before, opened))
+        fail("invalid_journal", "portable import journal is invalid");
+      preSize = opened.size;
+    } catch (error) {
+      if (error instanceof PortableTransactionError) throw error;
+      if (errorCode(error) !== "ENOENT") throw error;
+      descriptor = fs.openSync(
+        target,
+        fs.constants.O_RDWR |
+          fs.constants.O_CREAT |
+          fs.constants.O_EXCL |
+          noFollow(),
+        TRANSACTION_FILE_MODE,
+      );
+      preSize = 0;
+    }
+    assertDirectory(directory, openedDirectory);
+    const openedFile = fs.fstatSync(descriptor);
+    const openedRaw = readExact(descriptor, openedFile.size);
+    if (!openedRaw.equals(currentRaw ?? Buffer.alloc(0)))
+      fail("invalid_journal", "portable import journal changed");
+    parseImportJournalBytes(openedRaw);
+    tightenPrivate(descriptor, TRANSACTION_FILE_MODE);
+    if (preSize > MAX_PORTABLE_IMPORT_JOURNAL_BYTES - bytes.length)
+      fail("journal_full", "portable import journal is full");
+    assertDirectory(directory, openedDirectory);
+    try {
+      txWriteAll(descriptor, bytes, preSize);
+      const final = fs.fstatSync(descriptor);
+      if (final.size !== preSize + bytes.length)
+        fail("transaction_io", "portable import storage failed");
+      fs.fsyncSync(descriptor);
+    } catch (error) {
+      try {
+        fs.ftruncateSync(descriptor, preSize);
+        fs.fsyncSync(descriptor);
+      } catch {
+        // A partial row remains invalid and forces recovery fail-closed.
+      }
+      throw error;
+    }
+    const finalStats = fs.fstatSync(descriptor);
+    const finalPath = fs.lstatSync(target);
+    if (
+      finalPath.isSymbolicLink() ||
+      !finalPath.isFile() ||
+      !sameFile(finalStats, finalPath)
+    )
+      fail("invalid_journal", "portable import journal changed");
+    const finalRaw = readExact(descriptor, finalStats.size);
+    const finalJournal = parseImportJournalBytes(finalRaw);
+    const finalRow = finalJournal.rows.at(-1);
+    if (
+      finalRow === undefined ||
+      canonicalJson(finalRow) !== canonicalJson(row)
+    )
+      fail("invalid_journal", "portable import journal changed");
+    txCloseChecked(descriptor);
+    descriptor = undefined;
+    syncDirectory(openedDirectory);
+    assertDirectory(bound.parentPath, bound.parent);
+    assertDirectory(directory, openedDirectory);
+    const durable = readRegular(
+      directory,
+      openedDirectory,
+      JOURNAL_FILE,
+      MAX_PORTABLE_IMPORT_JOURNAL_BYTES,
+      TRANSACTION_FILE_MODE,
+    );
+    const durableJournal = parseImportJournalBytes(durable);
+    if (canonicalJson(durableJournal.rows.at(-1)) !== canonicalJson(row))
+      fail("invalid_journal", "portable import journal changed");
+    succeeded = true;
+  } catch (error) {
+    if (descriptor !== undefined) txCloseCleanup(descriptor);
+    if (error instanceof PortableTransactionError) throw error;
+    fail("transaction_io", "portable import storage failed");
+  } finally {
+    closeBoundDirectory(bound, succeeded);
+  }
+}
+
+function stageDirectory(root: string, transactionId: string): string {
+  return path.join(transactionRoot(root), transactionId);
+}
+
+function renderRecordMarkdown(record: MemoryRecordV1): Buffer {
+  const frontmatter = [
+    `id: ${record.id}`,
+    `title: ${JSON.stringify(record.title)}`,
+    `type: ${record.type}`,
+    `sensitivity: ${record.sensitivity}`,
+    `status: ${record.status}`,
+    `version: ${record.version}`,
+  ].join("\n");
+  const bytes = Buffer.from(
+    `---\n${frontmatter}\n---\n${JSON.stringify(record, null, 2)}\n`,
+    "utf8",
+  );
+  if (bytes.length > MAX_MEMORY_RECORD_BYTES)
+    fail("invalid_stage", "portable import stage is invalid");
+  return bytes;
+}
+
+function readOptionalBoundFile(
+  directory: string,
+  filename: string,
+  maxBytes: number,
+): Buffer | undefined {
+  const opened = openDirectory(directory);
+  let succeeded = false;
+  try {
+    const bytes = readOptionalRegular(directory, opened, filename, maxBytes);
+    succeeded = true;
+    return bytes;
+  } finally {
+    if (succeeded) txCloseChecked(opened.descriptor);
+    else txCloseCleanup(opened.descriptor);
+  }
+}
+
+function requiredBoundFile(
+  directory: string,
+  filename: string,
+  maxBytes: number,
+  expectedMode?: number,
+): Buffer {
+  const opened = openDirectory(directory);
+  let succeeded = false;
+  try {
+    const bytes = readRegular(
+      directory,
+      opened,
+      filename,
+      maxBytes,
+      expectedMode,
+    );
+    succeeded = true;
+    return bytes;
+  } finally {
+    if (succeeded) txCloseChecked(opened.descriptor);
+    else txCloseCleanup(opened.descriptor);
+  }
+}
+
+function recordFromBytes(
+  bytes: Buffer,
+  vaultId: string,
+  expectedId: string,
+): MemoryRecordV1 {
+  try {
+    const value: unknown = JSON.parse(recordBody(fatalUtf8(bytes))) as unknown;
+    validateMemoryRecord(value);
+    verifyMemoryRecordHash(value);
+    if (value.vaultId !== vaultId || value.id !== expectedId)
+      fail("unexpected_state", "portable import recovery is pending");
+    return clone(value);
+  } catch (error) {
+    if (error instanceof PortableTransactionError) throw error;
+    fail("unexpected_state", "portable import recovery is pending");
+  }
+}
+
+function readCanonicalRecord(
+  root: string,
+  vaultId: string,
+  id: string,
+): { record: MemoryRecordV1; bytes: Buffer } | undefined {
+  const bytes = readOptionalBoundFile(
+    vaultPaths(root).memories,
+    `${id}.md`,
+    MAX_MEMORY_RECORD_BYTES,
+  );
+  if (bytes === undefined) return undefined;
+  return { record: recordFromBytes(bytes, vaultId, id), bytes };
+}
+
+function priorStageBytes(stage: PortableImportPriorStage): Buffer {
+  const bytes = Buffer.from(`${canonicalJson(stage)}\n`, "utf8");
+  if (bytes.length > SAFETY.maxAggregateBytes)
+    fail("stage_too_large", "portable import stage is too large");
+  return bytes;
+}
+
+function validatePriorStage(value: unknown): PortableImportPriorStage {
+  const fields = exactOwnData(
+    value,
+    ["schema", "vaultId", "records", "inventory", "tombstones"],
+    [],
+    "invalid_stage",
+    "portable import stage is invalid",
+  );
+  if (fields.get("schema") !== PORTABLE_IMPORT_PRIOR_SCHEMA)
+    fail("invalid_stage", "portable import stage is invalid");
+  const vaultId = fields.get("vaultId");
+  const rawRecords = fields.get("records");
+  const rawInventory = fields.get("inventory");
+  const rawTombstones = fields.get("tombstones");
+  if (
+    typeof vaultId !== "string" ||
+    !Array.isArray(rawRecords) ||
+    rawRecords.length > MAX_PORTABLE_PLAN_ACTIONS ||
+    !Array.isArray(rawInventory) ||
+    rawInventory.length > MAX_RECORDS ||
+    !Array.isArray(rawTombstones) ||
+    rawTombstones.length > MAX_AUDIT_LOG_ENTRIES
+  )
+    fail("invalid_stage", "portable import stage is invalid");
+  const records: PortableImportPriorStage["records"] = [];
+  const recordIds = new Set<string>();
+  for (const raw of rawRecords) {
+    const entry = exactOwnData(
+      raw,
+      ["record", "canonicalBase64", "canonicalHash"],
+      [],
+      "invalid_stage",
+      "portable import stage is invalid",
+    );
+    const candidate = entry.get("record");
+    try {
+      validateMemoryRecord(candidate);
+      verifyMemoryRecordHash(candidate);
+    } catch {
+      fail("invalid_stage", "portable import stage is invalid");
+    }
+    const canonicalBase64 = entry.get("canonicalBase64");
+    const canonicalHash = digest(entry.get("canonicalHash"), "invalid_stage");
+    if (typeof canonicalBase64 !== "string")
+      fail("invalid_stage", "portable import stage is invalid");
+    const canonical = Buffer.from(canonicalBase64, "base64");
+    if (
+      canonical.toString("base64") !== canonicalBase64 ||
+      canonical.length > MAX_MEMORY_RECORD_BYTES ||
+      hash(canonical) !== canonicalHash ||
+      canonicalJson(recordFromBytes(canonical, vaultId, candidate.id)) !==
+        canonicalJson(candidate)
+    )
+      fail("invalid_stage", "portable import stage is invalid");
+    if (candidate.vaultId !== vaultId || recordIds.has(candidate.id))
+      fail("invalid_stage", "portable import stage is invalid");
+    recordIds.add(candidate.id);
+    records.push({
+      record: clone(candidate),
+      canonicalBase64,
+      canonicalHash,
+    });
+  }
+  records.sort((left, right) => ordinal(left.record.id, right.record.id));
+  const inventory: PortableImportPriorStage["inventory"] = [];
+  let priorInventoryId: string | undefined;
+  for (const raw of rawInventory) {
+    const entry = exactOwnData(
+      raw,
+      ["id", "version", "contentHash", "status", "sensitivity"],
+      [],
+      "invalid_stage",
+      "portable import stage is invalid",
+    );
+    const id = entry.get("id");
+    const version = entry.get("version");
+    const contentHash = digest(entry.get("contentHash"), "invalid_stage");
+    const status = entry.get("status");
+    const sensitivity = entry.get("sensitivity");
+    if (
+      typeof id !== "string" ||
+      !Number.isSafeInteger(version) ||
+      (version as number) < 1 ||
+      (status !== "active" &&
+        status !== "proposed" &&
+        status !== "disputed" &&
+        status !== "superseded" &&
+        status !== "expired" &&
+        status !== "deleted") ||
+      (sensitivity !== "normal" &&
+        sensitivity !== "personal" &&
+        sensitivity !== "private" &&
+        sensitivity !== "highly_sensitive") ||
+      (priorInventoryId !== undefined && ordinal(priorInventoryId, id) >= 0)
+    )
+      fail("invalid_stage", "portable import stage is invalid");
+    inventory.push({
+      id,
+      version: version as number,
+      contentHash,
+      status,
+      sensitivity,
+    });
+    priorInventoryId = id;
+  }
+  const tombstones: Tombstone[] = [];
+  const tombstoneIds = new Set<string>();
+  for (const raw of rawTombstones) {
+    let validated: Tombstone;
+    try {
+      validated = validateTombstone(raw);
+    } catch {
+      fail("invalid_stage", "portable import stage is invalid");
+    }
+    if (tombstoneIds.has(validated.id))
+      fail("invalid_stage", "portable import stage is invalid");
+    tombstoneIds.add(validated.id);
+    tombstones.push(clone(validated));
+  }
+  return {
+    schema: PORTABLE_IMPORT_PRIOR_SCHEMA,
+    vaultId,
+    records,
+    inventory,
+    tombstones,
+  };
+}
+
+function readPriorStage(
+  root: string,
+  intent: PortableImportIntent,
+): PortableImportPriorStage {
+  const directory = stageDirectory(root, intent.transactionId);
+  const bytes = requiredBoundFile(
+    directory,
+    PRIOR_STAGE_FILE,
+    SAFETY.maxAggregateBytes,
+    TRANSACTION_FILE_MODE,
+  );
+  if (hash(bytes) !== intent.priorStageHash)
+    fail("invalid_stage", "portable import stage is invalid");
+  let value: unknown;
+  try {
+    value = JSON.parse(fatalUtf8(bytes)) as unknown;
+  } catch {
+    fail("invalid_stage", "portable import stage is invalid");
+  }
+  const stage = validatePriorStage(value);
+  if (!priorStageBytes(stage).equals(bytes))
+    fail("invalid_stage", "portable import stage is invalid");
+  return stage;
+}
+
+function readIncomingStage(
+  root: string,
+  intent: PortableImportIntent,
+): MemBundle {
+  const directory = stageDirectory(root, intent.transactionId);
+  let bundle: MemBundle;
+  try {
+    const bytes = requiredBoundFile(
+      directory,
+      INCOMING_STAGE_FILE,
+      MEM_FILE_SAFETY.maxFileBytes,
+      TRANSACTION_FILE_MODE,
+    );
+    bundle = parseMemFileBytes(bytes);
+  } catch {
+    fail("invalid_stage", "portable import stage is invalid");
+  }
+  if (hash(serializeMemFile(bundle)) !== intent.incomingStageHash)
+    fail("invalid_stage", "portable import stage is invalid");
+  return bundle;
+}
+
+function projectedBytes(
+  records: readonly MemoryRecordV1[],
+  tombstones: readonly Tombstone[],
+): Buffer {
+  const deleted = new Set(
+    tombstones
+      .filter((entry) => entry.kind === "memory")
+      .map((entry) => entry.targetId),
+  );
+  const entries = records
+    .filter((record) => record.status !== "deleted" && !deleted.has(record.id))
+    .sort((left, right) => ordinal(left.id, right.id))
+    .map((record) => ({
+      id: record.id,
+      version: record.version,
+      title: record.title,
+      type: record.type,
+      scope: record.scope.kind,
+      status: record.status,
+      tokenKey: `${record.title} ${record.canonicalText}`.toLowerCase(),
+    }));
+  const bytes = Buffer.from(JSON.stringify(entries), "utf8");
+  if (bytes.length > SAFETY.maxAggregateBytes)
+    fail("projection_limit", "portable projection exceeds limits");
+  return bytes;
+}
+
+function assertFinalStrictOutputFits(
+  state: StrictPortableVaultState,
+  derived: ImportDerivation,
+  bundle: MemBundle,
+  updatedAt: string,
+): void {
+  if (derived.outputRecords.length > MAX_RECORDS)
+    fail("output_limit", "portable import output exceeds limits");
+  const postManifest: VaultManifest = {
+    ...clone(state.manifest),
+    updatedAt,
+    indexRevision: state.manifest.indexRevision + 1,
+  };
+  try {
+    validateVaultManifest(postManifest);
+  } catch {
+    fail("output_limit", "portable import output exceeds limits");
+  }
+  let total = exactManifestBytes(postManifest).length;
+  const actionsById = new Map(
+    derived.actions
+      .filter((action) => action.kind === "add" || action.kind === "update")
+      .map((action) => [action.id, action]),
+  );
+  const localById = new Map(
+    state.records.map((entry) => [entry.record.id, entry]),
+  );
+  const charge = (bytes: number): void => {
+    if (
+      !Number.isSafeInteger(bytes) ||
+      bytes < 0 ||
+      total > SAFETY.maxAggregateBytes - bytes
+    )
+      fail("output_limit", "portable import output exceeds limits");
+    total += bytes;
+  };
+  for (const record of derived.outputRecords) {
+    if (actionsById.has(record.id)) charge(renderRecordMarkdown(record).length);
+    else {
+      const local = localById.get(record.id);
+      if (local === undefined)
+        fail("invalid_state", "portable state is invalid");
+      charge(local.rawByteLength);
+    }
+  }
+  charge(state.tombstoneLogBytes);
+  const incomingTombstones = new Map(
+    bundle.tombstones.map((row) => [row.id, row]),
+  );
+  for (const action of derived.actions) {
+    if (action.kind !== "tombstone_add") continue;
+    const row = incomingTombstones.get(action.id);
+    if (row === undefined) fail("invalid_source", "portable source is invalid");
+    charge(Buffer.byteLength(`${JSON.stringify(row)}\n`, "utf8"));
+  }
+}
+
+function absentHash(): string {
+  return hash("absent");
+}
+
+function optionalFileHash(
+  directory: string,
+  filename: string,
+  maxBytes: number,
+): string {
+  const bytes = readOptionalBoundFile(directory, filename, maxBytes);
+  return bytes === undefined ? absentHash() : hash(bytes);
+}
+
+function exactManifestBytes(manifest: VaultManifest): Buffer {
+  const bytes = Buffer.from(
+    JSON.stringify(JSON.parse(canonicalJson(manifest)) as unknown, null, 2),
+    "utf8",
+  );
+  if (bytes.length > MAX_MANIFEST_BYTES)
+    fail("invalid_manifest", "vault manifest is invalid");
+  return bytes;
+}
+
+function historyFileName(record: MemoryRecordV1): string {
+  return `${record.id}.v${String(record.version)}.json`;
+}
+
+function preflightHistory(
+  root: string,
+  prior: PortableImportPriorStage["records"],
+): void {
+  const directory = vaultPaths(root).historyMemories;
+  for (const { record } of prior) {
+    const expected = Buffer.from(JSON.stringify(record, null, 2), "utf8");
+    const existing = readOptionalBoundFile(
+      directory,
+      historyFileName(record),
+      MAX_MEMORY_RECORD_BYTES,
+    );
+    if (existing !== undefined && !existing.equals(expected))
+      fail("unexpected_state", "portable import recovery is pending");
+  }
+}
+
+function createStages(input: {
+  root: string;
+  transactionId: string;
+  bundle: MemBundle;
+  prior: PortableImportPriorStage;
+}): { incomingStageHash: string; priorStageHash: string } {
+  const transactions = openBoundPrivateChild(
+    input.root,
+    TRANSACTION_DIRECTORY,
+    true,
+  );
+  if (transactions === undefined)
+    fail("stage_failed", "portable import staging failed");
+  const directory = stageDirectory(input.root, input.transactionId);
+  let created = false;
+  let stage: BoundDirectory | undefined;
+  let succeeded = false;
+  try {
+    assertDirectory(transactions.parentPath, transactions.parent);
+    assertDirectory(transactions.path, transactions.opened);
+    fs.mkdirSync(directory, { mode: TRANSACTION_DIRECTORY_MODE });
+    created = true;
+    assertDirectory(transactions.path, transactions.opened);
+    stage = openBoundPrivateChild(
+      transactions.path,
+      input.transactionId,
+      false,
+    );
+    if (stage === undefined)
+      fail("stage_failed", "portable import staging failed");
+    const incomingBytes = Buffer.from(serializeMemFile(input.bundle));
+    writeMemFileExclusive(directory, INCOMING_STAGE_FILE, input.bundle);
+    assertDirectory(stage.parentPath, stage.parent);
+    assertDirectory(stage.path, stage.opened);
+    const priorBytes = priorStageBytes(input.prior);
+    writePrivateExclusive(directory, PRIOR_STAGE_FILE, priorBytes);
+    assertDirectory(stage.parentPath, stage.parent);
+    assertDirectory(stage.path, stage.opened);
+    const reread = readMemFile(directory, INCOMING_STAGE_FILE);
+    if (!Buffer.from(serializeMemFile(reread)).equals(incomingBytes))
+      fail("invalid_stage", "portable import stage is invalid");
+    syncDirectory(stage.opened);
+    syncDirectory(transactions.opened);
+    succeeded = true;
+    return {
+      incomingStageHash: hash(incomingBytes),
+      priorStageHash: hash(priorBytes),
+    };
+  } catch (error) {
+    if (created) cleanupStage(input.root, input.transactionId);
+    if (error instanceof PortableTransactionError) throw error;
+    return fail("stage_failed", "portable import staging failed");
+  } finally {
+    closeBoundDirectories([stage, transactions], succeeded);
+  }
+}
+
+function assertNoUnownedPublishTemps(
+  directory: string,
+  opened: OpenDirectory,
+): void {
+  for (const name of fs.readdirSync(directory).sort(ordinal)) {
+    if (!/^\.portable-[0-9a-f]{32}\.tmp$/.test(name)) continue;
+    fail("cleanup_pending", "portable import cleanup is pending");
+  }
+  assertDirectory(directory, opened);
+}
+
+function cleanupRecoveryPublishTemps(root: string): void {
+  const directories = [
+    root,
+    vaultPaths(root).memories,
+    vaultPaths(root).historyMemories,
+    vaultPaths(root).index,
+    transactionRoot(root),
+  ];
+  for (const directory of directories) {
+    const opened = openDirectory(directory);
+    let succeeded = false;
+    try {
+      assertNoUnownedPublishTemps(directory, opened);
+      succeeded = true;
+    } finally {
+      if (succeeded) txCloseChecked(opened.descriptor);
+      else txCloseCleanup(opened.descriptor);
+    }
+  }
+}
+
+function cleanupStage(root: string, transactionId: string): boolean {
+  let transactions: BoundDirectory | undefined;
+  let stage: BoundDirectory | undefined;
+  try {
+    transactions = openBoundPrivateChild(root, TRANSACTION_DIRECTORY, false);
+    if (transactions === undefined) return true;
+    stage = openBoundPrivateChild(transactions.path, transactionId, false);
+    if (stage === undefined) {
+      closeBoundDirectory(transactions, true);
+      transactions = undefined;
+      return true;
+    }
+    const directory = stage.path;
+    const names = fs.readdirSync(directory).sort(ordinal);
+    if (
+      names.some(
+        (name) => name !== INCOMING_STAGE_FILE && name !== PRIOR_STAGE_FILE,
+      )
+    )
+      return false;
+    for (const name of names) {
+      const candidate = path.join(directory, name);
+      const stats = fs.lstatSync(candidate);
+      if (stats.isSymbolicLink() || !stats.isFile()) return false;
+      assertDirectory(stage.parentPath, stage.parent);
+      assertDirectory(stage.path, stage.opened);
+      const finalFile = fs.lstatSync(candidate);
+      if (!sameFile(stats, finalFile)) return false;
+      fs.unlinkSync(candidate);
+    }
+    assertDirectory(stage.parentPath, stage.parent);
+    assertDirectory(stage.path, stage.opened);
+    const expectedStage = stage.opened.stats;
+    closeBoundDirectory(stage, true);
+    stage = undefined;
+    assertDirectory(transactions.path, transactions.opened);
+    const final = fs.lstatSync(directory);
+    if (
+      final.isSymbolicLink() ||
+      !final.isDirectory() ||
+      !sameDirectory(final, expectedStage)
+    )
+      return false;
+    fs.rmdirSync(directory);
+    syncDirectory(transactions.opened);
+    closeBoundDirectory(transactions, true);
+    transactions = undefined;
+    return true;
+  } catch (error) {
+    return errorCode(error) === "ENOENT";
+  } finally {
+    if (stage !== undefined) closeBoundDirectory(stage, false);
+    if (transactions !== undefined) closeBoundDirectory(transactions, false);
+  }
+}
+
+function cleanupOwnedEmptyTransactionRoot(root: string): boolean {
+  const bound = openBoundPrivateChild(root, TRANSACTION_DIRECTORY, false);
+  if (bound === undefined) return true;
+  let childClosed = false;
+  let parentClosed = false;
+  try {
+    const names = fs.readdirSync(bound.path).sort(ordinal);
+    if (names.length > 1 || (names.length === 1 && names[0] !== JOURNAL_FILE))
+      return false;
+    if (names[0] === JOURNAL_FILE) {
+      const journalPath = path.join(bound.path, JOURNAL_FILE);
+      const before = fs.lstatSync(journalPath);
+      const bytes = readRegular(
+        bound.path,
+        bound.opened,
+        JOURNAL_FILE,
+        MAX_PORTABLE_IMPORT_JOURNAL_BYTES,
+        TRANSACTION_FILE_MODE,
+      );
+      const final = fs.lstatSync(journalPath);
+      if (
+        bytes.length !== 0 ||
+        before.isSymbolicLink() ||
+        !before.isFile() ||
+        !sameFile(before, final)
+      )
+        return false;
+      assertDirectory(bound.parentPath, bound.parent);
+      assertDirectory(bound.path, bound.opened);
+      fs.unlinkSync(journalPath);
+      syncDirectory(bound.opened);
+    }
+    const expected = bound.opened.stats;
+    assertDirectory(bound.parentPath, bound.parent);
+    assertDirectory(bound.path, bound.opened);
+    txCloseChecked(bound.opened.descriptor);
+    childClosed = true;
+    const finalDirectory = fs.lstatSync(bound.path);
+    if (
+      finalDirectory.isSymbolicLink() ||
+      !finalDirectory.isDirectory() ||
+      !sameDirectory(finalDirectory, expected)
+    )
+      return false;
+    assertDirectory(bound.parentPath, bound.parent);
+    fs.rmdirSync(bound.path);
+    syncDirectory(bound.parent);
+    txCloseChecked(bound.parent.descriptor);
+    parentClosed = true;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (!childClosed) txCloseCleanup(bound.opened.descriptor);
+    if (!parentClosed) txCloseCleanup(bound.parent.descriptor);
+  }
+}
+
+function securePublishFile(
+  directory: string,
+  filename: string,
+  expected: Buffer | undefined,
+  desired: Buffer,
+): void {
+  const opened = openDirectory(directory);
+  const tempName = `.portable-${randomBytes(16).toString("hex")}.tmp`;
+  const tempPath = path.join(directory, tempName);
+  const targetPath = path.join(directory, filename);
+  let descriptor: number | undefined;
+  let tempStats: fs.Stats | undefined;
+  let published = false;
+  let succeeded = false;
+  try {
+    const current = readOptionalRegular(
+      directory,
+      opened,
+      filename,
+      Math.max(desired.length, expected?.length ?? 0, MAX_MEMORY_RECORD_BYTES),
+    );
+    if (current !== undefined && current.equals(desired)) {
+      succeeded = true;
+      return;
+    }
+    if (
+      (expected === undefined && current !== undefined) ||
+      (expected !== undefined &&
+        (current === undefined || !current.equals(expected)))
+    )
+      fail("unexpected_state", "portable import recovery is pending");
+    descriptor = fs.openSync(
+      tempPath,
+      fs.constants.O_WRONLY |
+        fs.constants.O_CREAT |
+        fs.constants.O_EXCL |
+        noFollow(),
+      TRANSACTION_FILE_MODE,
+    );
+    tempStats = fs.fstatSync(descriptor);
+    if (!tempStats.isFile())
+      fail("transaction_io", "portable import storage failed");
+    tightenPrivate(descriptor, TRANSACTION_FILE_MODE);
+    txWriteAll(descriptor, desired, 0);
+    if (fs.fstatSync(descriptor).size !== desired.length)
+      fail("transaction_io", "portable import storage failed");
+    fs.fsyncSync(descriptor);
+    txCloseChecked(descriptor);
+    descriptor = undefined;
+    const again = readOptionalRegular(
+      directory,
+      opened,
+      filename,
+      Math.max(desired.length, expected?.length ?? 0, MAX_MEMORY_RECORD_BYTES),
+    );
+    if (
+      (expected === undefined && again !== undefined) ||
+      (expected !== undefined &&
+        (again === undefined || !again.equals(expected)))
+    )
+      fail("unexpected_state", "portable import recovery is pending");
+    assertDirectory(directory, opened);
+    const tempPathStats = fs.lstatSync(tempPath);
+    if (
+      tempStats === undefined ||
+      tempPathStats.isSymbolicLink() ||
+      !tempPathStats.isFile() ||
+      !sameInode(tempPathStats, tempStats)
+    )
+      fail("unexpected_state", "portable import recovery is pending");
+    const publicationCurrent = readOptionalRegular(
+      directory,
+      opened,
+      filename,
+      Math.max(desired.length, expected?.length ?? 0, MAX_MEMORY_RECORD_BYTES),
+    );
+    if (
+      (expected === undefined && publicationCurrent !== undefined) ||
+      (expected !== undefined &&
+        (publicationCurrent === undefined ||
+          !publicationCurrent.equals(expected)))
+    )
+      fail("unexpected_state", "portable import recovery is pending");
+    if (expected === undefined) {
+      fs.linkSync(tempPath, targetPath);
+      fs.unlinkSync(tempPath);
+    } else {
+      fs.renameSync(tempPath, targetPath);
+    }
+    published = true;
+    syncDirectory(opened);
+    const final = readRegular(
+      directory,
+      opened,
+      filename,
+      Math.max(desired.length, MAX_MEMORY_RECORD_BYTES),
+    );
+    if (!final.equals(desired))
+      fail("unexpected_state", "portable import recovery is pending");
+    succeeded = true;
+  } catch (error) {
+    if (descriptor !== undefined) txCloseCleanup(descriptor);
+    if (!published) {
+      try {
+        const temp = fs.lstatSync(tempPath);
+        if (
+          tempStats !== undefined &&
+          temp.isFile() &&
+          !temp.isSymbolicLink() &&
+          sameInode(temp, tempStats)
+        ) {
+          assertDirectory(directory, opened);
+          fs.unlinkSync(tempPath);
+        }
+      } catch {
+        // Owned temp cleanup is exact and best effort.
+      }
+    }
+    if (error instanceof PortableTransactionError) throw error;
+    fail("transaction_io", "portable import storage failed");
+  } finally {
+    if (succeeded) txCloseChecked(opened.descriptor);
+    else txCloseCleanup(opened.descriptor);
+  }
+}
+
+function secureUnlinkExpected(
+  directory: string,
+  filename: string,
+  expected: Buffer,
+): void {
+  const opened = openDirectory(directory);
+  let succeeded = false;
+  try {
+    const current = readOptionalRegular(
+      directory,
+      opened,
+      filename,
+      MAX_MEMORY_RECORD_BYTES,
+    );
+    if (current === undefined) {
+      succeeded = true;
+      return;
+    }
+    if (!current.equals(expected))
+      fail("unexpected_state", "portable import recovery is pending");
+    const before = fs.lstatSync(path.join(directory, filename));
+    const again = readRegular(
+      directory,
+      opened,
+      filename,
+      MAX_MEMORY_RECORD_BYTES,
+    );
+    const final = fs.lstatSync(path.join(directory, filename));
+    if (
+      !again.equals(expected) ||
+      final.isSymbolicLink() ||
+      !final.isFile() ||
+      !sameFile(before, final)
+    )
+      fail("unexpected_state", "portable import recovery is pending");
+    assertDirectory(directory, opened);
+    fs.unlinkSync(path.join(directory, filename));
+    syncDirectory(opened);
+    succeeded = true;
+  } catch (error) {
+    if (error instanceof PortableTransactionError) throw error;
+    fail("transaction_io", "portable import storage failed");
+  } finally {
+    if (succeeded) txCloseChecked(opened.descriptor);
+    else txCloseCleanup(opened.descriptor);
+  }
+}
+
+function parseTombstoneLogBytes(raw: Buffer): Tombstone[] {
+  if (raw.length === 0) return [];
+  if (raw.length > MAX_AUDIT_LOG_FILE_BYTES || raw[raw.length - 1] !== 0x0a)
+    fail("invalid_tombstones", "tombstone log is invalid");
+  const rows: Tombstone[] = [];
+  const ids = new Set<string>();
+  let start = 0;
+  for (let index = 0; index < raw.length; index++) {
+    if (raw[index] !== 0x0a) continue;
+    const line = raw.subarray(start, index);
+    if (line.length === 0 || line.length > MAX_TOMBSTONE_LOG_LINE_BYTES)
+      fail("invalid_tombstones", "tombstone log is invalid");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fatalUtf8(line)) as unknown;
+    } catch {
+      fail("invalid_tombstones", "tombstone log is invalid");
+    }
+    let row: Tombstone;
+    try {
+      row = validateTombstone(parsed);
+    } catch {
+      fail("invalid_tombstones", "tombstone log is invalid");
+    }
+    if (ids.has(row.id)) fail("invalid_tombstones", "tombstone log is invalid");
+    ids.add(row.id);
+    rows.push(row);
+    if (rows.length > MAX_AUDIT_LOG_ENTRIES)
+      fail("invalid_tombstones", "tombstone log is invalid");
+    start = index + 1;
+  }
+  return rows;
+}
+
+function tombstoneRowEqual(left: Tombstone, right: Tombstone): boolean {
+  return canonicalJson(left) === canonicalJson(right);
+}
+
+function appendImportedTombstone(root: string, tombstone: Tombstone): void {
+  const rootOpened = openDirectory(root);
+  const directory = vaultPaths(root).audit;
+  const auditOpened = openDirectory(directory);
+  const target = path.join(directory, "tombstones.jsonl");
+  let descriptor: number | undefined;
+  let succeeded = false;
+  let preSize = 0;
+  try {
+    assertDirectory(root, rootOpened);
+    assertDirectory(directory, auditOpened);
+    const current = readOptionalRegular(
+      directory,
+      auditOpened,
+      "tombstones.jsonl",
+      MAX_AUDIT_LOG_FILE_BYTES,
+    );
+    const currentRaw = current ?? Buffer.alloc(0);
+    const rows = parseTombstoneLogBytes(currentRaw);
+    const sameId = rows.find((row) => row.id === tombstone.id);
+    if (sameId !== undefined) {
+      if (!tombstoneRowEqual(sameId, tombstone))
+        fail("unexpected_state", "portable import recovery is pending");
+      succeeded = true;
+      return;
+    }
+    if (
+      rows.some(
+        (row) =>
+          row.kind === tombstone.kind && row.targetId === tombstone.targetId,
+      )
+    )
+      fail("unexpected_state", "portable import recovery is pending");
+    const line = Buffer.from(`${JSON.stringify(tombstone)}\n`, "utf8");
+    if (
+      line.length - 1 > MAX_TOMBSTONE_LOG_LINE_BYTES ||
+      rows.length >= MAX_AUDIT_LOG_ENTRIES ||
+      currentRaw.length > MAX_AUDIT_LOG_FILE_BYTES - line.length
+    )
+      fail("tombstone_limit", "portable import tombstones exceed limits");
+    try {
+      const before = fs.lstatSync(target);
+      if (before.isSymbolicLink() || !before.isFile())
+        fail("invalid_tombstones", "tombstone log is invalid");
+      descriptor = fs.openSync(target, fs.constants.O_RDWR | noFollow());
+      const opened = fs.fstatSync(descriptor);
+      if (!sameFile(before, opened))
+        fail("invalid_tombstones", "tombstone log is invalid");
+      preSize = opened.size;
+    } catch (error) {
+      if (error instanceof PortableTransactionError) throw error;
+      if (errorCode(error) !== "ENOENT") throw error;
+      assertDirectory(root, rootOpened);
+      assertDirectory(directory, auditOpened);
+      descriptor = fs.openSync(
+        target,
+        fs.constants.O_RDWR |
+          fs.constants.O_CREAT |
+          fs.constants.O_EXCL |
+          noFollow(),
+        TRANSACTION_FILE_MODE,
+      );
+      preSize = 0;
+    }
+    assertDirectory(root, rootOpened);
+    assertDirectory(directory, auditOpened);
+    const opened = fs.fstatSync(descriptor);
+    const openedRaw = readExact(descriptor, opened.size);
+    if (!openedRaw.equals(currentRaw))
+      fail("unexpected_state", "portable import recovery is pending");
+    tightenPrivate(descriptor, TRANSACTION_FILE_MODE);
+    try {
+      txWriteAll(descriptor, line, preSize);
+      const final = fs.fstatSync(descriptor);
+      if (final.size !== preSize + line.length)
+        fail("transaction_io", "portable import storage failed");
+      fs.fsyncSync(descriptor);
+    } catch (error) {
+      try {
+        fs.ftruncateSync(descriptor, preSize);
+        fs.fsyncSync(descriptor);
+      } catch {
+        // Any surviving partial row is rejected by recovery.
+      }
+      throw error;
+    }
+    const finalStats = fs.fstatSync(descriptor);
+    const pathStats = fs.lstatSync(target);
+    if (
+      pathStats.isSymbolicLink() ||
+      !pathStats.isFile() ||
+      !sameFile(finalStats, pathStats)
+    )
+      fail("unexpected_state", "portable import recovery is pending");
+    const finalRaw = readExact(descriptor, finalStats.size);
+    const finalRows = parseTombstoneLogBytes(finalRaw);
+    if (!tombstoneRowEqual(finalRows.at(-1)!, tombstone))
+      fail("unexpected_state", "portable import recovery is pending");
+    txCloseChecked(descriptor);
+    descriptor = undefined;
+    syncDirectory(auditOpened);
+    assertDirectory(root, rootOpened);
+    assertDirectory(directory, auditOpened);
+    succeeded = true;
+  } catch (error) {
+    if (descriptor !== undefined) txCloseCleanup(descriptor);
+    if (error instanceof PortableTransactionError) throw error;
+    fail("transaction_io", "portable import storage failed");
+  } finally {
+    if (succeeded) {
+      let closeFailed = false;
+      try {
+        txCloseChecked(auditOpened.descriptor);
+      } catch {
+        closeFailed = true;
+      } finally {
+        try {
+          txCloseChecked(rootOpened.descriptor);
+        } catch {
+          closeFailed = true;
+        }
+      }
+      if (closeFailed) fail("transaction_io", "portable import storage failed");
+    } else {
+      txCloseCleanup(auditOpened.descriptor);
+      txCloseCleanup(rootOpened.descriptor);
+    }
+  }
+}
+
+function validateStageAuthority(
+  intent: PortableImportIntent,
+  incoming: MemBundle,
+  prior: PortableImportPriorStage,
+): {
+  priorById: Map<string, PortableImportPriorStage["records"][number]>;
+  incomingById: Map<string, MemoryRecordV1>;
+  incomingTombstoneById: Map<string, Tombstone>;
+} {
+  if (
+    incoming.vaultId !== intent.preManifest.vaultId ||
+    prior.vaultId !== intent.preManifest.vaultId ||
+    hash(serializeMemFile(incoming)) !== intent.sourceHash ||
+    dataHash({
+      actions: intent.actions,
+      actionCount: intent.actions.length,
+    }) !== intent.actionDigest
+  )
+    fail("invalid_stage", "portable import stage is invalid");
+  const reconstructedPlan = assemblePlan(
+    {
+      schema: PORTABLE_PLAN_SCHEMA,
+      operation: "import",
+      vaultId: intent.preManifest.vaultId,
+      preparedAt: intent.preparedAt,
+      locationHash: intent.locationHash,
+      sourceHash: intent.sourceHash,
+      destinationHash: intent.destinationHash,
+      actionDigest: intent.actionDigest,
+      outputHash: intent.outputHash,
+      counts: clone(intent.counts),
+      actions: clone(intent.actions),
+      conflicts: clone(intent.conflicts),
+      committable: intent.committable,
+      secretReviewRequired: intent.secretReviewRequired,
+    },
+    incoming,
+  );
+  const rederived = deriveImportAuthority(
+    prior.inventory,
+    prior.tombstones,
+    incoming,
+  );
+  if (
+    reconstructedPlan.planHash !== intent.planHash ||
+    rederived.actionCount !== intent.counts.actions ||
+    rederived.conflictCount !== intent.counts.conflicts ||
+    canonicalJson(rederived.actions) !== canonicalJson(intent.actions) ||
+    canonicalJson(rederived.conflicts) !== canonicalJson(intent.conflicts) ||
+    intent.counts.records !== incoming.records.length ||
+    intent.counts.tombstones !== incoming.tombstones.length ||
+    !intent.committable ||
+    intent.conflicts.length !== 0
+  )
+    fail("invalid_stage", "portable import stage is invalid");
+  const priorById = new Map(
+    prior.records.map((entry) => [entry.record.id, entry]),
+  );
+  const incomingById = new Map(
+    incoming.records.map((record) => [record.id, record]),
+  );
+  const incomingTombstoneById = new Map(
+    incoming.tombstones.map((row) => [row.id, row]),
+  );
+  const deletedMemoryIds = new Set(
+    prior.tombstones
+      .filter((row) => row.kind === "memory")
+      .map((row) => row.targetId),
+  );
+  for (const action of intent.actions) {
+    if (action.kind !== "tombstone_add") continue;
+    const row = incomingTombstoneById.get(action.id);
+    if (row?.kind === "memory") deletedMemoryIds.add(row.targetId);
+  }
+  const expectedPrior = new Set<string>();
+  const inventoryById = new Map(
+    prior.inventory.map((entry) => [entry.id, entry]),
+  );
+  for (const action of intent.actions) {
+    if (action.kind === "add") {
+      const record = incomingById.get(action.id);
+      if (
+        record === undefined ||
+        inventoryById.has(action.id) ||
+        deletedMemoryIds.has(action.id) ||
+        record.contentHash !== action.postHash ||
+        record.version !== action.postVersion
+      )
+        fail("invalid_stage", "portable import stage is invalid");
+    } else if (action.kind === "update") {
+      const before = priorById.get(action.id);
+      const after = incomingById.get(action.id);
+      expectedPrior.add(action.id);
+      if (
+        before === undefined ||
+        after === undefined ||
+        deletedMemoryIds.has(action.id) ||
+        before.record.status !== "active" ||
+        before.record.contentHash !== action.preHash ||
+        before.record.version !== action.preVersion ||
+        after.contentHash !== action.postHash ||
+        after.version !== action.postVersion
+      )
+        fail("invalid_stage", "portable import stage is invalid");
+      const inventory = inventoryById.get(action.id);
+      if (
+        inventory === undefined ||
+        inventory.contentHash !== before.record.contentHash ||
+        inventory.version !== before.record.version ||
+        after.version <= before.record.version
+      )
+        fail("invalid_stage", "portable import stage is invalid");
+      try {
+        assertSensitivityNotLowered(
+          before.record.sensitivity,
+          after.sensitivity,
+        );
+      } catch {
+        fail("invalid_stage", "portable import stage is invalid");
+      }
+    } else if (action.kind === "delete") {
+      const before = priorById.get(action.id);
+      expectedPrior.add(action.id);
+      if (
+        before === undefined ||
+        !deletedMemoryIds.has(action.id) ||
+        before.record.contentHash !== action.preHash ||
+        before.record.version !== action.preVersion
+      )
+        fail("invalid_stage", "portable import stage is invalid");
+      const inventory = inventoryById.get(action.id);
+      if (
+        inventory === undefined ||
+        inventory.contentHash !== before.record.contentHash ||
+        inventory.version !== before.record.version
+      )
+        fail("invalid_stage", "portable import stage is invalid");
+    } else {
+      const row = incomingTombstoneById.get(action.id);
+      if (
+        row === undefined ||
+        row.targetId !== action.targetId ||
+        dataHash(row) !== action.postHash
+      )
+        fail("invalid_stage", "portable import stage is invalid");
+      if (
+        prior.tombstones.some(
+          (existing) =>
+            existing.id === row.id ||
+            (existing.kind === row.kind && existing.targetId === row.targetId),
+        )
+      )
+        fail("invalid_stage", "portable import stage is invalid");
+    }
+  }
+  if (
+    prior.records.length !== expectedPrior.size ||
+    prior.records.some((entry) => !expectedPrior.has(entry.record.id))
+  )
+    fail("invalid_stage", "portable import stage is invalid");
+  return { priorById, incomingById, incomingTombstoneById };
+}
+
+function assertTombstonePrefix(
+  current: readonly Tombstone[],
+  prior: readonly Tombstone[],
+  appended: readonly Tombstone[],
+): void {
+  if (current.length !== prior.length + appended.length)
+    fail("unexpected_state", "portable import recovery is pending");
+  for (let index = 0; index < prior.length; index++) {
+    if (!tombstoneRowEqual(current[index]!, prior[index]!))
+      fail("unexpected_state", "portable import recovery is pending");
+  }
+  for (let index = 0; index < appended.length; index++) {
+    if (!tombstoneRowEqual(current[prior.length + index]!, appended[index]!))
+      fail("unexpected_state", "portable import recovery is pending");
+  }
+}
+
+function currentTombstones(root: string): Tombstone[] {
+  const audit = vaultPaths(root).audit;
+  const bytes = readOptionalBoundFile(
+    audit,
+    "tombstones.jsonl",
+    MAX_AUDIT_LOG_FILE_BYTES,
+  );
+  return parseTombstoneLogBytes(bytes ?? Buffer.alloc(0));
+}
+
+function manifestFromBytes(bytes: Buffer): VaultManifest {
+  try {
+    const value: unknown = JSON.parse(fatalUtf8(bytes)) as unknown;
+    validateVaultManifest(value);
+    return clone(value);
+  } catch {
+    fail("unexpected_state", "portable import recovery is pending");
+  }
+}
+
+function manifestEqual(left: VaultManifest, right: VaultManifest): boolean {
+  return canonicalJson(left) === canonicalJson(right);
+}
+
+function rollForwardImport(
+  root: string,
+  intent: PortableImportIntent,
+  committedAt: string,
+): PortableImportResult {
+  cleanupRecoveryPublishTemps(root);
+  const incoming = readIncomingStage(root, intent);
+  const prior = readPriorStage(root, intent);
+  const authority = validateStageAuthority(intent, incoming, prior);
+  const currentManifestBytes = requiredBoundFile(
+    root,
+    "manifest.json",
+    MAX_MANIFEST_BYTES,
+  );
+  const currentManifest = manifestFromBytes(currentManifestBytes);
+  const currentManifestHash = hash(currentManifestBytes);
+  if (!(
+    (currentManifestHash === intent.manifestPreFileHash &&
+      manifestEqual(currentManifest, intent.preManifest)) ||
+    (currentManifestHash === intent.manifestPostFileHash &&
+      manifestEqual(currentManifest, intent.postManifest))
+  ))
+    fail("unexpected_state", "portable import recovery is pending");
+
+  const projectionAtAdmission = readOptionalBoundFile(
+    vaultPaths(root).index,
+    "projection.json",
+    SAFETY.maxAggregateBytes,
+  );
+  const projectionAtAdmissionHash =
+    projectionAtAdmission === undefined
+      ? absentHash()
+      : hash(projectionAtAdmission);
+  if (
+    projectionAtAdmissionHash !== intent.projectionPreHash &&
+    projectionAtAdmissionHash !== intent.projectionPostHash
+  )
+    fail("unexpected_state", "portable import recovery is pending");
+
+  const appended: Tombstone[] = [];
+  const tombstoneActions = intent.actions.filter(
+    (action) => action.kind === "tombstone_add",
+  );
+  const currentAtStart = currentTombstones(root);
+  if (currentAtStart.length < prior.tombstones.length)
+    fail("unexpected_state", "portable import recovery is pending");
+  for (let index = 0; index < prior.tombstones.length; index++) {
+    if (!tombstoneRowEqual(currentAtStart[index]!, prior.tombstones[index]!))
+      fail("unexpected_state", "portable import recovery is pending");
+  }
+  const existingSuffix = currentAtStart.slice(prior.tombstones.length);
+  if (existingSuffix.length > tombstoneActions.length)
+    fail("unexpected_state", "portable import recovery is pending");
+  for (let index = 0; index < existingSuffix.length; index++) {
+    const expected = authority.incomingTombstoneById.get(
+      tombstoneActions[index]!.id,
+    );
+    if (
+      expected === undefined ||
+      !tombstoneRowEqual(existingSuffix[index]!, expected)
+    )
+      fail("unexpected_state", "portable import recovery is pending");
+    appended.push(expected);
+  }
+  for (
+    let actionIndex = existingSuffix.length;
+    actionIndex < tombstoneActions.length;
+    actionIndex++
+  ) {
+    const action = tombstoneActions[actionIndex]!;
+    const row = authority.incomingTombstoneById.get(action.id)!;
+    const current = currentTombstones(root);
+    assertTombstonePrefix(current, prior.tombstones, appended);
+    appendImportedTombstone(root, row);
+    appended.push(row);
+  }
+  assertTombstonePrefix(currentTombstones(root), prior.tombstones, appended);
+
+  const historyActions = intent.actions.filter(
+    (action) => action.kind === "update" || action.kind === "delete",
+  );
+  for (const action of historyActions) {
+    const record = authority.priorById.get(action.id)!.record;
+    const desired = Buffer.from(JSON.stringify(record, null, 2), "utf8");
+    securePublishFile(
+      vaultPaths(root).historyMemories,
+      historyFileName(record),
+      undefined,
+      desired,
+    );
+  }
+
+  for (const action of intent.actions) {
+    if (action.kind !== "add" && action.kind !== "update") continue;
+    const record = authority.incomingById.get(action.id)!;
+    const desired = renderRecordMarkdown(record);
+    const expected =
+      action.kind === "update"
+        ? Buffer.from(
+            authority.priorById.get(action.id)!.canonicalBase64,
+            "base64",
+          )
+        : undefined;
+    securePublishFile(
+      vaultPaths(root).memories,
+      `${action.id}.md`,
+      expected,
+      desired,
+    );
+  }
+  for (const action of intent.actions) {
+    if (action.kind !== "delete") continue;
+    secureUnlinkExpected(
+      vaultPaths(root).memories,
+      `${action.id}.md`,
+      Buffer.from(
+        authority.priorById.get(action.id)!.canonicalBase64,
+        "base64",
+      ),
+    );
+  }
+
+  const finalState = readStrictPortableVaultState(root);
+  const finalOutputHash = dataHash({
+    records: finalState.records.map(({ record }) => record),
+    tombstones: finalState.authoritativeTombstones
+      .slice()
+      .sort(
+        (left, right) =>
+          ordinal(left.kind, right.kind) ||
+          ordinal(left.targetId, right.targetId) ||
+          ordinal(left.id, right.id),
+      ),
+  });
+  if (finalOutputHash !== intent.outputHash)
+    fail("unexpected_state", "portable import recovery is pending");
+  const expectedProjection = projectedBytes(
+    finalState.records.map(({ record }) => record),
+    finalState.authoritativeTombstones,
+  );
+  if (hash(expectedProjection) !== intent.projectionPostHash)
+    fail("invalid_journal", "portable import journal is invalid");
+  const projectionDirectory = vaultPaths(root).index;
+  const projectionCurrent = readOptionalBoundFile(
+    projectionDirectory,
+    "projection.json",
+    SAFETY.maxAggregateBytes,
+  );
+  const projectionHash =
+    projectionCurrent === undefined ? absentHash() : hash(projectionCurrent);
+  if (
+    projectionHash !== intent.projectionPreHash &&
+    projectionHash !== intent.projectionPostHash
+  )
+    fail("unexpected_state", "portable import recovery is pending");
+  if (projectionHash !== intent.projectionPostHash) {
+    securePublishFile(
+      projectionDirectory,
+      "projection.json",
+      projectionCurrent,
+      expectedProjection,
+    );
+    const rebuiltHash = optionalFileHash(
+      projectionDirectory,
+      "projection.json",
+      SAFETY.maxAggregateBytes,
+    );
+    if (rebuiltHash !== intent.projectionPostHash)
+      fail("unexpected_state", "portable import recovery is pending");
+  }
+
+  const desiredManifestBytes = exactManifestBytes(intent.postManifest);
+  if (currentManifestHash !== intent.manifestPostFileHash) {
+    securePublishFile(
+      root,
+      "manifest.json",
+      currentManifestBytes,
+      desiredManifestBytes,
+    );
+  }
+  const committedManifestBytes = requiredBoundFile(
+    root,
+    "manifest.json",
+    MAX_MANIFEST_BYTES,
+  );
+  if (hash(committedManifestBytes) !== intent.manifestPostFileHash)
+    fail("unexpected_state", "portable import recovery is pending");
+
+  const journal = parseImportJournal(root);
+  if (journal.pending?.transactionId === intent.transactionId) {
+    appendJournalRow(root, {
+      schema: PORTABLE_IMPORT_JOURNAL_SCHEMA,
+      type: "commit",
+      transactionId: intent.transactionId,
+      intentHash: dataHash(intent),
+      committedAt: canonicalIso(committedAt),
+    });
+  } else if (!journal.completedTransactionIds.has(intent.transactionId)) {
+    fail("invalid_journal", "portable import journal is invalid");
+  }
+
+  const recordsAdded = intent.actions.filter(
+    (entry) => entry.kind === "add",
+  ).length;
+  const recordsUpdated = intent.actions.filter(
+    (entry) => entry.kind === "update",
+  ).length;
+  const recordsDeleted = intent.actions.filter(
+    (entry) => entry.kind === "delete",
+  ).length;
+  return {
+    transactionId: intent.transactionId,
+    actionsApplied: intent.actions.length,
+    recordsAdded,
+    recordsUpdated,
+    recordsDeleted,
+    tombstonesAdded: tombstoneActions.length,
+    indexRevision: intent.postManifest.indexRevision,
+    cleanupPending: !cleanupStage(root, intent.transactionId),
+  };
+}
+
+function makeIntent(input: {
+  root: string;
+  prepared: PreparedPortablePlan;
+  state: StrictPortableVaultState;
+  derived: ImportDerivation;
+  transactionId: string;
+  admittedAt: string;
+  incomingStageHash: string;
+  priorStageHash: string;
+}): PortableImportIntent {
+  const preManifest = clone(input.state.manifest);
+  const postManifest: VaultManifest = {
+    ...clone(preManifest),
+    updatedAt: input.admittedAt,
+    indexRevision: preManifest.indexRevision + 1,
+  };
+  validateVaultManifest(postManifest);
+  const manifestPreBytes = requiredBoundFile(
+    input.root,
+    "manifest.json",
+    MAX_MANIFEST_BYTES,
+  );
+  const manifestPostBytes = exactManifestBytes(postManifest);
+  const projectionPreHash = optionalFileHash(
+    vaultPaths(input.root).index,
+    "projection.json",
+    SAFETY.maxAggregateBytes,
+  );
+  const projectionPostHash = hash(
+    projectedBytes(input.derived.outputRecords, input.derived.outputTombstones),
+  );
+  const intent: PortableImportIntent = {
+    schema: PORTABLE_IMPORT_JOURNAL_SCHEMA,
+    type: "intent",
+    transactionId: input.transactionId,
+    admittedAt: input.admittedAt,
+    preparedAt: input.prepared.plan.preparedAt,
+    locationHash: input.prepared.plan.locationHash,
+    planHash: input.prepared.plan.planHash,
+    sourceHash: input.prepared.plan.sourceHash,
+    destinationHash: input.prepared.plan.destinationHash,
+    outputHash: input.prepared.plan.outputHash,
+    actionDigest: input.prepared.plan.actionDigest,
+    counts: clone(input.prepared.plan.counts),
+    conflicts: clone(input.prepared.plan.conflicts),
+    committable: input.prepared.plan.committable,
+    secretReviewRequired: input.prepared.plan.secretReviewRequired,
+    incomingStageHash: input.incomingStageHash,
+    priorStageHash: input.priorStageHash,
+    manifestPreFileHash: hash(manifestPreBytes),
+    manifestPostFileHash: hash(manifestPostBytes),
+    projectionPreHash,
+    projectionPostHash,
+    actions: clone(input.prepared.plan.actions),
+    preManifest,
+    postManifest,
+  };
+  const validated = validateIntent(intent);
+  if (
+    Buffer.byteLength(canonicalJson(validated), "utf8") + 1 >
+    MAX_PORTABLE_IMPORT_INTENT_BYTES
+  )
+    fail("intent_too_large", "portable import intent is too large");
+  return validated;
+}
+
+function preflightTombstoneCapacity(
+  root: string,
+  prior: readonly Tombstone[],
+  incoming: ReadonlyMap<string, Tombstone>,
+  actions: readonly PortableAction[],
+): void {
+  const persisted = readOptionalBoundFile(
+    vaultPaths(root).audit,
+    "tombstones.jsonl",
+    MAX_AUDIT_LOG_FILE_BYTES,
+  );
+  const persistedBytes = persisted ?? Buffer.alloc(0);
+  const persistedRows = parseTombstoneLogBytes(persistedBytes);
+  if (
+    persistedRows.length !== prior.length ||
+    persistedRows.some((row, index) => !tombstoneRowEqual(row, prior[index]!))
+  )
+    fail("unexpected_state", "portable import recovery is pending");
+  let bytes = persistedBytes.length;
+  let count = prior.length;
+  for (const action of actions) {
+    if (action.kind !== "tombstone_add") continue;
+    const row = incoming.get(action.id);
+    if (row === undefined)
+      fail("invalid_stage", "portable import stage is invalid");
+    const lineBytes = Buffer.byteLength(`${JSON.stringify(row)}\n`, "utf8");
+    if (
+      lineBytes - 1 > MAX_TOMBSTONE_LOG_LINE_BYTES ||
+      count >= MAX_AUDIT_LOG_ENTRIES ||
+      bytes > MAX_AUDIT_LOG_FILE_BYTES - lineBytes
+    )
+      fail("tombstone_limit", "portable import tombstones exceed limits");
+    bytes += lineBytes;
+    count++;
+  }
+}
+
+function buildPriorStage(
+  root: string,
+  state: StrictPortableVaultState,
+  derived: ImportDerivation,
+): PortableImportPriorStage {
+  const stateById = new Map(
+    state.records.map((entry) => [entry.record.id, entry]),
+  );
+  const records = derived.actions
+    .filter((action) => action.kind === "update" || action.kind === "delete")
+    .map((action) => {
+      const entry = stateById.get(action.id);
+      const canonical = readCanonicalRecord(
+        root,
+        state.manifest.vaultId,
+        action.id,
+      );
+      if (
+        entry === undefined ||
+        canonical === undefined ||
+        hash(canonical.bytes) !== entry.rawHash ||
+        canonicalJson(canonical.record) !== canonicalJson(entry.record)
+      )
+        fail("unexpected_state", "portable import recovery is pending");
+      return {
+        record: clone(entry.record),
+        canonicalBase64: canonical.bytes.toString("base64"),
+        canonicalHash: entry.rawHash,
+      };
+    })
+    .sort((left, right) => ordinal(left.record.id, right.record.id));
+  return {
+    schema: PORTABLE_IMPORT_PRIOR_SCHEMA,
+    vaultId: state.manifest.vaultId,
+    records,
+    inventory: state.records
+      .map(({ record }) => ({
+        id: record.id,
+        version: record.version,
+        contentHash: record.contentHash,
+        status: record.status,
+        sensitivity: record.sensitivity,
+      }))
+      .sort((left, right) => ordinal(left.id, right.id)),
+    tombstones: clone(state.tombstones),
+  };
+}
+
+function cleanupCompletedAndOrphanStages(
+  root: string,
+  journal: ParsedImportJournal,
+): boolean {
+  const bound = openBoundPrivateChild(root, TRANSACTION_DIRECTORY, false);
+  if (bound === undefined) return true;
+  let clean = true;
+  let succeeded = false;
+  try {
+    assertNoUnownedPublishTemps(bound.path, bound.opened);
+    const names = fs.readdirSync(bound.path).sort(ordinal);
+    if (names.length > MAX_PORTABLE_IMPORT_JOURNAL_ROWS + 1) return false;
+    for (const name of names) {
+      if (name === JOURNAL_FILE) continue;
+      if (!/^ptx_[0-9a-f]{32}$/.test(name)) return false;
+      if (journal.pending?.transactionId === name) continue;
+      if (!journal.completedTransactionIds.has(name)) return false;
+      if (!cleanupStage(root, name)) clean = false;
+    }
+    succeeded = clean;
+    return clean;
+  } catch {
+    return false;
+  } finally {
+    closeBoundDirectory(bound, succeeded);
+  }
+}
+
+function compactCompletedJournal(
+  root: string,
+  journal: ParsedImportJournal,
+): ParsedImportJournal {
+  if (journal.pending !== undefined) return journal;
+  const last = journal.rows.at(-1);
+  if (last === undefined || last.type === "checkpoint") return journal;
+  if (last.type !== "commit")
+    fail("invalid_journal", "portable import journal is invalid");
+  const lastIntent = [...journal.rows]
+    .reverse()
+    .find(
+      (row): row is PortableImportIntent =>
+        row.type === "intent" && row.transactionId === last.transactionId,
+    );
+  if (lastIntent === undefined || dataHash(lastIntent) !== last.intentHash)
+    fail("invalid_journal", "portable import journal is invalid");
+  const raw = journalBytes(root);
+  const checkpoint: PortableImportCheckpoint = {
+    schema: PORTABLE_IMPORT_JOURNAL_SCHEMA,
+    type: "checkpoint",
+    transactionId: last.transactionId,
+    intentHash: last.intentHash,
+    priorJournalHash: hash(raw),
+    planHash: lastIntent.planHash,
+    sourceHash: lastIntent.sourceHash,
+    destinationHash: lastIntent.destinationHash,
+    outputHash: lastIntent.outputHash,
+    actionDigest: lastIntent.actionDigest,
+    actionCount: lastIntent.actions.length,
+    committedAt: last.committedAt,
+  };
+  const desired = Buffer.from(`${canonicalJson(checkpoint)}\n`, "utf8");
+  securePublishFile(transactionRoot(root), JOURNAL_FILE, raw, desired);
+  return parseImportJournal(root);
+}
+
+export function commitPreparedPortableImport(input: {
+  root: string;
+  prepared: PreparedPortablePlan;
+  admittedAt: string;
+}): PortableImportResult {
+  let transactionId: string | undefined;
+  let intentDurable = false;
+  let intendedRow: PortableImportIntent | undefined;
+  let transactionRootInitiallyPresent = true;
+  try {
+    if (
+      input.prepared.plan.operation !== "import" ||
+      !input.prepared.plan.committable ||
+      input.prepared.plan.counts.conflicts !== 0 ||
+      input.prepared.plan.counts.actions > MAX_PORTABLE_PLAN_ACTIONS
+    )
+      fail("not_committable", "portable import plan is not committable");
+    try {
+      fs.lstatSync(transactionRoot(input.root));
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+      transactionRootInitiallyPresent = false;
+    }
+    let journal = parseImportJournal(input.root);
+    if (journal.pending !== undefined)
+      fail("recovery_pending", "portable import recovery is pending");
+    if (!cleanupCompletedAndOrphanStages(input.root, journal))
+      fail("cleanup_pending", "portable import cleanup is pending");
+    journal = compactCompletedJournal(input.root, journal);
+    if (journal.pending !== undefined)
+      fail("recovery_pending", "portable import recovery is pending");
+    const state = readStrictPortableVaultState(input.root);
+    if (state.destinationHash !== input.prepared.plan.destinationHash)
+      fail("stale_plan", "portable plan is stale");
+    const derived = deriveImport(state, input.prepared.bundle);
+    if (
+      derived.conflictCount !== 0 ||
+      derived.actionCount > MAX_PORTABLE_PLAN_ACTIONS ||
+      dataHash({
+        actions: derived.actions,
+        actionCount: derived.actionCount,
+      }) !== input.prepared.plan.actionDigest ||
+      dataHash({
+        records: derived.outputRecords,
+        tombstones: derived.outputTombstones,
+      }) !== input.prepared.plan.outputHash
+    )
+      fail("stale_plan", "portable plan is stale");
+    assertFinalStrictOutputFits(
+      state,
+      derived,
+      input.prepared.bundle,
+      canonicalIso(input.admittedAt),
+    );
+    projectedBytes(derived.outputRecords, derived.outputTombstones);
+    const prior = buildPriorStage(input.root, state, derived);
+    priorStageBytes(prior);
+    preflightHistory(input.root, prior.records);
+    const incomingTombstones = new Map(
+      input.prepared.bundle.tombstones.map((row) => [row.id, row]),
+    );
+    preflightTombstoneCapacity(
+      input.root,
+      state.tombstones,
+      incomingTombstones,
+      derived.actions,
+    );
+    transactionId = `ptx_${randomBytes(16).toString("hex")}`;
+    const stageHashes = createStages({
+      root: input.root,
+      transactionId,
+      bundle: input.prepared.bundle,
+      prior,
+    });
+    const intent = makeIntent({
+      root: input.root,
+      prepared: input.prepared,
+      state,
+      derived,
+      transactionId,
+      admittedAt: canonicalIso(input.admittedAt),
+      ...stageHashes,
+    });
+    intendedRow = intent;
+    const freshState = readStrictPortableVaultState(input.root);
+    const freshManifestBytes = requiredBoundFile(
+      input.root,
+      "manifest.json",
+      MAX_MANIFEST_BYTES,
+    );
+    const freshProjectionHash = optionalFileHash(
+      vaultPaths(input.root).index,
+      "projection.json",
+      SAFETY.maxAggregateBytes,
+    );
+    if (
+      freshState.destinationHash !== input.prepared.plan.destinationHash ||
+      hash(freshManifestBytes) !== intent.manifestPreFileHash ||
+      freshProjectionHash !== intent.projectionPreHash
+    )
+      fail("stale_plan", "portable plan is stale");
+    appendJournalRow(input.root, intent);
+    intentDurable = true;
+    return rollForwardImport(input.root, intent, input.admittedAt);
+  } catch (error) {
+    if (!intentDurable && transactionId !== undefined) {
+      try {
+        const observed = parseImportJournal(input.root).pending;
+        if (
+          intendedRow !== undefined &&
+          observed?.transactionId === transactionId &&
+          dataHash(observed) === dataHash(intendedRow)
+        )
+          intentDurable = true;
+        else if (observed !== undefined) intentDurable = true;
+      } catch {
+        // Ambiguous journal state after append admission is fail-closed. The
+        // internal stages are retained so a repaired reader can recover.
+        if (intendedRow !== undefined) intentDurable = true;
+      }
+    }
+    if (!intentDurable && transactionId !== undefined) {
+      const stageClean = cleanupStage(input.root, transactionId);
+      if (stageClean && !transactionRootInitiallyPresent)
+        cleanupOwnedEmptyTransactionRoot(input.root);
+    }
+    if (intentDurable)
+      fail("recovery_pending", "portable import recovery is pending");
+    if (error instanceof PortableTransactionError) throw error;
+    fail("import_failed", "portable import failed");
+  }
+}
+
+export function recoverPortableImportTransactions(
+  root: string,
+  nowIso: string,
+): PortableRecoveryResult {
+  try {
+    canonicalIso(nowIso);
+    const journal = parseImportJournal(root);
+    if (journal.pending !== undefined) {
+      const result = rollForwardImport(root, journal.pending, nowIso);
+      return {
+        recovered: true,
+        transactionId: result.transactionId,
+        committed: true,
+        cleanupPending: result.cleanupPending,
+      };
+    }
+    const clean = cleanupCompletedAndOrphanStages(root, journal);
+    if (clean) compactCompletedJournal(root, journal);
+    return {
+      recovered: false,
+      committed: journal.completedTransactionIds.size > 0,
+      cleanupPending: !clean,
+    };
+  } catch (error) {
+    if (error instanceof PortableTransactionError) throw error;
+    fail("recovery_pending", "portable import recovery is pending");
   }
 }

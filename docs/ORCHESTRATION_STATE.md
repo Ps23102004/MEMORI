@@ -5,11 +5,12 @@
 - Branch: `main`
 - P0-3A base checkpoint: `cea851b`
 - P0-3B base checkpoint: `f2e64dc`
+- P0-3C0 base checkpoint: `33c142d`
 - Baseline audit date: 2026-08-30
 
 ## Working tree
 
-- This state records P0-3C0-C2 dual independent review PASS.
+- This state records P0-3C1 dual independent review PASS.
 - No reset, clean, branch switch, push, or destructive operation performed.
 
 ## Current phase
@@ -19,15 +20,18 @@ then identified canonical persistence validation as the earliest failed
 dependency. P0-1 passed two independent C2 reviews. P0-2-C2 implements the next
 bounded deletion slice and passed two independent reviews. P0-3A-C1 implements the
 portable `0.2` object contract and passed two fresh independent reviews; no
-transactional portable import or later Phase 0 feature is claimed complete.
+later Phase 0 feature is claimed complete.
 P0-3C0-C2 adds only the corrected strict vault-state/export-plan/export-commit/import-preview
 prerequisite and passed two fresh independent reviews.
+P0-3C1 adds bounded owner-approved same-vault transactional import,
+deterministic tombstone-first recovery, startup recovery, and read/mutation
+barriers and passed two fresh independent reviews.
 
 ## Active task
 
-`P0-3C1-TRANSACTIONAL-PORTABLE-IMPORT` — implement bounded same-vault import
-commit, staging, strict journal, deterministic recovery, and read/startup
-barriers on the dual-reviewed P0-3C0-C2 prerequisite. Public routes remain
+`P0-3C2-PUBLIC-PORTABLE-INTEGRATION` — implement the next bounded owner-only
+portable preview/commit surface through the shared wire contract, loopback HTTP,
+API client, CLI, and official MCP. Backup/restore and later portable work remain
 outside this slice.
 
 ## Task board
@@ -44,6 +48,7 @@ outside this slice.
 | P0-3A                | Establish the canonical portable-memory object bundle contract                     | GPT 5.6 Terra                                                    | implementer      | portable-memory package, focused tests, portable/truth-state docs                                                                       | PASS   | GPT 5.6 Sol plus GPT 5.5 fallback for unavailable GLM 5.3     | dual independent C1 PASS; strict `0.2` exact validation; frozen limits; malformed-key rejection; fresh ordinal-key normalization; canonical JSON/final-LF JSONL and exact checksums; export/direct/merge running aggregate UTF-8 limits; active records plus memory tombstones; cross-vault rejection; kind-isolated local-precedence tombstone merge; memory tombstones always win; stable deep idempotence; typecheck/lint/format PASS; unit 81/81; integration 67/67; security 106/106 with empty isolated root; full 140/140; verify and built E2E PASS                                                    |
 | P0-3B-C2             | Correct descriptor-close integrity in the portable regular-file boundary           | GPT 5.6 Terra                                                    | implementer      | portable-memory source, focused file test, portable/truth-state docs                                                                    | PASS   | GPT 5.6 Sol plus GPT 5.5 fallback for unavailable GLM 5.3     | dual independent C2 PASS after explicit trusted/cooperative-directory correction; exact 32-byte header/three-section order; isolated bytes and bounded integer I/O; strict no-follow descriptor reads; checked close with bounded retry and primary-error preservation for file/temp/parent/verifier fds; same-parent exact owned-output rollback after final parent-close failure; finite linearization residual; race/fault tests; unit 87/87; integration 75/75; security 120/120 isolated-clean; full 154/154; verify and built E2E PASS                                                                   |
 | P0-3C0-C2            | Close optional-tombstone leaf/directory replacement and clarify cache authority    | GPT 5.6 Terra                                                    | implementer      | daemon portable transaction helper, focused test, portable/truth-state docs                                                             | PASS   | GPT 5.6 Sol plus GPT 5.5 fallback for unavailable GLM 5.3     | dual independent C2 PASS; exact own-data input boundary; mandatory canonical directories and nonzero no-follow/directory flags; optional tombstone absence revalidated against the exact opened audit directory; 64 MiB raw budget; raw-order authority; inode-bound location; review-covered plan hash; max-16/2 MiB cache of metadata plus normalized owner ext with no internally added paths or review/full memory bundle; no import commit/recovery/public route; typecheck/lint/format PASS; unit 102/102; integration 90/90; security 136/136 isolated-clean; full 170/170; exactly 18 discovered tests |
+| P0-3C1               | Add bounded owner-approved same-vault transactional import and recovery            | GPT 5.6 Terra                                                    | implementer      | daemon Authority/portable transaction/server integration, focused transaction test, portable/truth-state docs                           | PASS   | GPT 5.6 Sol plus GPT 5.5                                      | dual independent PASS after adversarial recovery review; exact 0700/0600 private stages; bounded canonical journal; independently rederived plan/action authority; exact final-state count/output/projection preflight; tombstone-first deterministic publication; startup recovery and read/mutation barriers; partial-tail and ambiguous-artifact preservation; opaque bounded checkpoint continuity; public routes absent; typecheck/lint/scoped authoritative format/diff PASS; unit 102/102; integration 108/108; security 159/159 isolated-clean; full 193/193; exactly 18 discovered tests              |
 | P5A-1                | Recover coherent shared wire contract and consumers                                | GPT 5.6 Terra                                                    | implementer      | schema wire types, API contract, daemon response/authority, CLI/MCP adapters, two tests                                                 | PASS   | GPT 5.6 Sol plus GPT 5.6 Sol fallback for unavailable Kimi K3 | typecheck 0; unit 35/35; integration 21/21; security 9/9; full 49/49                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | P5A-2                | Repair TypeScript and test infrastructure                                          | GPT 5.6 Terra (fallback for unavailable Qwen3.8 27B and GLM 5.2) | implementer      | `tsconfig.check.json`, test runner, filtered-run cleanup test tag                                                                       | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                      | effective 17 aliases; exact 10-file discovery; typecheck 0; unit 35/35; integration 21/21; security 10/10 with empty isolated temp root; full 49/49; empty E2E/a11y exit 1; invalid filter exit 2                                                                                                                                                                                                                                                                                                                                                                                                              |
 | P5A-3                | Harden the API client                                                              | GPT 5.6 Terra (fallback for unavailable GLM 5.2 and Kimi K3)     | implementer      | API-client source/tests and only necessary production caller adaptations                                                                | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                      | initial CHANGES_REQUIRED on redirect escape; C1 PASS with redirect target 0 requests; typecheck 0; unit 37/37; integration 31/31; security 22/22 with empty isolated temp root; full 61/61                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -83,9 +88,7 @@ outside this slice.
 - P0-3C0-C2 adds a corrected strict read-only vault snapshot and owner-only planning/export
   prerequisite. Export commit rechecks the exact issued plan and current state
   under the in-process memory mutation queue before calling the reviewed
-  exclusive regular-file writer. Import is preview-only: there is no vault
-  mutation, staging, journal, recovery, read barrier, startup recovery, or public
-  HTTP/wire/API-client/CLI/MCP/web route. Secret review is explicit owner
+  exclusive regular-file writer. Secret review is explicit owner
   confirmation only; it is not automatic scanning and makes no secret-free claim.
   C1 requires exact own-data Authority inputs, both canonical directories,
   a running raw-byte ceiling, raw-order tombstone authority, stable external
@@ -95,22 +98,36 @@ outside this slice.
   paths and retains no review/full memory bundle. C2 also linearizes an absent
   tombstone leaf only after exact opened-audit-directory revalidation.
   Cross-process writers and same-user ancestor containment remain unclaimed.
+- P0-3C1 adds owner-approved same-vault import commit, exact private staging,
+  strict bounded journal authority, independent recovery action rederivation,
+  exact final-state/count/output/projection preflight, deterministic
+  tombstone-first roll-forward, startup recovery, and read/mutation barriers.
+  Exact 0700/0600 modes, 512-action, 256-KiB-row, 8-MiB/128-row journal,
+  64-MiB output/projection, and 10,000-record limits fail closed. Partial tails
+  and ambiguous unrecorded artifacts are preserved; cleanup is authorized only
+  by captured inode or completed journal state. The bounded checkpoint is opaque
+  recovery continuity, not complete semantic audit history. No public
+  HTTP/wire/API-client/CLI/MCP/web route, cross-vault rewrite, archive/extraction,
+  streaming parser, encryption, automatic secret scan, backup/restore, official
+  conformance, or multi-daemon coordination is claimed.
 
 ## Last verified commands
 
-- P0-3C0-C2: `pnpm typecheck`, `pnpm lint`, and `pnpm format:check` — PASS.
-- P0-3C0-C2: `pnpm test:unit` — PASS, 102/102.
-- P0-3C0-C2: `pnpm test:integration` — PASS, 90/90.
-- P0-3C0-C2: `pnpm test:security` — PASS, 136/136; isolated temporary root empty.
-- P0-3C0-C2: `pnpm test` — PASS, 170/170 unique assertions.
-- P0-3C0-C2 discovery — exactly 18 sorted test files beneath `tests/`.
-- P0-3C0-C2: two fresh independent C2 reviews — PASS.
-- P0-3C0-C2: `pnpm verify` and the built daemon/CLI/official-MCP/handoff-worker
-  E2E — PASS; two consecutive builds emitted identical hashes.
+- P0-3C1: `pnpm typecheck`, `pnpm lint`, authoritative tracked-file format, and
+  `git diff --check` — PASS. Global format is blocked only by unrelated untracked
+  `apps/mcp/src/bridge.ts`, excluded from this checkpoint.
+- P0-3C1: `pnpm test:unit` — PASS, 102/102.
+- P0-3C1: `pnpm test:integration` — PASS, 108/108.
+- P0-3C1: `pnpm test:security` — PASS, 159/159; isolated temporary root empty.
+- P0-3C1: `pnpm test` — PASS, 193/193 unique assertions.
+- P0-3C1 discovery — exactly 18 sorted test files beneath `tests/`.
+- P0-3C1: two fresh independent reviews — PASS.
+- P0-3C1: `pnpm verify` and built daemon/CLI/official-MCP/handoff-worker E2E —
+  PASS; the two builds within the gate emitted identical artifact hashes.
 
 ## Exact next action
 
-Implement the separately bounded P0-3C transactional import
-commit/staging/journal/recovery slice. Do not
-skip into archive/extraction, backup/restore, encryption, automatic secret
-detection, cross-vault rewrite, public routes, CLI/MCP/web, or multi-daemon work.
+Implement the separately bounded P0-3C2 owner-only public portable integration
+through the wire contract, loopback HTTP, API client, CLI, and official MCP. Do
+not skip into archive/extraction, backup/restore, encryption, automatic secret
+detection, cross-vault rewrite, web, official conformance, or multi-daemon work.

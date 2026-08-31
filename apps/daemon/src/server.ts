@@ -125,6 +125,7 @@ export async function runDaemon(
   });
   try {
     authority.open();
+    authority.recoverPortableTransactionsForStartup();
 
     if (cfg.createOwnerToken) {
       const ownerPath = path.join(tokensDir(cfg.vaultDir), "owner");

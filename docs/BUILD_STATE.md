@@ -13,8 +13,11 @@ portable-memory `0.2` object contract and has **DUAL INDEPENDENT C1 REVIEW PASS*
 `P0-3B-C2` implements the bounded internal regular-file container corrections and
 has **DUAL INDEPENDENT C2 REVIEW PASS**. `P0-3C0-C2` implements the strict owner-only
 vault-state/export-plan/export-commit and import-preview foundation and has
-**DUAL INDEPENDENT C2 REVIEW PASS**. It does not complete transactional import,
-recovery, backup/restore, durable indexing, Review Inbox, or web work.
+**DUAL INDEPENDENT C2 REVIEW PASS**. `P0-3C1` implements bounded owner-approved
+same-vault transactional import, deterministic roll-forward recovery, startup
+recovery, and import/read/mutation barriers and has **DUAL INDEPENDENT REVIEW
+PASS**. It does not complete public portable routes, cross-vault rewrite,
+backup/restore, durable indexing, Review Inbox, or web work.
 
 ## Current revision and working tree
 
@@ -22,8 +25,43 @@ recovery, backup/restore, durable indexing, Review Inbox, or web work.
 - P0-2 base checkpoint: `aef244b`
 - P0-3A base checkpoint: `cea851b`
 - P0-3B base checkpoint: `f2e64dc`
-- This document records P0-3C0-C2 dual independent review PASS.
+- P0-3C0 base checkpoint: `33c142d`
+- This document records P0-3C1 dual independent review PASS.
   Generated `dist` artifacts remain ignored.
+
+## P0-3C1 implemented / dual independent review PASS
+
+- Owner-only same-vault import commit requires exact approval of an issued preview,
+  rechecks the external file and strict current vault state, and independently
+  derives the complete action/conflict set before admitting a durable intent.
+  Recovery reconstructs and rederives the same plan from private staged authority;
+  forged omissions, substitutions, extra actions, post-state changes, zombie
+  resurrection, invalid updates, and sensitivity downgrades fail closed.
+- Exact 0700 transaction directories and 0600 files hold the staged incoming
+  container, affected prior canonical bytes, full prior inventory, raw tombstone
+  sequence, and a canonical bounded journal. The journal permits at most 128 rows
+  and 8 MiB, each row at most 256 KiB, and a plan at most 512 actions.
+- Exact preflight validates the final strict loader output, including the complete
+  retained and rendered canonical record set, full prior and appended tombstone
+  log, strict future manifest, 10,000-record ceiling, 64 MiB output ceiling, and
+  64 MiB projection ceiling before the point of no return.
+- Tombstone-first publication orders tombstones, history, canonical add/update/
+  delete, projection, manifest, then the commit marker. Recovery recognizes only
+  exact durable prefixes, resumes without duplicate tombstones, and is idempotent
+  across repeated startup recovery.
+- Authority opens transaction state before any create/repair path, synchronously
+  recovers before server credentials/listen, drains active reads, and serializes
+  all mutations. Already admitted work finishes before import freshness is tested.
+  Cleanup-pending state permits committed reads but blocks a subsequent import.
+- Partial journal tails and ambiguous unrecorded stages or temporary residues are
+  preserved and rejected rather than pattern-deleted. Cleanup authority is limited
+  to an exact captured inode or a journal-authorized completed transaction.
+- Bounded checkpoints retain opaque latest-transaction recovery continuity and a
+  prior journal hash; they are not a complete reconstructable semantic import audit.
+- There is deliberately no public HTTP/wire/API-client/CLI/MCP/web portable route,
+  cross-vault rewrite, automatic secret scanner, archive/extraction/streaming,
+  encryption, backup/restore, multi-daemon coordination, or official-conformance
+  claim in P0-3C1.
 
 ## P0-3C0-C2 implemented / dual independent review PASS
 
@@ -253,31 +291,33 @@ recovery, backup/restore, durable indexing, Review Inbox, or web work.
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
 
-## Current P0-3C0-C2 command evidence
+## Current P0-3C1 command evidence
 
 - `pnpm typecheck` — **PASS**.
 - `pnpm lint` — exit 0; the narrow custom source-pattern scan remains **PARTIAL** rather than a general lint claim.
-- `pnpm format:check` — **PASS** over 124 explicitly selected files.
+- Authoritative scoped formatting and `git diff --check` — **PASS** for every
+  tracked P0-3C1 file. The global format command is blocked only by unrelated,
+  untracked `apps/mcp/src/bridge.ts`, which this slice does not modify or stage.
 - Test discovery — exactly 18 sorted test files under `tests/`.
 - `pnpm test:unit` — **PASS**, 102/102.
-- `pnpm test:integration` — **PASS**, 90/90.
-- `pnpm test:security` — **PASS**, 136/136; an isolated run left its exact
+- `pnpm test:integration` — **PASS**, 108/108.
+- `pnpm test:security` — **PASS**, 159/159; an isolated run left its exact
   temporary root empty.
-- `pnpm test` — **PASS**, 170/170 unique assertions.
-- P0-3C0-C2 has two fresh independent PASS verdicts. `pnpm verify` and the built
-  daemon/CLI/official-MCP/handoff-worker E2E pass, and two consecutive builds
-  emitted identical artifact hashes.
+- `pnpm test` — **PASS**, 193/193 unique assertions.
+- P0-3C1 has two fresh independent PASS verdicts after adversarial corrections.
+  `pnpm verify` and the built daemon/CLI/official-MCP/handoff-worker E2E pass,
+  and the two builds within that gate emitted identical artifact hashes.
 - `pnpm test:a11y` remains a truthful exit-1 failure at 0/0 because no web
   application or accessibility fixture exists.
 
-The built E2E was rerun for P0-3C0-C2 and passed for the daemon, CLI, official MCP,
-and handoff worker. Its two consecutive builds emitted the same deterministic artifacts:
+The built E2E was rerun for P0-3C1 and passed for the daemon, CLI, official MCP,
+and handoff worker. Its two builds emitted the same deterministic artifacts:
 
 - five sorted executable artifacts:
   - CLI `32,352` bytes — `c60a269966444661c6bb423ac65e3e5fe31049343a5135c3e675dcec883ca749`
   - handoff worker `19,461` bytes — `2b5088c5dfe13c1e49a7b024d7edaa3dde286897784a76f58fed97f8bcbdc0ff`
-  - daemon library `913,744` bytes — `f6b53dae9429e31e9efc0f69b853d1b113ac956fa55f09f0a0c148f703706829`
-  - daemon server `912,693` bytes — `2fdd5aecc12e0b233ca95e6fc3c4cde37648d6dfc6d7c8936f11c30b4711e4d8`
+  - daemon library `1,002,025` bytes — `337ded65976b343fd0db3fd31d3e44912a0a3e21cb720d29f821ce3e733f7b45`
+  - daemon server `1,000,974` bytes — `d2d10075f53c6cda572e0bc716496c5803b3c46b67b1a78690da5aac9d3656da`
   - MCP `1,282,937` bytes — `a6c4e7063872cc66987d593955008b59b60109839a943eb6225a766daf3500ea`
 - The web accessibility gate remains truthfully empty/nonzero at 0/0.
 
@@ -294,16 +334,17 @@ and handoff worker. Its two consecutive builds emitted the same deterministic ar
   portable file operations require a trusted, cooperatively controlled directory.
 - No P0 claim of encrypted backup, physical flash erasure, third-party log deletion, or official Portable Memory conformance is supported.
 
-## Files changed in the current P0-3C0-C2 tree
+## Files changed in the current P0-3C1 tree
 
-P0-3C0-C2 is limited to the daemon portable planner, Authority/types integration,
-one focused transaction-foundation test, directly relevant portable/truth-state
-documents, and the root-owned direct workspace dependency/lock update.
+P0-3C1 is limited to daemon Authority/transaction/server integration, one focused
+portable transaction test, and the directly relevant portable/truth-state
+documents. The unrelated untracked MCP bridge is explicitly excluded.
 
 ## Exact next implementation action
 
-Implement transactional portable import commit/recovery with durable
-tombstone-first roll-forward evidence. Do not
-expand this slice into archive extraction,
-backup/restore, encryption, official conformance, durable FTS, Review Inbox, or
+Implement the next bounded public portable integration slice across the shared
+wire contract, loopback HTTP, API client, CLI, and official MCP while preserving
+owner-only commit authority. Do not expand it into archive extraction,
+backup/restore, encryption, automatic secret detection, cross-vault rewrite,
+official conformance, multi-daemon coordination, durable FTS, Review Inbox, or
 web/accessibility work.
