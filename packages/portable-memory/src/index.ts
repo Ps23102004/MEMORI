@@ -1,10 +1,13 @@
 /**
  * Canonical in-memory portable object contract.
  *
- * This module deliberately does not implement a `.mem` file/archive, streaming
- * parser, vault mutation, encryption, or official Portable Memory conformance.
+ * The `.mem` support below is one internal regular-file container. It does not
+ * implement an archive, extraction, vault mutation, encryption, or official
+ * Portable Memory conformance.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import {
   MAX_MEMORY_RECORD_BYTES,
   validateMemoryRecord,
@@ -866,5 +869,893 @@ export function mergeBundleInto(
 ): { merged: MemoryRecordV1[]; tombstones: Tombstone[] } {
   return boundary(() =>
     mergeBundleIntoInternal(existing, existingTombstones, value),
+  );
+}
+
+/** Internal, non-official regular-file container for the canonical object bundle. */
+export const MEM_FILE_MAGIC = "MEMORI\r\n";
+const MEM_FILE_HEADER_BYTES = 32;
+const MEM_FILE_VERSION = 1;
+const MEM_FILE_CONFORMANCE = "internal/non-official";
+
+export const MEM_FILE_SAFETY = Object.freeze({
+  headerBytes: MEM_FILE_HEADER_BYTES,
+  maxManifestBytes: 2 * 1024 * 1024,
+  maxRecordRowBytes: SAFETY.maxRecordBytes,
+  maxTombstoneRowBytes: SAFETY.maxTombstoneBytes,
+  maxFileBytes: SAFETY.maxAggregateBytes + 64 * 1024,
+  maxPathCodeUnits: 4096,
+} as const);
+
+export class MemFileError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(`[mem-file:${code}] ${message}`);
+    this.name = "MemFileError";
+    this.code = code;
+  }
+}
+
+interface FileIdentity {
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+}
+
+interface TargetIdentity {
+  kind: "absent" | "file" | "link";
+  dev?: bigint;
+  ino?: bigint;
+}
+
+function memFileInvalid(code: string, message: string): never {
+  throw new MemFileError(code, message);
+}
+
+function memFileBoundary<T>(operation: () => T): T {
+  try {
+    return operation();
+  } catch (error) {
+    if (error instanceof MemFileError) throw error;
+    if (error instanceof BundleValidationError)
+      memFileInvalid("invalid_bundle", "portable file bundle is invalid");
+    memFileInvalid("io_failure", "portable file operation failed");
+  }
+}
+
+function canonicalRows(rows: readonly (MemoryRecordV1 | Tombstone)[]): Buffer {
+  if (rows.length === 0) return Buffer.alloc(0);
+  const parts: string[] = [];
+  for (const row of rows)
+    parts.push(`${canonicalJson(row as unknown as JsonValue)}\n`);
+  return Buffer.from(parts.join(""), "utf8");
+}
+
+function physicalManifest(bundle: MemBundle): Buffer {
+  const value = cloneJson(
+    {
+      schema: bundle.schema,
+      exportedAt: bundle.exportedAt,
+      vaultId: bundle.vaultId,
+      manifest: bundle.manifest,
+      checksums: bundle.checksums,
+      ext: bundle.ext,
+      encryption: bundle.encryption,
+      conformance: MEM_FILE_CONFORMANCE,
+    },
+    "invalid_manifest",
+  );
+  return Buffer.from(`${canonicalJson(value)}\n`, "utf8");
+}
+
+function serializeMemFileInternal(value: unknown): Uint8Array {
+  const bundle = validateBundle(value);
+  const payloads = [
+    physicalManifest(bundle),
+    canonicalRows(bundle.records),
+    canonicalRows(bundle.tombstones),
+  ] as const;
+  if (payloads[0].byteLength > MEM_FILE_SAFETY.maxManifestBytes)
+    memFileInvalid("manifest_too_large", "portable file manifest is too large");
+  const header = Buffer.alloc(MEM_FILE_HEADER_BYTES);
+  header.write(MEM_FILE_MAGIC, 0, "ascii");
+  header.writeUInt16BE(MEM_FILE_VERSION, 8);
+  header.writeUInt16BE(0, 10);
+  header.writeUInt32BE(MEM_FILE_HEADER_BYTES, 12);
+  header.writeUInt32BE(payloads[0].byteLength, 16);
+  header.writeUInt32BE(payloads[1].byteLength, 20);
+  header.writeUInt32BE(payloads[2].byteLength, 24);
+  header.writeUInt32BE(0, 28);
+  const total =
+    MEM_FILE_HEADER_BYTES +
+    payloads.reduce((sum, payload) => sum + payload.byteLength, 0);
+  if (total > MEM_FILE_SAFETY.maxFileBytes)
+    memFileInvalid("file_too_large", "portable file exceeds its byte limit");
+  const output = Buffer.concat([header, ...payloads], total);
+  const isolated = new Uint8Array(output.byteLength);
+  isolated.set(output);
+  return isolated;
+}
+
+export function serializeMemFile(value: unknown): Uint8Array {
+  return memFileBoundary(() => serializeMemFileInternal(value));
+}
+
+function exactByteInput(value: unknown): Buffer {
+  if (Buffer.isBuffer(value)) {
+    if (Object.getPrototypeOf(value) !== Buffer.prototype)
+      memFileInvalid("invalid_input", "portable file input must be bytes");
+  } else if (
+    !(value instanceof Uint8Array) ||
+    Object.getPrototypeOf(value) !== Uint8Array.prototype
+  ) {
+    memFileInvalid("invalid_input", "portable file input must be bytes");
+  }
+  if (value.byteLength > MEM_FILE_SAFETY.maxFileBytes)
+    memFileInvalid("file_too_large", "portable file exceeds its byte limit");
+  return Buffer.from(value);
+}
+
+function bytesEqualAscii(
+  bytes: Buffer,
+  offset: number,
+  expected: string,
+): boolean {
+  if (offset + expected.length > bytes.byteLength) return false;
+  for (let index = 0; index < expected.length; index++) {
+    if (bytes[offset + index] !== expected.charCodeAt(index)) return false;
+  }
+  return true;
+}
+
+function decodeFatal(bytes: Buffer, code: string): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    memFileInvalid(code, "portable file text encoding is invalid");
+  }
+}
+
+function parseJson(bytes: Buffer, code: string): unknown {
+  const text = decodeFatal(bytes, code);
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    memFileInvalid(code, "portable file JSON is invalid");
+  }
+}
+
+function parseManifestPayload(bytes: Buffer): DataObject {
+  if (bytes.byteLength === 0 || bytes[bytes.byteLength - 1] !== 0x0a)
+    memFileInvalid("invalid_manifest", "portable file manifest is invalid");
+  const parsed = parseJson(
+    bytes.subarray(0, bytes.byteLength - 1),
+    "invalid_manifest",
+  );
+  let manifest: DataObject;
+  try {
+    manifest = ownDataObject(parsed, "invalid_manifest");
+    exactKeys(
+      manifest,
+      [
+        "schema",
+        "exportedAt",
+        "vaultId",
+        "manifest",
+        "checksums",
+        "ext",
+        "encryption",
+        "conformance",
+      ],
+      [],
+      "invalid_manifest",
+    );
+  } catch {
+    memFileInvalid("invalid_manifest", "portable file manifest is invalid");
+  }
+  if (manifest.conformance !== MEM_FILE_CONFORMANCE)
+    memFileInvalid("invalid_manifest", "portable file manifest is invalid");
+  return manifest;
+}
+
+function parseJsonLines(
+  bytes: Buffer,
+  rowLimit: number,
+  countLimit: number,
+  code: string,
+): unknown[] {
+  if (bytes.byteLength === 0) return [];
+  if (bytes[bytes.byteLength - 1] !== 0x0a)
+    memFileInvalid(code, "portable file JSONL is invalid");
+  const rows: unknown[] = [];
+  let start = 0;
+  for (let index = 0; index < bytes.byteLength; index++) {
+    if (bytes[index] !== 0x0a) continue;
+    const length = index - start;
+    if (length === 0 || length > rowLimit)
+      memFileInvalid(code, "portable file JSONL row is invalid");
+    if (rows.length >= countLimit)
+      memFileInvalid(code, "portable file contains too many rows");
+    rows.push(parseJson(bytes.subarray(start, index), code));
+    start = index + 1;
+  }
+  return rows;
+}
+
+function parseMemFileBytesInternal(value: unknown): MemBundle {
+  const bytes = exactByteInput(value);
+  if (bytes.byteLength < MEM_FILE_HEADER_BYTES)
+    memFileInvalid("invalid_framing", "portable file framing is invalid");
+  if (!bytesEqualAscii(bytes, 0, MEM_FILE_MAGIC))
+    memFileInvalid("invalid_magic", "portable file magic is invalid");
+  if (
+    bytes.readUInt16BE(8) !== MEM_FILE_VERSION ||
+    bytes.readUInt16BE(10) !== 0 ||
+    bytes.readUInt32BE(12) !== MEM_FILE_HEADER_BYTES ||
+    bytes.readUInt32BE(28) !== 0
+  )
+    memFileInvalid("invalid_framing", "portable file header is invalid");
+  const manifestLength = bytes.readUInt32BE(16);
+  const recordsLength = bytes.readUInt32BE(20);
+  const tombstonesLength = bytes.readUInt32BE(24);
+  if (
+    manifestLength > MEM_FILE_SAFETY.maxManifestBytes ||
+    recordsLength > SAFETY.maxAggregateBytes ||
+    tombstonesLength > SAFETY.maxAggregateBytes ||
+    MEM_FILE_HEADER_BYTES +
+      manifestLength +
+      recordsLength +
+      tombstonesLength !==
+      bytes.byteLength
+  )
+    memFileInvalid(
+      "invalid_framing",
+      "portable file section lengths are invalid",
+    );
+  let offset = MEM_FILE_HEADER_BYTES;
+  const manifestBytes = bytes.subarray(offset, offset + manifestLength);
+  offset += manifestLength;
+  const recordBytes = bytes.subarray(offset, offset + recordsLength);
+  offset += recordsLength;
+  const tombstoneBytes = bytes.subarray(offset, offset + tombstonesLength);
+
+  const manifest = parseManifestPayload(manifestBytes);
+  const records = parseJsonLines(
+    recordBytes,
+    MEM_FILE_SAFETY.maxRecordRowBytes,
+    SAFETY.maxRecords,
+    "invalid_records",
+  );
+  const tombstones = parseJsonLines(
+    tombstoneBytes,
+    MEM_FILE_SAFETY.maxTombstoneRowBytes,
+    SAFETY.maxTombstones,
+    "invalid_tombstones",
+  );
+  let normalized: MemBundle;
+  try {
+    normalized = validateBundle({
+      schema: manifest.schema,
+      exportedAt: manifest.exportedAt,
+      vaultId: manifest.vaultId,
+      manifest: manifest.manifest,
+      records,
+      tombstones,
+      checksums: manifest.checksums,
+      ext: manifest.ext,
+      encryption: manifest.encryption,
+    });
+  } catch {
+    memFileInvalid("invalid_bundle", "portable file bundle is invalid");
+  }
+  const canonical = Buffer.from(serializeMemFileInternal(normalized));
+  if (!canonical.equals(bytes))
+    memFileInvalid(
+      "noncanonical_file",
+      "portable file encoding is noncanonical",
+    );
+  return normalized;
+}
+
+export function parseMemFileBytes(value: unknown): MemBundle {
+  return memFileBoundary(() => parseMemFileBytesInternal(value));
+}
+
+function requireNoFollow(): number {
+  const value = fs.constants.O_NOFOLLOW;
+  if (typeof value !== "number" || value === 0)
+    memFileInvalid(
+      "unsupported_platform",
+      "secure no-follow I/O is unavailable",
+    );
+  return value;
+}
+
+function requireDirectoryFlag(): number {
+  const value = fs.constants.O_DIRECTORY;
+  if (typeof value !== "number" || value === 0)
+    memFileInvalid(
+      "unsupported_platform",
+      "secure directory I/O is unavailable",
+    );
+  return value;
+}
+
+function validateDirectoryPath(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > MEM_FILE_SAFETY.maxPathCodeUnits ||
+    value.includes("\0") ||
+    hasUnpairedSurrogate(value)
+  )
+    memFileInvalid("invalid_path", "portable file directory is invalid");
+  return value;
+}
+
+function validateMemFilename(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    Buffer.byteLength(value, "utf8") > 255 ||
+    value !== path.basename(value) ||
+    path.isAbsolute(value) ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    /[:<>"|?*]/.test(value) ||
+    value === "." ||
+    value === ".." ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    hasUnpairedSurrogate(value) ||
+    !value.endsWith(".mem")
+  )
+    memFileInvalid("invalid_path", "portable file name is invalid");
+  const stem = value.slice(0, -4);
+  const deviceStem = stem.split(".")[0]?.toLowerCase() ?? "";
+  if (
+    stem.length === 0 ||
+    /[. ]$/.test(stem) ||
+    new Set(["con", "prn", "aux", "nul", "clock$"]).has(deviceStem) ||
+    /^(?:com|lpt)[1-9]$/.test(deviceStem)
+  )
+    memFileInvalid("invalid_path", "portable file name is invalid");
+  return value;
+}
+
+function fileIdentity(stats: fs.BigIntStats): FileIdentity {
+  return {
+    dev: stats.dev,
+    ino: stats.ino,
+    size: stats.size,
+    mtimeNs: stats.mtimeNs,
+    ctimeNs: stats.ctimeNs,
+  };
+}
+
+function sameIdentity(left: FileIdentity, right: FileIdentity): boolean {
+  return (
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.size === right.size &&
+    left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs
+  );
+}
+
+function closeDescriptorChecked(descriptor: number): void {
+  try {
+    fs.closeSync(descriptor);
+    return;
+  } catch {
+    try {
+      fs.closeSync(descriptor);
+    } catch {
+      // The bounded retry is best effort; the operation still fails closed.
+    }
+    memFileInvalid("close_failed", "portable file descriptor close failed");
+  }
+}
+
+function closeDescriptorCleanup(descriptor: number): void {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.closeSync(descriptor);
+      return;
+    } catch {
+      // Preserve the primary error and make only a bounded cleanup attempt.
+    }
+  }
+}
+
+function readMemFileInternal(directory: string, filename: string): MemBundle {
+  const noFollow = requireNoFollow();
+  const directoryFlag = requireDirectoryFlag();
+  const filePath = path.join(directory, filename);
+  let parentDescriptor: number | undefined;
+  let fileDescriptor: number | undefined;
+  try {
+    const parentIdentity = directoryIdentity(
+      fs.lstatSync(directory, { bigint: true }),
+    );
+    parentDescriptor = fs.openSync(
+      directory,
+      fs.constants.O_RDONLY | directoryFlag | noFollow,
+    );
+    assertDirectoryStable(directory, parentDescriptor, parentIdentity);
+    const beforeStats = fs.lstatSync(filePath, { bigint: true });
+    if (!beforeStats.isFile() || beforeStats.isSymbolicLink())
+      memFileInvalid(
+        "invalid_file_type",
+        "portable input must be a regular file",
+      );
+    const before = fileIdentity(beforeStats);
+    if (before.size > BigInt(MEM_FILE_SAFETY.maxFileBytes))
+      memFileInvalid("file_too_large", "portable file exceeds its byte limit");
+    fileDescriptor = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+    const openedStats = fs.fstatSync(fileDescriptor, { bigint: true });
+    if (
+      !openedStats.isFile() ||
+      !sameIdentity(before, fileIdentity(openedStats))
+    )
+      memFileInvalid("file_changed", "portable file changed during access");
+    const bytes = Buffer.alloc(Number(before.size));
+    let offset = 0;
+    while (offset < bytes.byteLength) {
+      const remaining = bytes.byteLength - offset;
+      const count = fs.readSync(
+        fileDescriptor,
+        bytes,
+        offset,
+        remaining,
+        offset,
+      );
+      if (!Number.isSafeInteger(count) || count <= 0 || count > remaining)
+        memFileInvalid("file_changed", "portable file changed during access");
+      offset += count;
+    }
+    const afterDescriptor = fileIdentity(
+      fs.fstatSync(fileDescriptor, { bigint: true }),
+    );
+    const afterPathStats = fs.lstatSync(filePath, { bigint: true });
+    if (
+      !afterPathStats.isFile() ||
+      afterPathStats.isSymbolicLink() ||
+      !sameIdentity(before, afterDescriptor) ||
+      !sameIdentity(before, fileIdentity(afterPathStats))
+    )
+      memFileInvalid("file_changed", "portable file changed during access");
+    assertDirectoryStable(directory, parentDescriptor, parentIdentity);
+    const result = parseMemFileBytesInternal(bytes);
+    const completedFileDescriptor = fileDescriptor;
+    fileDescriptor = undefined;
+    closeDescriptorChecked(completedFileDescriptor);
+    const completedParentDescriptor = parentDescriptor;
+    parentDescriptor = undefined;
+    closeDescriptorChecked(completedParentDescriptor);
+    return result;
+  } finally {
+    if (fileDescriptor !== undefined) closeDescriptorCleanup(fileDescriptor);
+    if (parentDescriptor !== undefined)
+      closeDescriptorCleanup(parentDescriptor);
+  }
+}
+
+export function readMemFile(directory: string, filename: string): MemBundle {
+  return memFileBoundary(() =>
+    readMemFileInternal(
+      validateDirectoryPath(directory),
+      validateMemFilename(filename),
+    ),
+  );
+}
+
+function directoryIdentity(stats: fs.BigIntStats): FileIdentity {
+  if (!stats.isDirectory() || stats.isSymbolicLink())
+    memFileInvalid("invalid_parent", "portable file parent is invalid");
+  return fileIdentity(stats);
+}
+
+function assertDirectoryStable(
+  parentPath: string,
+  descriptor: number,
+  expected: FileIdentity,
+): void {
+  const pathStats = fs.lstatSync(parentPath, { bigint: true });
+  const descriptorStats = fs.fstatSync(descriptor, { bigint: true });
+  if (
+    !pathStats.isDirectory() ||
+    pathStats.isSymbolicLink() ||
+    !descriptorStats.isDirectory() ||
+    expected.dev !== pathStats.dev ||
+    expected.ino !== pathStats.ino ||
+    expected.dev !== descriptorStats.dev ||
+    expected.ino !== descriptorStats.ino
+  )
+    memFileInvalid("parent_changed", "portable file parent changed");
+}
+
+function inspectTarget(filePath: string): TargetIdentity {
+  try {
+    const stats = fs.lstatSync(filePath, { bigint: true });
+    if (!stats.isFile() && !stats.isSymbolicLink())
+      memFileInvalid("invalid_target", "portable file target is invalid");
+    return {
+      kind: stats.isSymbolicLink() ? "link" : "file",
+      dev: stats.dev,
+      ino: stats.ino,
+    };
+  } catch (error) {
+    if (
+      error !== null &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT"
+    )
+      return { kind: "absent" };
+    throw error;
+  }
+}
+
+function sameTarget(left: TargetIdentity, right: TargetIdentity): boolean {
+  return (
+    left.kind === right.kind &&
+    (left.kind === "absent" ||
+      (left.dev === right.dev && left.ino === right.ino))
+  );
+}
+
+function writeAll(descriptor: number, bytes: Buffer): void {
+  let offset = 0;
+  while (offset < bytes.byteLength) {
+    const remaining = bytes.byteLength - offset;
+    const count = fs.writeSync(descriptor, bytes, offset, remaining, offset);
+    if (!Number.isSafeInteger(count) || count <= 0 || count > remaining)
+      memFileInvalid("write_failed", "portable file write failed");
+    offset += count;
+  }
+}
+
+function verifyExactRegularFile(
+  filePath: string,
+  expectedOwner: FileIdentity,
+  expectedBytes: Buffer,
+  noFollow: number,
+): FileIdentity {
+  let descriptor: number | undefined;
+  try {
+    const beforeStats = fs.lstatSync(filePath, { bigint: true });
+    if (
+      !beforeStats.isFile() ||
+      beforeStats.isSymbolicLink() ||
+      beforeStats.dev !== expectedOwner.dev ||
+      beforeStats.ino !== expectedOwner.ino ||
+      beforeStats.size !== BigInt(expectedBytes.byteLength)
+    )
+      memFileInvalid("publish_failed", "portable file publication failed");
+    const before = fileIdentity(beforeStats);
+    descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+    const openedStats = fs.fstatSync(descriptor, { bigint: true });
+    if (
+      !openedStats.isFile() ||
+      !sameIdentity(before, fileIdentity(openedStats))
+    )
+      memFileInvalid("publish_failed", "portable file publication failed");
+    const bytes = Buffer.alloc(expectedBytes.byteLength);
+    let offset = 0;
+    while (offset < bytes.byteLength) {
+      const remaining = bytes.byteLength - offset;
+      const count = fs.readSync(descriptor, bytes, offset, remaining, offset);
+      if (!Number.isSafeInteger(count) || count <= 0 || count > remaining)
+        memFileInvalid("publish_failed", "portable file publication failed");
+      offset += count;
+    }
+    const afterDescriptor = fileIdentity(
+      fs.fstatSync(descriptor, { bigint: true }),
+    );
+    const afterPathStats = fs.lstatSync(filePath, { bigint: true });
+    if (
+      !afterPathStats.isFile() ||
+      afterPathStats.isSymbolicLink() ||
+      !sameIdentity(before, afterDescriptor) ||
+      !sameIdentity(before, fileIdentity(afterPathStats)) ||
+      !bytes.equals(expectedBytes)
+    )
+      memFileInvalid("publish_failed", "portable file publication failed");
+    const completedDescriptor = descriptor;
+    descriptor = undefined;
+    closeDescriptorChecked(completedDescriptor);
+    return afterDescriptor;
+  } finally {
+    if (descriptor !== undefined) closeDescriptorCleanup(descriptor);
+  }
+}
+
+function cleanupExactTemp(
+  tempPath: string,
+  expected: FileIdentity,
+  parentPath: string,
+  parentDescriptor: number,
+  parentIdentity: FileIdentity,
+): void {
+  try {
+    assertDirectoryStable(parentPath, parentDescriptor, parentIdentity);
+    const current = fs.lstatSync(tempPath, { bigint: true });
+    if (
+      current.isFile() &&
+      !current.isSymbolicLink() &&
+      current.dev === expected.dev &&
+      current.ino === expected.ino
+    )
+      fs.unlinkSync(tempPath);
+  } catch {
+    // Never follow or remove a replacement chosen by another actor.
+  }
+}
+
+function cleanupExactPublishedTarget(
+  targetPath: string,
+  expected: TargetIdentity,
+  parentPath: string,
+  parentDescriptor: number,
+  parentIdentity: FileIdentity,
+): void {
+  try {
+    assertDirectoryStable(parentPath, parentDescriptor, parentIdentity);
+    const current = fs.lstatSync(targetPath, { bigint: true });
+    const kind = current.isSymbolicLink()
+      ? "link"
+      : current.isFile()
+        ? "file"
+        : undefined;
+    if (
+      kind === expected.kind &&
+      current.dev === expected.dev &&
+      current.ino === expected.ino
+    ) {
+      fs.unlinkSync(targetPath);
+      fs.fsyncSync(parentDescriptor);
+    }
+  } catch {
+    // Never follow or remove a replacement chosen by another actor.
+  }
+}
+
+function rollbackWithReopenedParent(
+  parentPath: string,
+  parentIdentity: FileIdentity,
+  directoryFlag: number,
+  noFollow: number,
+  targetPath: string,
+  targetIdentity: TargetIdentity,
+  tempPath: string | undefined,
+  tempIdentity: FileIdentity | undefined,
+): void {
+  let descriptor: number | undefined;
+  try {
+    const current = directoryIdentity(
+      fs.lstatSync(parentPath, { bigint: true }),
+    );
+    if (
+      current.dev !== parentIdentity.dev ||
+      current.ino !== parentIdentity.ino
+    )
+      return;
+    descriptor = fs.openSync(
+      parentPath,
+      fs.constants.O_RDONLY | directoryFlag | noFollow,
+    );
+    assertDirectoryStable(parentPath, descriptor, parentIdentity);
+    cleanupExactPublishedTarget(
+      targetPath,
+      targetIdentity,
+      parentPath,
+      descriptor,
+      parentIdentity,
+    );
+    if (tempPath !== undefined && tempIdentity !== undefined)
+      cleanupExactTemp(
+        tempPath,
+        tempIdentity,
+        parentPath,
+        descriptor,
+        parentIdentity,
+      );
+  } catch {
+    // A changed or unavailable parent is never adopted for rollback.
+  } finally {
+    if (descriptor !== undefined) closeDescriptorCleanup(descriptor);
+  }
+}
+
+function writeMemFileExclusiveInternal(
+  directory: string,
+  filename: string,
+  value: unknown,
+): void {
+  const serialized = Buffer.from(serializeMemFileInternal(value));
+  const parentPath = validateDirectoryPath(directory);
+  const targetPath = path.join(parentPath, validateMemFilename(filename));
+  const noFollow = requireNoFollow();
+  const directoryFlag = requireDirectoryFlag();
+  let parentDescriptor: number | undefined;
+  let originalParentIdentity: FileIdentity | undefined;
+  let tempDescriptor: number | undefined;
+  let tempPath: string | undefined;
+  let tempIdentity: FileIdentity | undefined;
+  let linkedTarget = false;
+  let linkedTargetIdentity: TargetIdentity | undefined;
+  let published = false;
+  try {
+    const parentStats = fs.lstatSync(parentPath, { bigint: true });
+    const parentIdentity = directoryIdentity(parentStats);
+    originalParentIdentity = parentIdentity;
+    parentDescriptor = fs.openSync(
+      parentPath,
+      fs.constants.O_RDONLY | directoryFlag | noFollow,
+    );
+    assertDirectoryStable(parentPath, parentDescriptor, parentIdentity);
+    const initialTarget = inspectTarget(targetPath);
+    if (initialTarget.kind !== "absent")
+      memFileInvalid("target_exists", "portable file target already exists");
+    tempPath = path.join(
+      parentPath,
+      `.memori-${process.pid}-${randomBytes(12).toString("hex")}.tmp`,
+    );
+    tempDescriptor = fs.openSync(
+      tempPath,
+      fs.constants.O_WRONLY |
+        fs.constants.O_CREAT |
+        fs.constants.O_EXCL |
+        noFollow,
+      0o600,
+    );
+    const openedTempStats = fs.fstatSync(tempDescriptor, { bigint: true });
+    if (!openedTempStats.isFile())
+      memFileInvalid("write_failed", "portable file write failed");
+    tempIdentity = fileIdentity(openedTempStats);
+    if (process.platform !== "win32") fs.fchmodSync(tempDescriptor, 0o600);
+    writeAll(tempDescriptor, serialized);
+    const completeTempStats = fs.fstatSync(tempDescriptor, { bigint: true });
+    if (
+      !completeTempStats.isFile() ||
+      completeTempStats.dev !== tempIdentity.dev ||
+      completeTempStats.ino !== tempIdentity.ino ||
+      completeTempStats.size !== BigInt(serialized.byteLength) ||
+      (process.platform !== "win32" &&
+        (completeTempStats.mode & 0o777n) !== 0o600n)
+    )
+      memFileInvalid("write_failed", "portable file write failed");
+    fs.fsyncSync(tempDescriptor);
+    const syncedTempStats = fs.fstatSync(tempDescriptor, { bigint: true });
+    if (
+      !syncedTempStats.isFile() ||
+      syncedTempStats.dev !== tempIdentity.dev ||
+      syncedTempStats.ino !== tempIdentity.ino ||
+      syncedTempStats.size !== BigInt(serialized.byteLength) ||
+      (process.platform !== "win32" &&
+        (syncedTempStats.mode & 0o777n) !== 0o600n)
+    )
+      memFileInvalid("write_failed", "portable file write failed");
+    tempIdentity = fileIdentity(syncedTempStats);
+    const completedTempDescriptor = tempDescriptor;
+    tempDescriptor = undefined;
+    closeDescriptorChecked(completedTempDescriptor);
+    assertDirectoryStable(parentPath, parentDescriptor, parentIdentity);
+    const finalTarget = inspectTarget(targetPath);
+    if (!sameTarget(initialTarget, finalTarget))
+      memFileInvalid("target_changed", "portable file target changed");
+    const finalTempPathStats = fs.lstatSync(tempPath, { bigint: true });
+    if (
+      !finalTempPathStats.isFile() ||
+      finalTempPathStats.isSymbolicLink() ||
+      !sameIdentity(tempIdentity, fileIdentity(finalTempPathStats))
+    )
+      memFileInvalid("temp_changed", "portable file temporary changed");
+    fs.linkSync(tempPath, targetPath);
+    linkedTarget = true;
+    linkedTargetIdentity = {
+      kind: "file",
+      dev: tempIdentity.dev,
+      ino: tempIdentity.ino,
+    };
+    fs.fsyncSync(parentDescriptor);
+    assertDirectoryStable(parentPath, parentDescriptor, parentIdentity);
+    const linkedTempIdentity = verifyExactRegularFile(
+      tempPath,
+      tempIdentity,
+      serialized,
+      noFollow,
+    );
+    const linkedFileIdentity = verifyExactRegularFile(
+      targetPath,
+      tempIdentity,
+      serialized,
+      noFollow,
+    );
+    if (!sameIdentity(linkedTempIdentity, linkedFileIdentity))
+      memFileInvalid("publish_failed", "portable file publication failed");
+    fs.unlinkSync(tempPath);
+    const postUnlinkIdentity = verifyExactRegularFile(
+      targetPath,
+      tempIdentity,
+      serialized,
+      noFollow,
+    );
+    fs.fsyncSync(parentDescriptor);
+    assertDirectoryStable(parentPath, parentDescriptor, parentIdentity);
+    const publishedIdentity = verifyExactRegularFile(
+      targetPath,
+      tempIdentity,
+      serialized,
+      noFollow,
+    );
+    if (!sameIdentity(postUnlinkIdentity, publishedIdentity))
+      memFileInvalid("publish_failed", "portable file publication failed");
+    const completedParentDescriptor = parentDescriptor;
+    parentDescriptor = undefined;
+    try {
+      closeDescriptorChecked(completedParentDescriptor);
+    } catch (error) {
+      rollbackWithReopenedParent(
+        parentPath,
+        parentIdentity,
+        directoryFlag,
+        noFollow,
+        targetPath,
+        linkedTargetIdentity,
+        tempPath,
+        tempIdentity,
+      );
+      linkedTarget = false;
+      throw error;
+    }
+    published = true;
+    linkedTarget = false;
+  } finally {
+    if (tempDescriptor !== undefined) closeDescriptorCleanup(tempDescriptor);
+    if (
+      !published &&
+      linkedTarget &&
+      linkedTargetIdentity !== undefined &&
+      parentDescriptor !== undefined &&
+      originalParentIdentity !== undefined
+    ) {
+      cleanupExactPublishedTarget(
+        targetPath,
+        linkedTargetIdentity,
+        parentPath,
+        parentDescriptor,
+        originalParentIdentity,
+      );
+    }
+    if (
+      !published &&
+      tempPath !== undefined &&
+      tempIdentity !== undefined &&
+      parentDescriptor !== undefined &&
+      originalParentIdentity !== undefined
+    ) {
+      cleanupExactTemp(
+        tempPath,
+        tempIdentity,
+        parentPath,
+        parentDescriptor,
+        originalParentIdentity,
+      );
+    }
+    if (parentDescriptor !== undefined)
+      closeDescriptorCleanup(parentDescriptor);
+  }
+}
+
+export function writeMemFileExclusive(
+  directory: string,
+  filename: string,
+  value: unknown,
+): void {
+  memFileBoundary(() =>
+    writeMemFileExclusiveInternal(directory, filename, value),
   );
 }

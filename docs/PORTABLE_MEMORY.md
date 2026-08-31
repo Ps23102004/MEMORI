@@ -1,59 +1,83 @@
-# MEMORI — Portable Memory Object Status
+# MEMORI — Portable Memory Status
 
-## P0-3A-C1 implemented / dual independent review PASS
+## P0-3B-C2 implemented / dual independent review PASS
 
-`packages/portable-memory` now defines the internal object schema
-`memori-portable/0.2`. Version `0.1` is rejected without compatibility
-interpretation or migration.
+P0-3A-C1 remains the reviewed canonical in-memory object contract
+`memori-portable/0.2`. P0-3B-C2 adds and integrity-hardens one deterministic internal regular-file
+container; it is not an archive and is not official Portable Memory conformance.
 
-The object boundary:
+### Object authority
 
-- accepts `unknown`, rejects non-plain, accessor, symbol, sparse, cyclic,
-  non-finite, non-JSON, over-deep, and unknown-field input, and returns a fresh
-  recursively key-normalized bundle;
-- binds canonical `exportedAt`, outer/manifest/record vault identity, manifest
-  version/count/tombstone row-ID order, and plaintext metadata;
-- validates every source and direct record with the strict canonical record/hash
-  validators and every tombstone with the strict persisted tombstone validator;
-- exports only active, non-tombstoned records, accepts memory tombstones only in
-  bundles, and rejects direct record/tombstone contradictions;
-- sorts records ordinally by ID and tombstones by target then row ID, hashes
-  recursively key-canonical JSONL incrementally with a final LF for nonempty
-  components, and uses the SHA-256 of empty bytes for an empty JSONL component;
-- exposes exactly `manifest.json`, `records.jsonl`, and `tombstones.jsonl`
-  checksums. The manifest checksum covers schema, exported time, vault identity,
-  manifest, extension data, and encryption metadata while excluding only the
-  checksum map and separately checksummed row components;
-- enforces 10,000 record/tombstone count limits, 512 KiB canonical records,
-  64 KiB tombstones, 256 KiB extension JSON, and 64 MiB aggregate canonical
-  component bytes using UTF-8 accounting and early running budgets. Export
-  charges memory tombstones, retained records, and extension data as output is
-  accumulated, before later rows are inspected;
-- rejects malformed surrogate code units in both JSON values and field names
-  before key sorting or canonical byte accounting, and freezes its exported
-  safety-limit view against runtime weakening;
-- merges without mutating input. Memory tombstones beat every record version;
-  valid local handoff tombstones remain isolated by `kind + targetId`; local
-  tombstone metadata wins a repeated authority key; higher record versions win;
-  exact equal versions deduplicate; ambiguous equal versions and tombstone IDs
-  reject. Reimport returns fresh but deeply identical stable arrays.
+- Version `0.1` is rejected without silent migration.
+- Exact validation returns a fresh recursively key-normalized bundle and rejects
+  non-plain/accessor/symbol/sparse/cyclic/non-JSON input, malformed Unicode,
+  unknown fields, invalid records or memory tombstones, mismatched vaults,
+  contradictions, and stale checksums.
+- Records and tombstones use canonical recursive-key JSON and final-LF JSONL.
+  The three object checksums remain `manifest.json`, `records.jsonl`, and
+  `tombstones.jsonl`; the manifest checksum covers all non-row object metadata
+  without self-reference.
+- Frozen limits enforce 10,000 records/tombstones, 512 KiB records, 64 KiB
+  tombstones, 256 KiB extension JSON, and 64 MiB aggregate UTF-8 component
+  bytes. Memory tombstones always beat every record version during merge.
 
-P0-3A-C1 has two fresh independent PASS verdicts. Portable-memory remains
-**PARTIAL** for the product requirement until the later file workflow slices
-complete.
+### Internal regular-file container
+
+- Bytes 0–31 are one exact big-endian header: ASCII `MEMORI\r\n`, version 1,
+  zero flags, header length 32, the three unsigned section lengths, and a zero
+  reserved field.
+- The header is followed immediately by exactly `manifest.json`,
+  `records.jsonl`, and `tombstones.jsonl` payloads in that fixed order. There are
+  no represented entry names, optional sections, comments, or trailing bytes.
+- The physical manifest is canonical one-line JSON plus LF and contains only the
+  validated object schema/export/vault/manifest/checksum/extension/encryption
+  authority plus fixed `internal/non-official` conformance metadata. Record and
+  tombstone payloads reuse the reviewed canonical final-LF JSONL/checksums.
+- Parsing accepts only an exact plain `Uint8Array` or `Buffer`, takes a bounded
+  private byte copy before parsing, checks all framing and byte/row/count limits
+  before semantic use, decodes UTF-8 fatally, invokes `validateBundle`, then
+  requires byte-for-byte deterministic reserialization. Serialization returns
+  an isolated exact-size `Uint8Array`, not a view into pooled backing memory.
+- `readMemFile(directory, filename)` and
+  `writeMemFileExclusive(directory, filename, bundle)` accept one bounded safe
+  `.mem` leaf. Absolute paths, separators, dot segments, controls, unpaired
+  Unicode, Windows-invalid characters/device stems, and trailing dot/space
+  stems reject.
+- Reads require a no-follow regular file and stable parent/file descriptor,
+  inode, size, and timestamp evidence. Exclusive writes validate and serialize
+  before mutation, create a private same-directory 0600 file, write/fsync it
+  completely, publish with an atomic no-replace hard link, remove the temp,
+  fsync the directory, and verify full file identity and exact bytes. Read/write
+  loops reject zero, fractional, and overreported counts. Cleanup authority is
+  derived only from the verified temporary inode: post-link replacement is
+  preserved, while failures roll back only the owned published inode and temp.
+- Descriptor close is part of read/write success. A reported close failure
+  triggers one bounded cleanup retry and a fixed failure; earlier errors remain
+  primary. A final parent-close failure reopens only the same verified parent
+  inode and attempts exact owned-target rollback.
+- Errors use fixed codes/messages and do not include a path, OS error, content,
+  token, or credential.
 
 ## Explicitly not implemented or claimed
 
-- No file/archive `.mem` container or streaming parser exists.
-- No archive extraction, traversal, absolute-path, symlink, special-file,
-  compression, or entry-boundary defense is claimed.
-- No transactional vault import, cross-vault identity rewrite/remap, daemon/CLI
-  import/export, or rollback workflow exists.
-- Memory-record secret detection or rejection is not implemented.
-- Encryption and key management are not implemented; `plaintext` is the only
-  accepted object marker.
-- Official Portable Memory schemas/fixtures are not vendored, so official
+- No ZIP/TAR/archive, extraction, compression, streaming parser, multiple-entry
+  resource namespace, or unknown resource-kind preservation exists.
+- Node lacks descriptor-relative `openat`/`linkat`; repeated directory identity
+  checks do not claim containment of an active malicious same-user ancestor swap.
+  Callers must supply a trusted, cooperatively controlled directory for this
+  pathname-based API.
+- Verification has a finite linearization point. A malicious same-user process
+  can mutate or replace the target after the last verification or immediately
+  after return. MEMORI is not an OS sandbox; every later read revalidates the
+  container and rejects changed or invalid bytes.
+- No transactional vault mutation/import, cross-vault identity rewrite/remap,
+  daemon/CLI integration, rollback workflow, or backup/restore exists.
+- Memory-record secret detection/review is not implemented. User-authored
+  canonical memory text is not claimed secret-free; a later export review gate
+  remains required.
+- Authentication credentials, policies, token paths, logs, and audit journals
+  are outside the file schema and are never container sections.
+- Encryption/key management are not implemented; `plaintext` is the only object
+  marker.
+- Official schemas/fixtures are not vendored, so official Portable Memory
   conformance is not claimed.
-- Backup/restore is separate and not implemented by this object contract.
-- Unknown future resource kinds are not preserved. `ext` preserves only bounded
-  canonical JSON metadata, not unknown resource entries.

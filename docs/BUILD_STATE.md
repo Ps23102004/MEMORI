@@ -10,16 +10,51 @@ that first dependency and has **DUAL INDEPENDENT C2 REVIEW PASS**. `P0-2-C2`
 implements the next bounded deletion-propagation correction and also has
 **DUAL INDEPENDENT C2 REVIEW PASS**. `P0-3A-C1` now implements the bounded canonical
 portable-memory `0.2` object contract and has **DUAL INDEPENDENT C1 REVIEW PASS**.
-It does not complete portable file workflows, backup/restore, durable indexing,
-Review Inbox, or web work.
+`P0-3B-C2` implements the bounded internal regular-file container corrections and
+has **DUAL INDEPENDENT C2 REVIEW PASS**. It does not complete transactional import,
+backup/restore, durable indexing, Review Inbox, or web work.
 
 ## Current revision and working tree
 
 - Branch: `main`
 - P0-2 base checkpoint: `aef244b`
 - P0-3A base checkpoint: `cea851b`
-- This document records the dual-reviewed P0-3A-C1 checkpoint candidate.
+- P0-3B base checkpoint: `f2e64dc`
+- This document records P0-3B-C2 after dual independent review PASS.
   Generated `dist` artifacts remain ignored.
+
+## P0-3B-C2 implemented / dual independent review PASS
+
+- One frozen 32-byte big-endian header identifies internal format version 1 and
+  frames exactly the canonical manifest, record JSONL, and tombstone JSONL
+  payloads. Exact total length and byte-for-byte reserialization reject missing,
+  reordered, altered, noncanonical, and trailing data.
+- The physical manifest contains only reviewed object authority plus fixed
+  `internal/non-official` conformance metadata. Fatal UTF-8, JSON/JSONL,
+  per-row/count/section/file limits, checksum validation, and all semantic rules
+  route through `validateBundle`.
+- The read/write API separates one existing directory from one strict `.mem`
+  leaf, rejects path/separator/control/Windows-reserved forms, requires no-follow
+  directory and regular-file descriptors, and checks stable identities.
+- Exclusive output is serialized before mutation, written completely to a
+  same-directory private 0600 file, fsynced, atomically published without
+  replacement through a hard link, directory-fsynced, and full-identity/byte
+  verified. Private input/output byte copies do not alias caller or pooled
+  backing storage. Zero, fractional, and overreported I/O counts fail closed.
+  Pre/post-link same-inode mutation and post-link target replacement have
+  deterministic evidence; cleanup authority remains the original temp inode,
+  so a replacement is preserved and only owned state is removed.
+- Successful reads and writes require successful checked closure of every owned
+  file and parent descriptor. A first close failure reports a fixed failure after
+  one bounded retry; earlier errors remain primary. A write-parent close failure
+  reopens only the same verified parent inode and rolls back only owned output.
+- This remains an internal regular file, not ZIP/TAR or an official archive.
+  It performs no extraction, streaming parse, vault mutation, transactional
+  import, secret review, encryption, backup/restore, or daemon/CLI integration.
+  The pathname-based API therefore requires a trusted, cooperatively controlled
+  directory. Same-user ancestor swaps and mutation after the finite final
+  verification point remain unclaimed because Node lacks `openat`/`linkat` and
+  MEMORI is not an OS sandbox. A later read revalidates the complete file.
 
 ## P0-3A-C1 implemented / dual independent review PASS
 
@@ -163,11 +198,11 @@ Review Inbox, or web work.
   paths and passed two independent reviews. Production export/import,
   backup/restore, cache, vector, and durable FTS paths do not exist and are not
   claimed.
-- Portable memory: P0-3A-C1 implements a deterministic, strict, bounded `0.2`
-  in-memory object bundle and tombstone-first merge with dual independent C1
-  review PASS. Safe archive extraction, streaming file parsing, transactional
-  vault import, secrets checks, encryption, official conformance, and file-level
-  `.mem` workflows do not exist.
+- Portable memory: P0-3A-C1 provides the reviewed object authority. P0-3B-C2 adds a
+  deterministic bounded internal regular `.mem` file and descriptor-checked
+  exclusive filesystem I/O with dual independent review PASS. Archive extraction, streaming
+  parsing, transactional vault import, secrets checks, encryption, backup, and
+  official conformance do not exist.
 - Benchmark: runs 200 records and 50 queries with four reported zero floors, but several metrics/floors are incomplete or hard-coded and the command rewrites a tracked artifact.
 
 ### FAIL
@@ -183,27 +218,26 @@ Review Inbox, or web work.
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
 
-## Current P0-3A-C1 command evidence
+## Current P0-3B-C2 command evidence
 
 - `pnpm typecheck` — **PASS**.
 - `pnpm lint` — exit 0; the narrow custom source-pattern scan remains **PARTIAL** rather than a general lint claim.
-- `pnpm format:check` — **PASS** over 121 explicitly selected files.
-- Test discovery — exactly 16 sorted test files under `tests/`.
-- `pnpm test:unit` — **PASS**, 81/81.
-- `pnpm test:integration` — **PASS**, 67/67.
-- `pnpm test:security` — **PASS**, 106/106; an isolated run left its exact
+- `pnpm format:check` — **PASS** over 122 explicitly selected files.
+- Test discovery — exactly 17 sorted test files under `tests/`.
+- `pnpm test:unit` — **PASS**, 87/87.
+- `pnpm test:integration` — **PASS**, 75/75.
+- `pnpm test:security` — **PASS**, 120/120; an isolated run left its exact
   temporary root empty.
-- `pnpm test` — **PASS**, 140/140 unique assertions.
-- Two fresh independent P0-3A-C1 reviews — **PASS**; each independently
-  reproduced the corrected aggregate-order, shared-budget, malformed-key, and
-  frozen-limit behaviors.
-- `pnpm verify` — **PASS**, including a deterministic production build and the
-  nonempty built daemon/CLI/official-MCP/handoff-worker E2E.
+- `pnpm test` — **PASS**, 154/154 unique assertions.
+- Two fresh independent P0-3B-C2 reviews — **PASS** after one reproduced
+  documentation correction requiring a trusted, cooperatively controlled directory.
+- `pnpm verify` — **PASS**, including two consecutive deterministic builds and
+  the nonempty built daemon/CLI/official-MCP/handoff-worker E2E.
 - `pnpm test:a11y` remains a truthful exit-1 failure at 0/0 because no web
   application or accessibility fixture exists.
 
-The built E2E was rerun for P0-3A-C1 and passed for the daemon, CLI, official MCP,
-and handoff worker. The P0-3A-C1 build emitted the same deterministic artifacts:
+The built E2E was rerun for P0-3B-C2 and passed for the daemon, CLI, official MCP,
+and handoff worker. Its two consecutive builds emitted the same deterministic artifacts:
 
 - five sorted executable artifacts:
   - CLI `32,352` bytes — `c60a269966444661c6bb423ac65e3e5fe31049343a5135c3e675dcec883ca749`
@@ -222,19 +256,19 @@ and handoff worker. The P0-3A-C1 build emitted the same deterministic artifacts:
 - Audit journals intentionally fail closed at fixed bounds and do not rotate.
   Memory mutations are serialized only within one Authority instance; separate
   daemon writers are not coordinated. Descriptor checks reduce but do not claim
-  containment of a malicious same-user vault-ancestor swap.
+  containment of a malicious same-user vault-ancestor swap; pathname-based
+  portable file operations require a trusted, cooperatively controlled directory.
 - No P0 claim of encrypted backup, physical flash erasure, third-party log deletion, or official Portable Memory conformance is supported.
 
-## Files changed in the current P0-3A-C1 tree
+## Files changed in the current P0-3B-C2 tree
 
-P0-3A-C1 is limited to the portable-memory object contract, focused object-contract
-tests, and directly relevant portable/truth-state documents.
+P0-3B-C2 is limited to portable-memory source, one focused regular-file test, and
+directly relevant portable/truth-state documents.
 
 ## Exact next implementation action
 
-Checkpoint the dual-reviewed P0-3A-C1 object contract, then begin P0-3B with the
-strict bounded file/archive `.mem` boundary: deterministic serialization,
-descriptor-safe reads, entry/path/link rejection, checksum validation, and
-transactional parsing into the already-reviewed object seam. Keep vault mutation,
-backup/restore, encryption, official conformance, durable FTS, Review Inbox, and
-web/accessibility work out of that bounded slice.
+Checkpoint P0-3B-C2, then implement the next bounded dependency: transactional
+portable import/export integration with tombstone-first non-resurrection and
+rollback evidence. Do not expand this slice into archive extraction,
+backup/restore, encryption, official conformance, durable FTS, Review Inbox, or
+web/accessibility work.

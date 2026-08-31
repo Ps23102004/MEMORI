@@ -4,11 +4,12 @@
 
 - Branch: `main`
 - P0-3A base checkpoint: `cea851b`
+- P0-3B base checkpoint: `f2e64dc`
 - Baseline audit date: 2026-08-30
 
 ## Working tree
 
-- This state records the dual-reviewed P0-3A-C1 checkpoint candidate.
+- This state records P0-3B-C2 after two fresh independent PASS verdicts.
 - No reset, clean, branch switch, push, or destructive operation performed.
 
 ## Current phase
@@ -18,13 +19,13 @@ then identified canonical persistence validation as the earliest failed
 dependency. P0-1 passed two independent C2 reviews. P0-2-C2 implements the next
 bounded deletion slice and passed two independent reviews. P0-3A-C1 implements the
 portable `0.2` object contract and passed two fresh independent reviews; no
-file-level portable workflow or later Phase 0 feature is claimed complete.
+transactional portable import or later Phase 0 feature is claimed complete.
 
 ## Active task
 
-`P0-3B-PORTABLE-FILE-BOUNDARY` — after checkpointing P0-3A-C1, establish a
-strict, bounded, deterministic, descriptor-safe `.mem` file/archive boundary
-that parses into the reviewed object seam without mutating a vault.
+`P0-3C-PORTABLE-VAULT-INTEGRATION` — design and implement the next bounded
+transactional import/export dependency on top of the reviewed object and file
+boundaries, without expanding into archive, backup, CLI, daemon, or web work.
 
 ## Task board
 
@@ -38,6 +39,7 @@ that parses into the reviewed object seam without mutating a vault.
 | P0-1                 | Add the canonical record/policy persistence gate                                   | GPT 5.6 Terra                                                    | implementer      | schema, policy, daemon recovery/write, vault projection, focused tests, truth-state docs                                                | PASS   | GPT 5.6 Sol plus GPT 5.5 fallback for unavailable GLM 5.3     | complete-record hash; strict plain-data record/policy validators; compact/rendered record and policy byte caps; daemon-recomputed HTTP record hash; canonical scope/project-sharing gates; bounded recovery; collision-safe quarantine; strict manifest/vault/filename/hash projection gates; final dual-review PASS; typecheck/lint/format PASS; unit 63/63; integration 57/57; security 77/77 with empty isolated temp root; full 113/113; built E2E PASS                                                                                                                    |
 | P0-2                 | Make deletion tombstone-first, resumable, and authoritative on current live paths  | GPT 5.6 Terra                                                    | implementer      | strict bounded audit, safe projection replacement, serialized mutation/rebuild, daemon/vault deletion, HTTP/MCP tests, truth-state docs | PASS   | GPT 5.6 Sol plus GPT 5.5 fallback for unavailable GLM 5.3     | dual independent C2 PASS; strict tombstone authority; bounded fatal-UTF8 recoverable journals; private descriptor-checked audit storage; symlink-safe projection replacement; in-process record/handoff/delete/rebuild serialization; deterministic stale-rebuild prevention; zombie-write rejection; one durable tombstone; cleanup resume; complete tombstone-set rebuild; handoff suppression; truthful owner HTTP result; typecheck/lint/format PASS; unit 69/69; integration 66/66; security 92/92 with empty isolated temp root; full 128/128; built E2E and verify PASS |
 | P0-3A                | Establish the canonical portable-memory object bundle contract                     | GPT 5.6 Terra                                                    | implementer      | portable-memory package, focused tests, portable/truth-state docs                                                                       | PASS   | GPT 5.6 Sol plus GPT 5.5 fallback for unavailable GLM 5.3     | dual independent C1 PASS; strict `0.2` exact validation; frozen limits; malformed-key rejection; fresh ordinal-key normalization; canonical JSON/final-LF JSONL and exact checksums; export/direct/merge running aggregate UTF-8 limits; active records plus memory tombstones; cross-vault rejection; kind-isolated local-precedence tombstone merge; memory tombstones always win; stable deep idempotence; typecheck/lint/format PASS; unit 81/81; integration 67/67; security 106/106 with empty isolated root; full 140/140; verify and built E2E PASS                    |
+| P0-3B-C2             | Correct descriptor-close integrity in the portable regular-file boundary           | GPT 5.6 Terra                                                    | implementer      | portable-memory source, focused file test, portable/truth-state docs                                                                    | PASS   | GPT 5.6 Sol plus GPT 5.5 fallback for unavailable GLM 5.3     | dual independent C2 PASS after explicit trusted/cooperative-directory correction; exact 32-byte header/three-section order; isolated bytes and bounded integer I/O; strict no-follow descriptor reads; checked close with bounded retry and primary-error preservation for file/temp/parent/verifier fds; same-parent exact owned-output rollback after final parent-close failure; finite linearization residual; race/fault tests; unit 87/87; integration 75/75; security 120/120 isolated-clean; full 154/154; verify and built E2E PASS                                   |
 | P5A-1                | Recover coherent shared wire contract and consumers                                | GPT 5.6 Terra                                                    | implementer      | schema wire types, API contract, daemon response/authority, CLI/MCP adapters, two tests                                                 | PASS   | GPT 5.6 Sol plus GPT 5.6 Sol fallback for unavailable Kimi K3 | typecheck 0; unit 35/35; integration 21/21; security 9/9; full 49/49                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | P5A-2                | Repair TypeScript and test infrastructure                                          | GPT 5.6 Terra (fallback for unavailable Qwen3.8 27B and GLM 5.2) | implementer      | `tsconfig.check.json`, test runner, filtered-run cleanup test tag                                                                       | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                      | effective 17 aliases; exact 10-file discovery; typecheck 0; unit 35/35; integration 21/21; security 10/10 with empty isolated temp root; full 49/49; empty E2E/a11y exit 1; invalid filter exit 2                                                                                                                                                                                                                                                                                                                                                                              |
 | P5A-3                | Harden the API client                                                              | GPT 5.6 Terra (fallback for unavailable GLM 5.2 and Kimi K3)     | implementer      | API-client source/tests and only necessary production caller adaptations                                                                | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                      | initial CHANGES_REQUIRED on redirect escape; C1 PASS with redirect target 0 requests; typecheck 0; unit 37/37; integration 31/31; security 22/22 with empty isolated temp root; full 61/61                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -69,21 +71,26 @@ that parses into the reviewed object seam without mutating a vault.
   and deliberately does not claim a `.mem` file/archive, streaming extraction,
   transactional vault import, secret detection, encryption, backup/restore,
   unknown resource-kind preservation, or official conformance.
+- P0-3B-C2 adds dual-reviewed close-integrity hardening to the internal regular-file container. It is not an archive and
+  performs no extraction or vault mutation. Node's
+  lack of descriptor-relative `openat`/`linkat` leaves malicious same-user
+  ancestor swaps explicitly unclaimed, so the pathname API requires a trusted,
+  cooperatively controlled directory.
 
 ## Last verified commands
 
-- P0-3A-C1: `pnpm typecheck`, `pnpm lint`, and `pnpm format:check` — PASS.
-- P0-3A-C1: `pnpm test:unit` — PASS, 81/81.
-- P0-3A-C1: `pnpm test:integration` — PASS, 67/67.
-- P0-3A-C1: `pnpm test:security` — PASS, 106/106; isolated temporary root empty.
-- P0-3A-C1: `pnpm test` — PASS, 140/140 unique assertions.
-- P0-3A-C1 discovery — exactly 16 sorted test files beneath `tests/`.
-- P0-3A-C1: two fresh independent reviews — PASS.
-- P0-3A-C1: `pnpm verify` and built daemon/CLI/official-MCP/handoff-worker E2E — PASS.
+- P0-3B-C2: `pnpm typecheck`, `pnpm lint`, and `pnpm format:check` — PASS.
+- P0-3B-C2: `pnpm test:unit` — PASS, 87/87.
+- P0-3B-C2: `pnpm test:integration` — PASS, 75/75.
+- P0-3B-C2: `pnpm test:security` — PASS, 120/120; isolated temporary root empty.
+- P0-3B-C2: `pnpm test` — PASS, 154/154 unique assertions.
+- P0-3B-C2 discovery — exactly 17 sorted test files beneath `tests/`.
+- P0-3B-C2: two fresh independent reviews — PASS.
+- P0-3B-C2: `pnpm verify` and the built daemon/CLI/official-MCP/handoff-worker
+  E2E — PASS with unchanged deterministic artifact hashes.
 
 ## Exact next action
 
-Checkpoint P0-3A-C1, then implement and independently review the bounded P0-3B
-file/archive `.mem` boundary. Keep vault mutation, backup/restore, encryption,
-official conformance, durable FTS, Review Inbox, and web/accessibility work out
-of that slice.
+Checkpoint P0-3B-C2, then begin the bounded P0-3C transactional portable
+import/export integration. Do not skip into archive, backup, daemon/CLI, or web/UI
+work.
