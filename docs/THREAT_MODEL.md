@@ -25,22 +25,27 @@
    ASCII grammars. Credential storage uses exact private POSIX modes, exclusive
    creation, no-follow descriptor checks, inode/device consistency, and exact-path
    cleanup.
-6. **Loopback exposure, DNS rebinding, and CSRF** — the client and daemon accept only
-   exact loopback authorities. The daemon validates Host and listener port before all
-   routes. Browser Origin is denied unless exactly configured; browser owner mutations
-   additionally require an owner-only, expiring, single-use CSRF token. The shipped
-   web F0 client is credential-free and read-only; no browser owner mutation is
-   exposed.
+6. **Loopback exposure, DNS rebinding, and CSRF** — the client and daemon accept
+   only exact loopback authorities. The daemon validates Host and listener port
+   before all routes. Browser Origin is denied unless exactly configured. Each
+   daemon uses a random CSRF cookie name and random 32-byte tokens; cookies are
+   `HttpOnly`, `SameSite=Strict`, `Path=/v1/`, and TTL-bounded. Bounded server
+   state binds token digest, exact Origin, credential digest, and expiry;
+   duplicate cookie/header forms, mismatch, replay, expiry, and eviction reject.
+   Web F1 exposes no product mutation; internal verify proves the boundary.
 7. **Request/response ambiguity and leakage** — request bodies have Content-Length and
    streaming caps, fatal UTF-8/JSON decoding, strict operation schemas, and an input
    deadline before mutation dispatch. Responses are serialized and capped before
    headers. Fixed errors do not echo tokens, URLs, paths, memory text, selectors,
    server bodies, stacks, or arbitrary network failures.
-8. **Redirect and retry exfiltration** — the API client refuses redirects at fetch,
-   never follows hostile `Location` values, and never retries a proposal/mutation.
-   Native browser Fetch intentionally collapses `redirect: "error"` into an opaque
-   rejection, so the web UI classifies it with unreachable/Origin failures instead
-   of claiming it identified a redirect.
+8. **Redirect, retry, and browser-session exfiltration** — clients refuse
+   redirects and never retry an ambiguous mutation. Owner browser calls are
+   bounded, no-store, no-referrer, redirect-error, credentialed CORS fetches to
+   the same textual HTTP loopback host as the page. Verify is serialized and
+   obtains fresh CSRF immediately before POST. Authentication rejection, address
+   change, explicit Lock, idle close, `pagehide`, BFCache restore, and service-
+   worker controller change hard-lock or abort. Native Fetch still collapses
+   redirect/network/Origin rejection into one honest opaque failure class.
 9. **MCP protocol corruption** — production uses the official SDK stdio lifecycle,
    bounds input and serialized tool output, propagates cancellation, keeps stdout
    protocol-only, and emits only fixed diagnostics to stderr.
@@ -119,9 +124,19 @@
   syscalls. A destination-parent replacement after `mkdir` but before open fails
   before data is written yet can leave an empty transaction directory under the
   displaced parent.
-- The web F0 browser boundary proves exact-loopback health only. It does not yet
-  prove a safe owner-credential ceremony, browser mutation/CSRF lifecycle, or
-  automated axe/Playwright regression suite. Those remain P0 release blockers.
+- The web F1 browser boundary proves credential-free health plus inline
+  memory-only owner Unlock/Lock/status and internal protected verify transport.
+  Product workflows, owner read/review contracts, and a durable automated
+  axe/Playwright suite remain absent. One-shot real Chrome/Playwright release
+  evidence is not a maintained regression suite.
+- Plain HTTP cannot authenticate the listener: a hostile local process may spoof
+  a port or receive a bearer. Same-origin XSS, extensions, and DevTools can see
+  or use the in-memory bearer. Close aborts in-flight work and drops the
+  JavaScript reference but does not rotate, scrub, or securely erase it. A
+  hostile same-user/OS process is out of scope; MEMORI is not an OS sandbox.
+- Shipped IPv6 intentionally uses a `localhost` browser origin while the socket
+  binds `::1`, because Chromium rejects bracketed IPv6 CSP sources. Direct
+  bracketed-literal transport is lower-layer evidence only.
 - The built-artifact smoke uses only loopback listeners and proves local process
   behavior; it is not a general network sandbox or installer/package-signing test.
 - SSD secure erase and deletion from third-party systems are out of scope and are not

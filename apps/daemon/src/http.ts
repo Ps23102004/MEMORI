@@ -262,10 +262,12 @@ function bearerToken(authHeader: string | undefined): string | undefined {
 }
 
 // ---- per-server bounded CSRF state -------------------------------------------
-const CSRF_COOKIE = "memoriCsrf";
+const CSRF_COOKIE_PREFIX = "memoriCsrf_";
 
 interface CsrfEntry {
-  digest: Buffer;
+  tokenDigest: Buffer;
+  credentialDigest: Buffer;
+  origin: string;
   expiresAt: number;
 }
 
@@ -279,13 +281,18 @@ class CsrfStore {
     this.ttlMs = ttlMs;
   }
 
-  issue(): string {
+  issue(origin: string, credential: string): string {
     const now = Date.now();
     this.removeExpired(now);
     while (this.entries.length >= this.maxEntries) this.entries.shift();
     const token = crypto.randomBytes(32).toString("hex");
     this.entries.push({
-      digest: crypto.createHash("sha256").update(token, "ascii").digest(),
+      tokenDigest: crypto.createHash("sha256").update(token, "ascii").digest(),
+      credentialDigest: crypto
+        .createHash("sha256")
+        .update(credential, "ascii")
+        .digest(),
+      origin,
       expiresAt: now + this.ttlMs,
     });
     return token;
@@ -294,6 +301,8 @@ class CsrfStore {
   consume(
     cookieToken: string | undefined,
     headerToken: string | undefined,
+    origin: string,
+    credential: string,
   ): boolean {
     if (
       cookieToken === undefined ||
@@ -312,27 +321,36 @@ class CsrfStore {
       return false;
 
     const now = Date.now();
-    const digest = crypto
+    const tokenDigest = crypto
       .createHash("sha256")
       .update(headerToken, "ascii")
       .digest();
-    let matched = -1;
+    const credentialDigest = crypto
+      .createHash("sha256")
+      .update(credential, "ascii")
+      .digest();
+    let matched: CsrfEntry | undefined;
     for (let index = 0; index < this.entries.length; index++) {
       const entry = this.entries[index]!;
-      const equal = crypto.timingSafeEqual(digest, entry.digest);
-      if (equal && entry.expiresAt > now && matched === -1) matched = index;
+      const tokenEqual = crypto.timingSafeEqual(tokenDigest, entry.tokenDigest);
+      const credentialEqual = crypto.timingSafeEqual(
+        credentialDigest,
+        entry.credentialDigest,
+      );
+      if (
+        tokenEqual &&
+        credentialEqual &&
+        entry.origin === origin &&
+        entry.expiresAt > now &&
+        matched === undefined
+      )
+        matched = entry;
     }
     this.removeExpired(now);
-    if (matched < 0) return false;
-    // removeExpired can shift indices only for expired entries before match;
-    // find the digest once more without early return, then consume it.
-    let consumeIndex = -1;
-    for (let index = 0; index < this.entries.length; index++) {
-      if (crypto.timingSafeEqual(digest, this.entries[index]!.digest))
-        consumeIndex = index;
-    }
-    if (consumeIndex < 0) return false;
-    this.entries.splice(consumeIndex, 1);
+    if (matched === undefined) return false;
+    const matchedIndex = this.entries.indexOf(matched);
+    if (matchedIndex < 0) return false;
+    this.entries.splice(matchedIndex, 1);
     return true;
   }
 
@@ -343,15 +361,16 @@ class CsrfStore {
   }
 }
 
-function csrfCookie(req: http.IncomingMessage): string | undefined {
-  const raw = req.headers.cookie;
-  if (raw === undefined) return undefined;
-  const matches = raw
-    .split(";")
+function csrfCookie(
+  req: http.IncomingMessage,
+  cookieName: string,
+): string | undefined {
+  const matches = rawHeaderValues(req, "cookie")
+    .flatMap((raw) => raw.split(";"))
     .map((part) => part.trim())
-    .filter((part) => part.startsWith(`${CSRF_COOKIE}=`));
+    .filter((part) => part.startsWith(`${cookieName}=`));
   return matches.length === 1
-    ? matches[0]!.slice(CSRF_COOKIE.length + 1)
+    ? matches[0]!.slice(cookieName.length + 1)
     : undefined;
 }
 
@@ -708,6 +727,7 @@ function writeBytes(
     "x-content-type-options": "nosniff",
     ...corsHeaders(config.origin),
     ...extraHeaders,
+    "cache-control": "no-store",
   });
   res.end(data);
 }
@@ -1024,6 +1044,8 @@ interface RequestRuntime {
   maxResponseBytes: number;
   requestTimeoutMs: number;
   csrf: CsrfStore;
+  csrfCookieName: string;
+  csrfCookieMaxAgeSeconds: number;
   activeDispatches: number;
   dispatchWaiters: Set<() => void>;
   stopping: boolean;
@@ -1464,6 +1486,8 @@ export async function createDaemonServer(
     maxResponseBytes: config.maxResponseBytes,
     requestTimeoutMs: config.requestTimeoutMs,
     csrf: new CsrfStore(config.maxCsrfTokens, config.csrfTtlMs),
+    csrfCookieName: `${CSRF_COOKIE_PREFIX}${crypto.randomBytes(16).toString("hex")}`,
+    csrfCookieMaxAgeSeconds: Math.ceil(config.csrfTtlMs / 1000),
     activeDispatches: 0,
     dispatchWaiters: new Set(),
     stopping: false,
@@ -1649,6 +1673,7 @@ function sendPreflight(res: http.ServerResponse, origin: string): void {
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "authorization, content-type, x-csrf-token",
     "access-control-max-age": "300",
+    "cache-control": "no-store",
     "content-length": "0",
     "x-content-type-options": "nosniff",
   });
@@ -1765,23 +1790,31 @@ async function handleRequest(
   const token =
     authValues.length === 1 ? bearerToken(authValues[0]) : undefined;
   const caller: Caller | null = tableResult.value.resolve(token);
-  if (caller === null) return fail(res, 401, "unauthenticated", responseConfig);
+  if (caller === null || token === undefined)
+    return fail(res, 401, "unauthenticated", responseConfig);
 
   if (method === "GET" && pathname === "/v1/csrf") {
     if (origin === undefined || caller.role !== "owner")
       return fail(res, 403, "owner_required", responseConfig);
     if (Date.now() >= deadlineAt)
       return fail(res, 408, "request_timeout", responseConfig);
-    const csrfToken = runtime.csrf.issue();
+    const csrfToken = runtime.csrf.issue(origin, token);
     return send(res, 200, { csrfToken }, responseConfig, {
-      "set-cookie": `${CSRF_COOKIE}=${csrfToken}; Path=/; SameSite=Strict`,
+      "set-cookie": `${runtime.csrfCookieName}=${csrfToken}; Max-Age=${runtime.csrfCookieMaxAgeSeconds}; Path=/v1/; HttpOnly; SameSite=Strict`,
     });
   }
 
   if (MUTATING.has(method) && origin !== undefined) {
     if (caller.role !== "owner")
       return fail(res, 403, "owner_required", responseConfig);
-    if (!runtime.csrf.consume(csrfCookie(req), csrfHeader(req)))
+    if (
+      !runtime.csrf.consume(
+        csrfCookie(req, runtime.csrfCookieName),
+        csrfHeader(req),
+        origin,
+        token,
+      )
+    )
       return fail(res, 403, "csrf_rejected", responseConfig);
   }
 

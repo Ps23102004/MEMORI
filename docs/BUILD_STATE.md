@@ -32,14 +32,15 @@ backup/restore routes and workflows are implemented by `P0-4D`, together with a
 durable prepared-plan registry and a fresh built restored-daemon proof. The
 independent review is **PASS** after correcting the macOS canonical-root test
 fixture; no material production blocker remained.
-`P0-WEB-F0` now supplies the first truthful browser surface: a credential-free
-exact-loopback `GET /health` client, the responsive Signal Patchbay/Meter Bridge
-Home/Vault Status UI, a real deterministic web build and exact-loopback server,
-nonempty accessibility contracts, and inspected real-daemon browser evidence.
-The impeccable finish review returned **PASS** after one correction round for
-contrast, first-viewport ledger placement, distinct failures, and mobile route
-illumination. Owner credentials, mutations, Review Inbox, and all later screens
-remain deliberately locked.
+`P0-WEB-F1` keeps the credential-free exact-loopback `GET /health` foundation
+and adds only inline owner Unlock/Lock plus bounded owner status. The bearer is
+memory-only, cleared from the field on submit, held inside one private session,
+and dropped on Lock, authentication rejection, address change, idle close,
+`pagehide`, BFCache restoration, or service-worker controller change. Internal
+verify is transport proof only: it obtains fresh CSRF immediately before each
+serialized POST and never retries an ambiguous mutation. Product workflows,
+memory/review screens, and owner mutations remain unavailable. Both independent
+cloud reviews (release and security) returned **PASS** with no findings.
 
 ## Current revision and working tree
 
@@ -54,9 +55,44 @@ remain deliberately locked.
 - P0-4B checkpoint: `49c4f91`
 - P0-4C checkpoint: `3af2aab`
 - P0-4D checkpoint: `7be311d`
-- This document records the independently reviewed P0-WEB-F0 implementation and
+- P0-WEB-F1 checkpoint base: `e0167eb`
+- This document records the independently reviewed P0-WEB-F1 implementation and
   current gates.
   Generated `dist` artifacts remain ignored.
+
+## P0-WEB-F1 owner-session transport / independent cloud review PASS
+
+- Health remains a credential-free exact bounded `GET /health`. Owner admission
+  requires valid health for the unchanged normalized daemon base, the same
+  textual HTTP loopback hostname as `window.location.origin`, and no controlling
+  service worker.
+- Admission performs one credentialed bounded no-store/no-referrer status GET.
+  The UI exposes only Unlock, Lock, and session status; no count, memory,
+  verify, rebuild, review, backup, restore, or product action is rendered.
+- The daemon issues a cryptorandom 32-byte CSRF value under a random cookie name
+  per daemon. The cookie is `HttpOnly`, `SameSite=Strict`, `Path=/v1/`, has a
+  bounded TTL, and server state binds the token to exact Origin and credential
+  digest. Duplicate cookies, replay, expiry, and bounded-store eviction reject.
+- Browser owner requests are exact same-textual-host HTTP loopback, bounded,
+  `credentials: include`, `cache: no-store`, `referrerPolicy: no-referrer`, and
+  `redirect: error`. Verify obtains fresh CSRF immediately before each serialized
+  POST. Ambiguous mutation outcomes are not retried; authentication rejection
+  hard-locks the session.
+- Chromium rejects bracketed IPv6 CSP sources. The shipped IPv6 web server binds
+  `::1` but presents `localhost` to the browser and daemon address. Direct
+  bracketed-literal transport is lower-layer evidence only.
+- One-shot real Chrome/Playwright evidence covered 127→127,
+  localhost→localhost, `::1` listener through localhost, mismatch-before-fetch,
+  real cookies/preflight/replay, reload/pagehide/BFCache/address locks, storage
+  cleanliness, active-service-worker refusal, and responsive geometry. This is
+  release evidence, not a durable Playwright suite. Screenshots are in
+  `docs/screenshots/web-f1/`.
+- Screenshot evidence is exact: `desktop-ready.png` (1440×900,
+  `56976e9593fb43080f22bf76c22d956218cec5fc472b23ff12cdf7cadeb48300`),
+  `desktop-unlocked.png` (1440×900,
+  `196b84e7f4e9055b2ca8eb8ce22f95d6a8ff5b4ac1d5cc49ed258a42b78b111e`),
+  and `mobile-ready.png` (390×844,
+  `01ceee498f21338a129c35965dd8362c2cb318f726415898371271275b3f3cfb`).
 
 ## P0-4A backup contract implemented / dual independent review PASS
 
@@ -449,11 +485,11 @@ remain deliberately locked.
 - Package `main`, `bin`, `build`, and `start` fields resolve the emitted entries; source tests use an explicit source-only export condition so test behavior does not depend on stale `dist` state.
 - Pinned Prettier checks an explicit deterministic maintained scope and fails on drift; P0-2 expands it to 121 files by adding one focused test file.
 - The nonempty built-artifact E2E starts an OS-port-assigned daemon with a path-containing-spaces vault, creates real owner/assistant/handoff state, runs the executable CLI, initializes the built official MCP through its SDK client, delivers an active handoff through the emitted worker, and proves clean signal shutdown, port release, and process cleanup.
-- P0-WEB-F0 uses a browser-only API-client export with no Node import, Buffer,
-  bearer, cookie, CSRF value, body, redirect following, or mutation. It accepts
-  only exact explicit-port HTTP loopback roots, bounds headers and streamed
-  bytes, fatally decodes UTF-8, validates the exact health record, and keeps
-  timeout/caller cancellation active through the response body.
+- P0-WEB-F1 keeps the health export Node-free, credential-free, and GET-only.
+  Its separate browser-owner export has no persistence or arbitrary-route seam:
+  it admits only the same textual HTTP loopback host as the page, refuses an
+  active service worker, bounds and fatally decodes responses, sends no referrer,
+  disables cache and redirects, and retains the bearer only in a private session.
 - The built Meter Bridge reports loading, available, degraded-health,
   vault-unavailable, unreachable-or-Origin, timeout, HTTP, oversized, malformed,
   invalid, and cancelled states without fake values. The ledger populates only
@@ -461,12 +497,13 @@ remain deliberately locked.
   Native Fetch redirect rejection stays in the honest combined no-response state
   because `redirect: "error"` does not disclose whether the opaque failure was a
   redirect, network failure, or Origin denial. Owner workflows are visibly locked.
-- Browser inspection against a real isolated daemon proves that only the exact
-  configured Origin succeeds, an unconfigured Origin exposes no health fields,
-  all four target viewports have no horizontal overflow, supported appearance
-  modes have the intended computed behavior, and screenshots are durable under
-  `docs/screenshots/web-f0/`. The finish and correction-round adversarial
-  reviewers returned PASS.
+- One-shot real Chrome/Playwright inspection against isolated daemons proves
+  exact 127→127 and localhost→localhost admission, shipped `::1` listener via
+  localhost, mismatch refusal before fetch, real CORS/preflight/cookie/replay,
+  reload/pagehide/BFCache/address/service-worker locks, storage cleanliness, and
+  responsive geometry. Screenshots are durable under
+  `docs/screenshots/web-f1/`. This evidence is not a durable Playwright suite.
+  Independent cloud release and security reviewers both returned PASS.
 
 ### PARTIAL
 
@@ -485,13 +522,14 @@ remain deliberately locked.
   automatic secret checks, encryption, backup, cross-vault rewrite, and official
   conformance do not exist.
 - Benchmark: runs 200 records and 50 queries with four reported zero floors, but several metrics/floors are incomplete or hard-coded and the command rewrites a tracked artifact.
-- Web P0 is still partial beyond F0: there is no reviewed browser owner-credential
-  ceremony, authenticated CSRF mutation transport, owner read/review contract,
-  Review Inbox, memory/policy/handoff screens, or automated axe/Playwright suite.
+- Web P0 is still partial beyond F1: the reviewed memory-only owner ceremony and
+  protected internal verify transport exist, but there is no bounded owner
+  read/review API contract, Review Inbox, memory/policy/handoff screen, or durable
+  automated axe/Playwright suite.
 
 ### FAIL
 
-- No new P0-WEB-F0 gate fails. This is not a whole-product release claim; the
+- No new P0-WEB-F1 gate fails. This is not a whole-product release claim; the
   remaining P0 items below still block release.
 
 ### UNKNOWN / not implemented
@@ -503,40 +541,43 @@ remain deliberately locked.
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
 
-## Current P0-WEB-F0 command evidence
+## Current P0-WEB-F1 command evidence
 
 - `pnpm typecheck` — **PASS**.
 - `pnpm lint` — exit 0; the narrow custom source-pattern scan remains **PARTIAL** rather than a general lint claim.
-- Authoritative formatting and format-check pass for all 142 unique maintained
-  files; formatter scope is deduplicated before checking;
-  `git diff --check` passes. Unrelated untracked `apps/mcp/src/bridge.ts` was
-  excluded and restored at unchanged SHA-256
+- Authoritative format — **PASS**, 144 maintained files. `git diff --check` —
+  **PASS**. The unrelated untracked `apps/mcp/src/bridge.ts` was quarantined,
+  restored, and remained byte-identical at SHA-256
   `46acc5993e7f28689b525a1f6f37b6818f8f9a5104dfad4e97817d3be46a9df8`.
-- Test discovery — exactly 23 sorted test files under `tests/`.
-- `pnpm test:unit` — **PASS**, 126/126.
-- `pnpm test:integration` — **PASS**, 176/176.
-- `pnpm test:security` — **PASS**, 239/239.
-- `pnpm test` — **PASS**, 282/282 unique assertions.
-- `pnpm test:a11y` — **PASS**, 9/9 nonempty static accessibility/truth
+- Test discovery — exactly 24 sorted `*.test.ts` files under `tests/`.
+- `pnpm test:unit` — **PASS**, 138/138.
+- `pnpm test:integration` — **PASS**, 189/189.
+- `pnpm test:security` — **PASS**, 252/252.
+- `pnpm test` — **PASS**, 301/301 unique assertions.
+- `pnpm test:a11y` — **PASS**, 15/15 nonempty accessibility/truth
   contracts. Automated axe remains unimplemented and is not claimed.
-- P0-WEB-F0 `pnpm verify` — **PASS**: typecheck, narrow lint, authoritative
-  format check, eight-artifact build, full 282/282, nonempty 9/9 a11y, and
-  built web/daemon/CLI/API-client/official-MCP/handoff-worker backup→restore
-  E2E. Its two builds emitted identical hashes.
+- `pnpm verify` — **PASS**: typecheck, lint, 144-file format check, build,
+  301/301 full tests, 15/15 a11y contracts, and the substantive built E2E.
+- The two builds inside the final verify emitted this identical sorted manifest:
+  - `apps/cli/dist/index.js` — 61,661 bytes —
+    `8a4fd3305e6bffa4996c39130fd83e5d50fdf5ecb0972a47545d0c1a3df49d60`
+  - `apps/daemon/dist/handoff-loader-worker.js` — 19,504 bytes —
+    `77a9b908a547b37c543f5c09c0971f95189b4086856a7ca882d749b4fb237ef5`
+  - `apps/daemon/dist/index.js` — 1,235,940 bytes —
+    `f5de1c7f5903847915a0cf13783d12a6ff33b08073d069165be1b0059363ac1c`
+  - `apps/daemon/dist/server.js` — 1,234,889 bytes —
+    `6e5d3776fd79cbee8a92242601c85a6962a051495c49f5b5a5f6481674475cf9`
+  - `apps/mcp/dist/index.js` — 1,301,535 bytes —
+    `d4d8b2881d8138d2fbe741cd472a4c4b425e7ffb7e05b7199fa841d735b977d3`
+  - `apps/web/dist/assets/index.css` — 19,253 bytes —
+    `ef26d1f4d3c0a2bff98348e3d13f4754e1507ced1a91a519ea4b87afcfd00267`
+  - `apps/web/dist/assets/index.js` — 43,762 bytes —
+    `f43e71fcef3c4da165f4fa374f91cc90c55f55b02a783b5d9babaed6fab1da1f`
+  - `apps/web/dist/index.html` — 11,308 bytes —
+    `82f8f6d2e03607646e0a57933bd155ae633979c3ea5006d7306e2fdddc51b6a7`
 
-The P0-WEB-F0 built E2E passed for web, daemon, CLI, API client, official MCP,
-backup, restore, and handoff worker.
-Its two builds emitted the same deterministic artifacts:
-
-- eight sorted artifacts:
-  - CLI `61,661` bytes — `8a4fd3305e6bffa4996c39130fd83e5d50fdf5ecb0972a47545d0c1a3df49d60`
-  - handoff worker `19,504` bytes — `77a9b908a547b37c543f5c09c0971f95189b4086856a7ca882d749b4fb237ef5`
-  - daemon library `1,235,250` bytes — `395b5bf9007bea63ca19ebd9621104c2453e2c4f8e1d51241152486ef0d3defd`
-  - daemon server `1,234,199` bytes — `e26dedebd8e2fd5bfd3a28de435b5eabf521619d2118f42ef5e256687ac497bc`
-  - MCP `1,301,535` bytes — `d4d8b2881d8138d2fbe741cd472a4c4b425e7ffb7e05b7199fa841d735b977d3`
-  - web CSS `16,730` bytes — `52f76b85a0e97b56f6e003b141fb3c32e594e1519877c0f50f89ebab424e1ef4`
-  - web JavaScript `15,746` bytes — `cfa8e02d08d8765b42c43e43685a54eaf3363056bf8ee4742df3998ff6d50000`
-  - web HTML `9,042` bytes — `3042da6668eecf7f93353da5ed8fedc535ac881e9367edf451103e6beb1d5531`
+The built E2E covers web, daemon, CLI, API client, official MCP, backup,
+restore, and handoff worker.
 
 ## Security and privacy caveats
 
@@ -553,18 +594,17 @@ Its two builds emitted the same deterministic artifacts:
   portable file operations require a trusted, cooperatively controlled directory.
 - No P0 claim of encrypted backup, physical flash erasure, third-party log deletion, or official Portable Memory conformance is supported.
 
-## Files changed in the current P0-WEB-F0 tree
+## Files changed in the current P0-WEB-F1 tree
 
-P0-WEB-F0 adds the browser health client, semantic Meter Bridge source, web
-package/typecheck/build/server integration, focused health/a11y contracts,
-browser screenshots, impeccable direction metadata, `DESIGN.md`, and directly
-relevant truth-state documents. The unrelated untracked MCP bridge is explicitly
-excluded.
+P0-WEB-F1 adds the browser owner-session transport, daemon CSRF-cookie hardening,
+inline Unlock/Lock/status states, lifecycle/service-worker locks, focused owner
+and a11y contracts, F1 screenshots, and directly relevant durable docs. It does
+not inspect or claim unrelated workspace files.
 
 ## Exact next implementation action
 
-Checkpoint the independently reviewed P0-WEB-F0 slice. Next, implement the
-separately reviewed browser owner-credential ceremony and authenticated CSRF
-transport without persistent credential storage, then add the missing bounded
-owner read/review contracts before exposing owner screens. Keep automated
-axe/Playwright coverage, benchmark correction, and release hardening visible.
+Checkpoint the independently reviewed and fully verified P0-WEB-F1 slice. Next
+implement `P0-WEB-F2A`, the strict read-only owner Review Inbox contract:
+proposal validation plus owner-only list/detail APIs before any decision control
+or product mutation. Keep durable automated axe/Playwright coverage, benchmark
+correction, and release hardening visible.

@@ -1,36 +1,224 @@
-# MEMORI Design Direction
+---
+name: MEMORI Signal Patchbay
+description: A calm local-control surface where verified routes illuminate and unproven authority stays visibly locked.
+colors:
+  mineral-field-light: "#dfe3e4"
+  mineral-raised-light: "#eef0f0"
+  ink-light: "#111719"
+  muted-light: "#4b575b"
+  divider-light: "#a7afb1"
+  graphite-light: "#1c2326"
+  graphite-raised-light: "#283135"
+  instrument-text-light: "#f4f7f7"
+  cobalt-light: "#245ee7"
+  cobalt-strong-light: "#1749c3"
+  amber-light: "#b45a09"
+  mineral-field-dark: "#12181a"
+  mineral-raised-dark: "#20282b"
+  ink-dark: "#f0f4f4"
+  muted-dark: "#b8c1c3"
+  divider-dark: "#4e5a5e"
+  graphite-dark: "#090d0f"
+  graphite-raised-dark: "#171e21"
+  instrument-text-dark: "#f6f8f8"
+  cobalt-dark: "#7ba1ff"
+  cobalt-strong-dark: "#9bb7ff"
+  amber-dark: "#ffb15d"
+  high-contrast-canvas: "Canvas"
+  high-contrast-text: "CanvasText"
+  high-contrast-link: "LinkText"
+  high-contrast-focus: "Highlight"
+typography:
+  display:
+    fontFamily: '"Avenir Next", Avenir, "Segoe UI", sans-serif'
+    fontSize: "clamp(2.7rem, 5.2vw, 4.6rem)"
+    fontWeight: 650
+    lineHeight: 0.98
+    letterSpacing: "-0.035em"
+  headline:
+    fontFamily: '"Avenir Next", Avenir, "Segoe UI", sans-serif'
+    fontSize: "clamp(1.25rem, 2.2vw, 1.75rem)"
+    fontWeight: 700
+    lineHeight: 1.15
+    letterSpacing: "-0.02em"
+  body:
+    fontFamily: '"Avenir Next", Avenir, "Segoe UI", sans-serif'
+    fontSize: "1rem"
+    fontWeight: 400
+    lineHeight: 1.5
+  label:
+    fontFamily: '"Avenir Next", Avenir, "Segoe UI", sans-serif'
+    fontSize: "0.76rem"
+    fontWeight: 700
+  technical:
+    fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace"
+    fontSize: "0.85rem"
+    fontWeight: 400
+rounded:
+  square: "0"
+  status-round: "50%"
+spacing:
+  xs: "8px"
+  sm: "10px"
+  md: "18px"
+  lg: "24px"
+  xl: "34px"
+  section: "clamp(34px, 6vw, 72px)"
+  shell: "clamp(30px, 4vw, 52px)"
+components:
+  button-signal:
+    backgroundColor: "{colors.cobalt-light}"
+    textColor: "#ffffff"
+    typography: "{typography.label}"
+    rounded: "{rounded.square}"
+    padding: "0 18px"
+    height: "44px"
+  field-instrument:
+    backgroundColor: "{colors.graphite-raised-light}"
+    textColor: "{colors.instrument-text-light}"
+    typography: "{typography.technical}"
+    rounded: "{rounded.square}"
+    padding: "0 13px"
+    height: "44px"
+  control-rail:
+    backgroundColor: "{colors.mineral-raised-light}"
+    textColor: "{colors.ink-light}"
+    typography: "{typography.label}"
+    rounded: "{rounded.square}"
+    padding: "0 12px"
+    height: "44px"
+---
 
-## Signal Patchbay
+# Design System: MEMORI Signal Patchbay
 
-MEMORI presents one visible, local route: **browser → daemon → vault**. The approved expression is **Meter Bridge, option 2**, seed `8566ec1a`, grounded in `.impeccable/mocks/meter-bridge.png`, `.impeccable/mocks/meter-bridge.json`, and `apps/web/.impeccable/surfaces/apps-web.md`. Do not turn the product into a generic card grid.
+## Overview
 
-The field is mineral and aluminum; the dominant instrument is graphite; cobalt marks verified signal; restrained amber marks warnings. Use flat dividers and ports. Smoked treatment belongs only on the instrument. Avoid gradients, decorative glass, cyberpunk styling, cream editorial styling, and fake telemetry.
+**Creative North Star: "Signal Patchbay"**
 
-Use Avenir Next, Avenir, or Segoe UI. Hierarchy is compact and bold. Reserve monospace for exact technical values.
+MEMORI makes local trust inspectable as one physical-feeling route, not a generic dashboard. The shipped **Meter Bridge** composition puts the browser, loopback daemon, and vault on a single instrument whose cobalt signal stops exactly where proof stops. The world is calm, premium, and technical: mineral aluminum field, flat graphite instrument, disciplined dividers and ports, restrained amber warnings, and no cyberpunk theater.
 
-## Composition and behavior
+P0-WEB-F1 extends that world with an inline, memory-only owner ceremony. Unlock establishes only a private owner session and reads bounded status; Lock removes the JavaScript bearer reference and aborts work. Product workflows remain unavailable. The internal verify POST proves protected transport but is not a visible product action.
 
-The first viewport has a low rail, a dominant meter bridge, and the real health ledger with its first row visible at both 1440×900 and 1280×800. The route illuminates only as far as the system has verified. On mobile, the route becomes vertical connectors while preserving the same state semantics.
+**Key Characteristics:**
 
-Support light, dark, and high-contrast tokens. Reduced transparency removes elevation shadows without weakening hierarchy; reduced motion removes nonessential animation while keeping status changes legible.
+- One inspectable route, one dominant instrument, and divider-led ledgers instead of card grids.
+- Cobalt means verified progress; amber means a named refusal or warning; text and geometry always carry the state too.
+- Smoked material is restrained to the instrument surface, never spread as decorative glass.
+- Owner authority is explicit, inline, memory-only, and visually subordinate to truthful health.
+- Finish discipline: unreviewed and undocumented is unfinished.
 
-Use semantic landmarks, a skip link, live status announcements, visible focus, and targets of at least 44px. No overflow is permitted at 1440×900, 1280×800, 390×844, or 360×800.
+Authority lives in `apps/web/src/styles.css` and `apps/web/src/main.ts`; intent lives in `apps/web/.impeccable/surfaces/apps-web.md`. The approved north-star comp is `.impeccable/mocks/meter-bridge.png` with `.impeccable/mocks/meter-bridge.json`; final F1 evidence is under `docs/screenshots/web-f1/`.
 
-## Truth boundary
+## Colors
 
-The interface may issue only the exact, bounded, credential-free `GET /health`. It must not send credentials or cookies, rely on CSRF, mutate owner state, or invent data. Owner controls remain visibly locked.
+Light mode uses a mineral field and dark graphite bridge. Dark mode deepens both without turning the interface neon. High contrast replaces authored paint with `Canvas`, `CanvasText`, `LinkText`, and `Highlight`, and removes shadows; system mode follows the operating-system color preference.
 
-Model these states distinctly: loading, available, degraded health, vault unavailable, unreachable or Origin failure, timeout, HTTP failure, too large, malformed, invalid, and cancelled. Native Fetch rejects `redirect: "error"` before following but intentionally does not reveal whether the opaque failure was a redirect, network failure, or Origin denial, so the interface keeps that case inside the honest combined no-response state. UI labels, route illumination, and ledger values must never imply verification beyond the response actually received.
+### Primary
 
-## Extension rules
+- **Verified cobalt:** route segments, active ports, Retry/Unlock emphasis, and successful status only after corresponding proof exists.
+- **Strong cobalt:** hover and visible-focus support; dark mode uses the lighter cobalt pair to preserve contrast.
 
-- Extend the route metaphor before introducing a new container pattern.
-- Reuse existing signal, warning, surface, type, contrast, transparency, and motion tokens.
-- Add telemetry only when it comes from a bounded real source and has explicit loading, error, and cancellation behavior.
-- Keep the bridge dominant and the ledger immediately inspectable in the first viewport.
-- Validate every new state across the four target viewports and supported accessibility modes.
-- Preserve the health boundary and locked owner controls unless the product contract is explicitly changed.
+### Secondary
 
-Approved reference: `.impeccable/mocks/meter-bridge.png`. Final evidence: `docs/screenshots/web-f0/*.jpg`. The finish reviewer returned **PASS** after one correction round.
+- **Restrained amber:** warnings, refused responses, and unavailable/unknown conditions. Never use it as ambient decoration.
 
-`unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md`
+### Neutral
+
+- **Mineral field:** the application shell and raised rail layers.
+- **Graphite instrument:** the Meter Bridge and the only smoked-instrument region.
+- **Ink, muted ink, and divider:** readable hierarchy, metadata, seams, and ledger rules.
+
+**The Evidence Light Rule.** Cobalt may illuminate only a segment, port, label, or action whose state the current bounded response proves.
+
+**The Contrast Is a Mode Rule.** High contrast uses system colors and geometry; do not approximate it by merely increasing saturation.
+
+## Typography
+
+**Display Font:** Avenir Next (with Avenir, Segoe UI, sans-serif fallbacks)
+
+**Body Font:** Avenir Next (with Avenir, Segoe UI, sans-serif fallbacks)
+**Label/Mono Font:** UI monospace only for exact addresses, endpoints, versions, and protocol values
+
+**Character:** The voice is compact, candid, and instrument-like. Large headings are bold and tightly tracked; operational copy remains neutral and readable.
+
+### Hierarchy
+
+- **Display:** one page title, never a wall of oversized headings.
+- **Headline:** bridge, ledger, and owner-session section titles.
+- **Body:** explanations and refusal copy, generally capped near 50–72 characters.
+- **Label:** compact control and station labels; uppercase is not required.
+- **Technical:** exact loopback addresses and protocol values only.
+
+**The Exact Values Rule.** Monospace signals literal machine-facing text; never use it as a generic futuristic accent.
+
+## Layout
+
+Desktop uses a low three-part rail and a centered shell (`min(1240px, 92vw)`). The intro leads directly into one dominant horizontal bridge, followed by a two-column health ledger and the owner boundary. Section rhythm uses fluid spacing rather than stacks of padded cards.
+
+**The First-Viewport Ledger Rule.** At 1440×900 and 1280×800, the dominant bridge remains intact and the beginning of the real ledger is visible below it. Owner ceremony or decorative material must never displace that proof. On narrow screens the bridge becomes a vertical route and the owner controls stack; order and state semantics do not change even when the ledger moves below the fold.
+
+At 820px, paired columns collapse. At 560px, the SVG trace yields to vertical connectors, action groups become full-width, the rail simplifies, and controls retain at least 44px targets. Use `desktop-ready.png`, `desktop-unlocked.png`, and `mobile-ready.png` in `docs/screenshots/web-f1/` as the final F1 evidence set.
+
+## Elevation & Depth
+
+The system is flat by default. Depth comes from tonal layering, seams, and one ambient shadow on the Meter Bridge or open appearance popover. The graphite bridge may suggest smoked studio glass, but it remains a semantic CSS surface; the approved raster comp never ships as interface chrome.
+
+- **Bridge shadow:** `0 14px 34px rgb(19 28 31 / 14%)` in light mode and `0 18px 44px rgb(0 0 0 / 34%)` in dark mode.
+
+**The Smoked Instrument Rule.** Smoked treatment belongs only to the instrument. Reduced transparency removes its shadow entirely without weakening hierarchy.
+
+## Shapes
+
+The form language is orthogonal: square controls and fields, one-pixel structural seams, two-pixel ledger caps, compact square station marks, and circular route ports. The loading indicator is a ring, success is a cobalt square, and warning/refusal is an amber square rotated into a diamond. State is never color alone.
+
+**The No Card Wall Rule.** Add rows, dividers, rails, ports, and bounded instruments before inventing rounded containers.
+
+## Components
+
+### Signal Bridge
+
+The bridge is the signature component. Its route mapping is exact:
+
+| Evidence state | Illuminated route |
+| --- | --- |
+| Loading or any transport/schema/address/cancellation failure | Browser port only |
+| Valid health response; vault unavailable | Browser → daemon |
+| Valid health response; vault available | Browser → daemon → vault |
+
+Ledger values reset to “Not verified” unless a valid health response supplies them. Unreachable includes the honest combined case “daemon unreachable or this exact Origin not configured.”
+
+### Buttons and Fields
+
+Retry and Unlock are square, high-contrast native buttons; Lock is explicit and never hidden while a session exists. The daemon address and owner bearer are native fields. Owner bearer input accepts only 32–1024 visible printable ASCII characters, uses `type="password"` and `autocomplete="off"`, and is cleared immediately on submit.
+
+### Owner Session Ceremony
+
+Unlock is enabled only after valid health for the unchanged normalized daemon base. Admission requires the page origin and daemon base to use the same textual HTTP loopback hostname, refuses an active service worker, performs one credentialed bounded no-store/no-referrer status GET, and retains the bearer only inside the returned private session. Address edits, explicit Lock, `pagehide`, BFCache restoration, service-worker controller change, idle timeout, or authentication rejection lock and abort the session. Close drops the JavaScript reference; it does not rotate or securely erase the credential.
+
+The internal verify transport serializes protected work, fetches a fresh CSRF value immediately before each POST, uses the daemon-managed cookie plus header token, and never retries an ambiguous dispatched mutation. It is proof for the transport boundary, not a product workflow.
+
+### Navigation, Appearance, and Access
+
+Use semantic `header`, `nav`, `main`, `section`, `footer`, forms, and `dl`; keep the skip link, polite atomic live status, and visible 3px focus outline with 3px offset. Appearance is presentation-only local state: system/light/dark, high contrast, reduced transparency, and reduced motion. Reduced motion collapses animations and transitions to effectively immediate state changes.
+
+For shipped IPv6, the web socket binds `::1` while the browser uses `localhost`; Chromium rejects bracketed IPv6 CSP sources. Direct bracketed-literal owner transport remains lower-layer evidence, not the shipped browser origin.
+
+## Do's and Don'ts
+
+### Do:
+
+- **Do** extend Signal Patchbay with divider-led operational surfaces and exact visible proof.
+- **Do** keep `GET /health` credential-free and populate only `ok`, `provider`, `vaultState`, `version`, and `loopback` evidence.
+- **Do** limit F1 owner UI to inline unlock, lock, and bounded status; keep memory/review/product workflows unavailable.
+- **Do** preserve same-textual-host checks, fresh CSRF-before-POST, hard authentication lock, lifecycle locks, bounded bodies, and one-shot ambiguous mutation semantics.
+- **Do** finish each surface with bounded desktop/mobile inspection, a cloud review verdict, updated evidence, and refreshed durable documentation.
+
+### Don't:
+
+- **Don't** persist, render, log, copy, or place owner credentials in URLs, build inputs, storage, service workers, telemetry, or page state.
+- **Don't** invent counts, charts, memories, model names, connection claims, or controls unsupported by the active contract.
+- **Don't** treat plain loopback HTTP as listener authenticity: a hostile local process can spoof a port or receive a bearer; same-origin XSS, extensions, and DevTools can see or use it.
+- **Don't** claim secure erasure, OS-level containment, or defense against a hostile same-user/OS process. MEMORI is not an OS sandbox.
+- **Don't** use bento grids, rounded card walls, gradients, decorative glass, cyberpunk chrome, cream editorial styling, or the approved comp as a raster background.
+
+P0-WEB-F1 passed both independent cloud reviews (release and security) with no findings. The inherited F0 visual world reached PASS after one correction round. Preserve the finish principle: **unreviewed and undocumented is unfinished**.

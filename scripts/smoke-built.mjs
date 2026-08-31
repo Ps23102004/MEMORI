@@ -263,6 +263,25 @@ function assertBuiltWeb() {
   assert(script.length > 1_000, "built web script is not substantive");
   assert(styles.length > 1_000, "built web styles are not substantive");
   assert(
+    html.includes('id="owner-form"') &&
+      html.includes('id="owner-credential"') &&
+      html.includes('type="password"') &&
+      html.includes('<button id="owner-unlock" type="button">') &&
+      !html.includes('name="owner-credential"'),
+    "built web lost its non-submitting owner ceremony",
+  );
+  assert(
+    script.includes('"/v1/csrf"') &&
+      script.includes('"/v1/verify"') &&
+      script.includes('credentials: "include"') &&
+      script.includes("serviceWorkerControlled"),
+    "built web lost its bounded owner transport",
+  );
+  assert(
+    !script.includes('from "node:') && !script.includes("Buffer"),
+    "built web gained a Node-only capability",
+  );
+  assert(
     !html.includes(".impeccable/mocks") &&
       !script.includes(".impeccable/mocks") &&
       !styles.includes(".impeccable/mocks"),

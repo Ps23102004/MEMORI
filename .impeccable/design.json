@@ -1,82 +1,107 @@
 {
-  "version": 1,
-  "name": "Signal Patchbay",
-  "direction": "Meter Bridge option 2",
-  "composition": {
-    "route": "browser → daemon → vault",
-    "first_viewport": "Low rail, dominant bridge, and real health ledger with the first row visible",
-    "desktop_viewports": [
-      "1440x900",
-      "1280x800"
+  "schemaVersion": 2,
+  "generatedAt": "2026-08-31T14:51:02Z",
+  "title": "Design System: MEMORI Signal Patchbay",
+  "extensions": {
+    "colorMeta": {
+      "mineral-field-light": { "role": "neutral", "displayName": "Mineral Field", "canonical": "#dfe3e4", "tonalRamp": ["#182022", "#343e41", "#566164", "#7b8689", "#a3acae", "#c8cdcf", "#dfe3e4", "#f4f6f6"] },
+      "graphite-light": { "role": "neutral", "displayName": "Meter Graphite", "canonical": "#1c2326", "tonalRamp": ["#0b0f11", "#1c2326", "#394246", "#596468", "#7c878a", "#a4adaf", "#ccd1d2", "#f1f3f3"] },
+      "cobalt-light": { "role": "primary", "displayName": "Verified Cobalt", "canonical": "#245ee7", "tonalRamp": ["#061a50", "#0b2d86", "#1749c3", "#245ee7", "#5884ef", "#8aabf6", "#bdcffb", "#edf2ff"] },
+      "amber-light": { "role": "secondary", "displayName": "Restrained Amber", "canonical": "#b45a09", "tonalRamp": ["#311500", "#5f2b00", "#8c4303", "#b45a09", "#d67a2c", "#eaa463", "#f1c88d", "#fff1dc"] },
+      "mineral-field-dark": { "role": "neutral", "displayName": "Night Field", "canonical": "#12181a", "tonalRamp": ["#080b0c", "#12181a", "#293235", "#465155", "#687478", "#949ea1", "#c2c8ca", "#eef1f1"] },
+      "cobalt-dark": { "role": "primary", "displayName": "Night Verified Cobalt", "canonical": "#7ba1ff", "tonalRamp": ["#10204c", "#233d80", "#3f61b6", "#6084e8", "#7ba1ff", "#9bb7ff", "#c2d1ff", "#eff3ff"] },
+      "amber-dark": { "role": "secondary", "displayName": "Night Amber", "canonical": "#ffb15d", "tonalRamp": ["#3c2105", "#70420e", "#a8651f", "#d98b37", "#ffb15d", "#ffc98a", "#ffe0ba", "#fff3e3"] },
+      "high-contrast-canvas": { "role": "neutral", "displayName": "System Canvas", "canonical": "Canvas" },
+      "high-contrast-text": { "role": "neutral", "displayName": "System Canvas Text", "canonical": "CanvasText" },
+      "high-contrast-link": { "role": "primary", "displayName": "System Link", "canonical": "LinkText" },
+      "high-contrast-focus": { "role": "primary", "displayName": "System Highlight", "canonical": "Highlight" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Page Display", "purpose": "One dominant page title." },
+      "headline": { "displayName": "Operational Headline", "purpose": "Bridge, ledger, and owner-boundary headings." },
+      "body": { "displayName": "Operational Body", "purpose": "Readable explanations and refusal copy." },
+      "label": { "displayName": "Instrument Label", "purpose": "Controls, stations, and compact metadata." },
+      "technical": { "displayName": "Exact Technical Value", "purpose": "Literal addresses, endpoints, and versions only." }
+    },
+    "shadows": [
+      { "name": "bridge-light", "value": "0 14px 34px rgb(19 28 31 / 14%)", "purpose": "Ambient Meter Bridge separation in light mode." },
+      { "name": "bridge-dark", "value": "0 18px 44px rgb(0 0 0 / 34%)", "purpose": "Ambient Meter Bridge separation in dark mode." }
     ],
-    "mobile_viewports": [
-      "390x844",
-      "360x800"
+    "motion": [
+      { "name": "signal-reveal", "value": "420ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Reveal a newly verified route segment." },
+      { "name": "loading-spin", "value": "900ms linear infinite", "purpose": "Health loading only; reduced motion removes it." }
     ],
-    "mobile_transform": "Vertical connectors preserving the same verified-state semantics"
+    "breakpoints": [
+      { "name": "collapse-columns", "value": "820px" },
+      { "name": "vertical-route", "value": "560px" }
+    ],
+    "provenance": {
+      "documentMode": "scan",
+      "surfaceBrief": "apps/web/.impeccable/surfaces/apps-web.md",
+      "implementationSources": ["apps/web/index.html", "apps/web/src/styles.css", "apps/web/src/main.ts", "packages/api-client/src/browser-owner.ts", "apps/daemon/src/http.ts", "scripts/serve-web.mjs"],
+      "approvedComp": { "direction": "Signal Patchbay", "composition": "Meter Bridge", "image": ".impeccable/mocks/meter-bridge.png", "metadata": ".impeccable/mocks/meter-bridge.json", "approved": true },
+      "screenshots": ["docs/screenshots/web-f1/desktop-ready.png", "docs/screenshots/web-f1/desktop-unlocked.png", "docs/screenshots/web-f1/mobile-ready.png"]
+    },
+    "approval": {
+      "slice": "P0-WEB-F1",
+      "releaseReview": "PASS",
+      "securityReview": "PASS",
+      "findings": 0,
+      "inheritedF0CorrectionRounds": 1,
+      "ipv6Contract": "Browser origin is localhost while the web socket binds ::1; bracketed-literal transport is lower-layer evidence only.",
+      "principle": "unreviewed and undocumented is unfinished"
+    }
   },
-  "seed": "8566ec1a",
-  "approved": true,
-  "approved_reference": ".impeccable/mocks/meter-bridge.png",
-  "approved_reference_metadata": ".impeccable/mocks/meter-bridge.json",
-  "surface_brief": "apps/web/.impeccable/surfaces/apps-web.md",
-  "screenshots": {
-    "glob": "docs/screenshots/web-f0/*.jpg",
-    "list": [
-      "docs/screenshots/web-f0/1440x900-light-available.jpg",
-      "docs/screenshots/web-f0/1280x800-dark-available.jpg",
-      "docs/screenshots/web-f0/1280x800-high-contrast-available.jpg",
-      "docs/screenshots/web-f0/390x844-light-available.jpg",
-      "docs/screenshots/web-f0/390x844-reduced-transparency-available.jpg",
-      "docs/screenshots/web-f0/360x800-dark-reduced-motion-unreachable.jpg"
-    ]
-  },
-  "implementation_targets": [
-    "1440x900",
-    "1280x800",
-    "390x844",
-    "360x800",
-    "light",
-    "dark",
-    "high-contrast",
-    "reduced-transparency",
-    "reduced-motion"
+  "components": [
+    {
+      "name": "Signal Button",
+      "kind": "button",
+      "refersTo": "button-signal",
+      "description": "Retry or Unlock after its prerequisite is available.",
+      "html": "<button class=\"ds-signal-button\" type=\"button\">Retry health check</button>",
+      "css": ".ds-signal-button{min-height:44px;padding:0 18px;border:0;border-radius:0;background:var(--signal);color:var(--signal-ink);font:800 .85rem/1.5 'Avenir Next',Avenir,'Segoe UI',sans-serif}.ds-signal-button:hover{background:var(--signal-strong)}.ds-signal-button:focus-visible{outline:3px solid var(--focus);outline-offset:3px}"
+    },
+    {
+      "name": "Instrument Field",
+      "kind": "input",
+      "refersTo": "field-instrument",
+      "description": "Exact loopback address or memory-only owner bearer entry.",
+      "html": "<label class=\"ds-label\" for=\"ds-field\">Daemon address</label><input class=\"ds-field\" id=\"ds-field\" value=\"http://127.0.0.1:8787\">",
+      "css": ".ds-label{display:block;margin-bottom:7px;color:var(--instrument-muted);font-size:.76rem;font-weight:700}.ds-field{width:100%;min-height:44px;padding:0 13px;border:1px solid var(--graphite-line);border-radius:0;background:var(--graphite-raised);color:var(--instrument-text);font:.85rem ui-monospace,SFMono-Regular,Consolas,monospace}.ds-field:focus-visible{outline:3px solid var(--focus);outline-offset:3px}"
+    },
+    {
+      "name": "Owner Session Entry",
+      "kind": "custom",
+      "description": "Inline bearer ceremony with explicit Unlock and Lock; product workflows remain unavailable.",
+      "html": "<div class=\"ds-owner\"><input type=\"password\" autocomplete=\"off\" minlength=\"32\" maxlength=\"1024\"><button type=\"button\">Unlock session</button><button class=\"ds-lock\" type=\"button\">Lock</button><p role=\"status\">Product workflows stay unavailable.</p></div>",
+      "css": ".ds-owner{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:9px;padding:18px;border-top:1px solid var(--graphite-line);background:var(--graphite);color:var(--instrument-text)}.ds-owner input,.ds-owner button{min-height:44px;border-radius:0}.ds-owner input{padding:0 13px;border:1px solid var(--graphite-line);background:var(--graphite-raised);color:var(--instrument-text)}.ds-owner button{padding:0 18px;border:0;background:var(--signal);color:var(--signal-ink);font-weight:800}.ds-owner .ds-lock{border:1px solid var(--graphite-line);background:transparent;color:var(--instrument-text)}.ds-owner p{grid-column:1/-1;margin:0;color:var(--instrument-muted)}.ds-owner :focus-visible{outline:3px solid var(--focus);outline-offset:3px}"
+    },
+    {
+      "name": "Verified Route",
+      "kind": "custom",
+      "description": "Browser-to-daemon-to-vault path; only proved segments receive cobalt.",
+      "html": "<ol class=\"ds-route\"><li>Browser<strong>This page</strong></li><li class=\"ds-live\">Loopback daemon<strong>Responded</strong></li><li>Local vault<strong>Not verified</strong></li></ol>",
+      "css": ".ds-route{display:grid;grid-template-columns:repeat(3,1fr);margin:0;padding:34px 24px;list-style:none;background:var(--graphite-raised);color:var(--instrument-muted)}.ds-route li{text-align:center}.ds-route strong{display:block;margin-top:4px;color:var(--instrument-text)}.ds-route .ds-live strong{color:var(--signal)}"
+    },
+    {
+      "name": "Health Ledger",
+      "kind": "custom",
+      "description": "Divider-led verified health values with no card container.",
+      "html": "<dl class=\"ds-ledger\"><div><dt>Provider</dt><dd>none</dd></div><div><dt>Vault state</dt><dd>available</dd></div></dl>",
+      "css": ".ds-ledger{margin:0;border-top:2px solid var(--ink);color:var(--ink)}.ds-ledger div{display:grid;grid-template-columns:1fr 1.4fr;gap:24px;padding:17px 0;border-bottom:1px solid var(--line)}.ds-ledger dt{color:var(--muted);font-size:.84rem}.ds-ledger dd{margin:0;font-weight:700}"
+    }
   ],
-  "finish": {
-    "verdict": "PASS",
-    "review_rounds": 2,
-    "correction_rounds": 1,
-    "principle": "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md"
-  },
-  "corrected_issues": [
-    "Dark Retry control uses a contrast-safe signal foreground",
-    "The health ledger first row remains visible in both desktop first viewports",
-    "HTTP, oversized, and malformed health failures remain distinct; Fetch-hidden redirects use the honest combined no-response state",
-    "Mobile connectors illuminate only through verified route segments"
-  ],
-  "truth_boundary": {
-    "request": "GET /health",
-    "bounded": true,
-    "credential_free": true,
-    "credentials": false,
-    "cookies": false,
-    "csrf": false,
-    "owner_mutation": false,
-    "fake_data": false,
-    "owner_controls": "visibly locked",
-    "states": [
-      "loading",
-      "available",
-      "degraded health",
-      "vault unavailable",
-      "unreachable or Origin",
-      "timeout",
-      "HTTP",
-      "too-large",
-      "malformed",
-      "invalid",
-      "cancelled"
-    ]
-  },
-  "last-reviewed": "2026-08-31"
+  "narrative": {
+    "northStar": "Signal Patchbay",
+    "overview": "MEMORI makes local trust inspectable as one physical-feeling route, not a generic dashboard. P0-WEB-F1 extends the shipped Meter Bridge with an inline memory-only owner ceremony while product workflows remain unavailable.",
+    "keyCharacteristics": ["One inspectable route and divider-led ledgers instead of card grids.", "Cobalt means verified progress; amber means warning or refusal.", "Smoked material stays on the instrument.", "Owner authority is explicit, inline, and memory-only.", "Unreviewed and undocumented is unfinished."],
+    "rules": [
+      { "name": "The Evidence Light Rule", "body": "Cobalt may illuminate only proof supplied by the current bounded response.", "section": "colors" },
+      { "name": "The First-Viewport Ledger Rule", "body": "At desktop targets, the real ledger begins below the intact dominant bridge; owner ceremony never displaces it.", "section": "layout" },
+      { "name": "The Smoked Instrument Rule", "body": "Smoked treatment belongs only to the instrument.", "section": "elevation" },
+      { "name": "The No Card Wall Rule", "body": "Prefer rows, dividers, rails, ports, and bounded instruments.", "section": "shapes" }
+    ],
+    "dos": ["Do expose exact visible proof.", "Do keep GET /health credential-free.", "Do limit F1 owner UI to unlock, lock, and bounded status.", "Do preserve same-host, CSRF, lifecycle-lock, and one-shot semantics."],
+    "donts": ["Don't persist or render owner credentials.", "Don't invent data or unsupported product controls.", "Don't treat loopback HTTP as listener authenticity.", "Don't claim secure erasure or OS containment.", "Don't use card walls, decorative glass, cyberpunk chrome, or the comp as a raster background."]
+  }
 }

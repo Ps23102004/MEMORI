@@ -295,7 +295,7 @@ a:focus-visible,
 main {
   width: min(1240px, 92vw);
   margin: 0 auto;
-  padding: clamp(30px, 4vw, 52px) 0 80px;
+  padding: clamp(26px, 3vw, 38px) 0 80px;
 }
 
 .intro {
@@ -303,7 +303,7 @@ main {
   justify-content: space-between;
   align-items: end;
   gap: 28px;
-  margin-bottom: clamp(20px, 2.5vw, 32px);
+  margin-bottom: clamp(18px, 1.8vw, 20px);
 }
 
 .intro h1 {
@@ -345,10 +345,10 @@ main {
 
 .bridge-header {
   display: grid;
-  grid-template-columns: minmax(200px, 0.75fr) minmax(460px, 1.25fr);
+  grid-template-columns: minmax(200px, 0.55fr) minmax(520px, 1.45fr);
   gap: clamp(30px, 5vw, 80px);
   align-items: end;
-  padding: clamp(20px, 2.7vw, 34px);
+  padding: clamp(18px, 2.2vw, 26px);
   border-bottom: 1px solid var(--graphite-line);
 }
 
@@ -362,13 +362,26 @@ main {
 }
 
 .bridge-title p,
-.health-form p {
+.health-form p,
+.owner-form p {
   margin: 0;
   color: var(--instrument-muted);
   font-size: 0.86rem;
 }
 
-.health-form label {
+.bridge-controls {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.health-form,
+.owner-form {
+  min-width: 0;
+}
+
+.health-form label,
+.owner-form label {
   display: block;
   margin-bottom: 7px;
   color: var(--instrument-muted);
@@ -376,14 +389,17 @@ main {
   font-weight: 700;
 }
 
-.address-action {
+.address-action,
+.owner-entry {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) auto;
   margin-bottom: 8px;
 }
 
-.health-form input {
+.health-form input,
+.owner-form input {
   width: 100%;
+  min-width: 0;
   padding: 0 13px;
   border: 1px solid var(--graphite-line);
   border-right: 0;
@@ -394,12 +410,20 @@ main {
   font-size: 0.85rem;
 }
 
-.health-form button {
+.health-form code,
+.owner-form code {
+  color: var(--instrument-text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.health-form button,
+.owner-form button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 9px;
-  min-width: 188px;
+  min-width: 172px;
   padding: 0 18px;
   border: 0;
   border-radius: 0;
@@ -410,26 +434,103 @@ main {
   font-weight: 800;
 }
 
-.health-form button:hover:not(:disabled) {
+.health-form button:hover:not(:disabled),
+.owner-form button:hover:not(:disabled) {
   background: var(--signal-strong);
 }
 
-.health-form button:disabled {
+.health-form button:disabled,
+.owner-form button:disabled {
   cursor: wait;
   opacity: 0.7;
 }
 
-.health-form button svg {
+#owner-unlock:disabled {
+  cursor: not-allowed;
+}
+
+.owner-form[data-session-state="opening"] #owner-unlock:disabled {
+  cursor: wait;
+}
+
+.health-form button svg,
+.owner-form button svg {
   fill: none;
   stroke: currentColor;
   stroke-linecap: square;
   stroke-width: 2;
 }
 
+.owner-form {
+  padding-top: 12px;
+  border-top: 1px solid var(--graphite-line);
+}
+
+.owner-form-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: start;
+  margin-bottom: 8px;
+}
+
+.owner-form h3 {
+  margin: 0 0 3px;
+  color: var(--instrument-text);
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+}
+
+#owner-lock {
+  min-width: 72px;
+  border: 1px solid var(--graphite-line);
+  background: transparent;
+  color: var(--instrument-text);
+}
+
+#owner-lock:hover:not(:disabled) {
+  background: var(--graphite-line);
+}
+
+#owner-lock:disabled {
+  cursor: not-allowed;
+}
+
+.owner-form[data-session-state="unlocked"] {
+  border-top-color: var(--signal);
+}
+
+.owner-form[data-session-state="unlocked"] #owner-session-summary,
+.owner-form[data-session-state="ready"] #owner-session-summary {
+  color: var(--instrument-text);
+}
+
+.owner-form[data-session-state="credential-refused"] #owner-session-summary,
+.owner-form[data-session-state="authentication-rejected"]
+  #owner-session-summary,
+.owner-form[data-session-state="request-rejected"] #owner-session-summary,
+.owner-form[data-session-state="unreachable"] #owner-session-summary,
+.owner-form[data-session-state="timeout"] #owner-session-summary,
+.owner-form[data-session-state="too-large"] #owner-session-summary,
+.owner-form[data-session-state="malformed"] #owner-session-summary,
+.owner-form[data-session-state="unknown"] #owner-session-summary,
+.owner-form[data-session-state="unsafe-page"] #owner-session-summary,
+.owner-form[data-session-state="origin-mismatch"] #owner-session-summary,
+.owner-form[data-session-state="service-worker-controlled"]
+  #owner-session-summary,
+.owner-form[data-session-state="invalid-address"] #owner-session-summary,
+.owner-form[data-session-state="health-required"] #owner-session-summary {
+  color: var(--warning);
+}
+
+#owner-credential-hint {
+  margin-bottom: 6px;
+}
+
 .instrument {
   position: relative;
-  min-height: 184px;
-  padding: 28px clamp(24px, 5vw, 64px) 22px;
+  min-height: 168px;
+  padding: 22px clamp(24px, 5vw, 64px) 18px;
   background: var(--graphite-raised);
 }
 
@@ -540,8 +641,8 @@ main {
   grid-template-columns: auto 1fr;
   align-items: center;
   gap: 15px;
-  min-height: 72px;
-  padding: 18px clamp(24px, 4vw, 44px);
+  min-height: 64px;
+  padding: 12px clamp(24px, 4vw, 44px);
   border-top: 1px solid var(--graphite-line);
 }
 
@@ -615,7 +716,7 @@ body[data-health-state="cancelled"] .status-announcement {
   display: grid;
   grid-template-columns: minmax(220px, 0.65fr) minmax(0, 1.35fr);
   gap: clamp(32px, 7vw, 100px);
-  padding: clamp(34px, 6vw, 72px) 0;
+  padding: clamp(24px, 2.5vw, 32px) 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -805,16 +906,19 @@ footer p {
     padding: 24px 18px;
   }
 
-  .address-action {
+  .address-action,
+  .owner-entry {
     grid-template-columns: 1fr;
     gap: 9px;
   }
 
-  .health-form input {
+  .health-form input,
+  .owner-form input {
     border-right: 1px solid var(--graphite-line);
   }
 
-  .health-form button {
+  .health-form button,
+  .owner-entry button {
     width: 100%;
     min-height: 50px;
   }

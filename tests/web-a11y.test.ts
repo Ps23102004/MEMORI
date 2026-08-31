@@ -11,6 +11,10 @@ const css = readFileSync(
   "utf8",
 );
 const main = readFileSync(join(repositoryRoot, "apps/web/src/main.ts"), "utf8");
+const webServer = readFileSync(
+  join(repositoryRoot, "scripts/serve-web.mjs"),
+  "utf8",
+);
 
 describe(
   "web health shell: static accessibility and truth contracts",
@@ -49,10 +53,31 @@ describe(
       assert.ok(html.includes('<button id="retry" type="submit">'));
     });
 
+    it("keeps the owner bearer ceremony explicit, inline, and constrained", () => {
+      assert.ok(
+        /<div[\s\S]*?id="owner-form"[\s\S]*?class="owner-form"/.test(html),
+      );
+      assert.ok(
+        html.includes('<label for="owner-credential">Owner bearer</label>'),
+      );
+      assert.ok(html.includes('id="owner-credential"'));
+      assert.ok(html.includes('type="password"'));
+      assert.ok(html.includes('minlength="32"'));
+      assert.ok(html.includes('maxlength="1024"'));
+      assert.ok(html.includes('pattern="[!-~]{32,1024}"'));
+      assert.ok(html.includes('autocomplete="off"'));
+      assert.ok(html.includes("visible printable ASCII characters"));
+      assert.ok(html.includes('<button id="owner-unlock" type="button">'));
+      assert.ok(html.includes('<button id="owner-lock" type="button"'));
+      assert.ok(!html.includes('name="owner-credential"'));
+      assert.ok(!html.includes('id="owner-form" method='));
+      assert.ok(!html.includes("<dialog"));
+    });
+
     it("defines visible focus and minimum action target contracts", () => {
       assert.ok(css.includes(":focus-visible"));
       assert.ok(css.includes("outline: 3px solid var(--focus)"));
-      assert.ok(/button,\ninput,\nselect \{\n  min-height: 44px;/.test(css));
+      assert.ok(/button,\ninput,\nselect\s*\{\n\s*min-height: 44px;/.test(css));
       assert.ok(css.includes("min-height: 44px;"));
       assert.ok(css.includes(".skip-link:focus"));
     });
@@ -88,6 +113,104 @@ describe(
       assert.ok(html.includes("Retry health check"));
     });
 
+    it("models stable owner session states without exposing product actions", () => {
+      for (const state of [
+        '"locked"',
+        '"ready"',
+        '"health-required"',
+        '"opening"',
+        '"unlocked"',
+        '"invalid-address"',
+        '"unsafe-page"',
+        '"origin-mismatch"',
+        '"service-worker-controlled"',
+        '"credential-refused"',
+        '"authentication-rejected"',
+        '"request-rejected"',
+        '"unreachable"',
+        '"timeout"',
+        '"too-large"',
+        '"malformed"',
+        '"cancelled"',
+        '"unknown"',
+      ])
+        assert.ok(main.includes(state), `missing owner state ${state}`);
+      assert.ok(html.includes("Owner workflows stay locked"));
+      assert.ok(html.includes("Still unavailable"));
+      assert.ok(!html.includes(">Verify"));
+      assert.ok(!html.includes(">Rebuild"));
+      assert.ok(!html.includes("owner-verify"));
+      assert.ok(!html.includes("owner-rebuild"));
+    });
+
+    it("requires unchanged health verification before owner unlock", () => {
+      assert.ok(
+        main.includes("import {\\n  openBrowserOwnerSession,") ||
+          main.includes("openBrowserOwnerSession"),
+      );
+      assert.ok(main.includes("normalizeBrowserLoopbackBaseUrl"));
+      assert.ok(main.includes("let lastVerifiedHealthBase"));
+      assert.ok(
+        main.includes("const submittedBase = normalizeBrowserLoopbackBaseUrl"),
+      );
+      assert.ok(main.includes("lastVerifiedHealthBase = submittedBase"));
+      assert.ok(main.includes("if (lastVerifiedHealthBase !== base)"));
+      assert.ok(main.includes('renderOwnerState("health-required")'));
+      assert.ok(main.includes("fetchBrowserHealth(submittedAddress"));
+    });
+
+    it("passes page origin and actual service-worker controller state", () => {
+      assert.ok(main.includes("window.location.origin"));
+      assert.ok(main.includes("serviceWorkerControlled()"));
+      assert.ok(main.includes('"serviceWorker" in navigator'));
+      assert.ok(main.includes("navigator.serviceWorker.controller !== null"));
+      assert.ok(
+        main.includes("serviceWorkerControlled: serviceWorkerControlled()"),
+      );
+      assert.ok(
+        main.includes(
+          'navigator.serviceWorker.addEventListener("controllerchange"',
+        ),
+      );
+    });
+
+    it("ships the IPv6 listener through localhost without weakening CSP", () => {
+      assert.ok(
+        webServer.includes(
+          'const browserHost = host === "::1" ? "localhost" : host;',
+        ),
+      );
+      assert.ok(
+        webServer.includes(
+          "connect-src 'self' http://127.0.0.1:* http://localhost:*",
+        ),
+      );
+      assert.ok(!webServer.includes("http://[::1]"));
+      assert.ok(!/connect-src[^;]*\shttp:(?:\s|;)/.test(webServer));
+      assert.ok(main.includes('window.location.hostname === "localhost"'));
+      assert.ok(main.includes('address.value = "http://localhost:8787"'));
+    });
+
+    it("locks and aborts owner authority on explicit and lifecycle exits", () => {
+      assert.ok(main.includes('ownerLock.addEventListener("click"'));
+      assert.ok(main.includes('address.addEventListener("input"'));
+      assert.ok(main.includes('window.addEventListener("pagehide"'));
+      assert.ok(main.includes('window.addEventListener("pageshow"'));
+      assert.ok(main.includes("event.persisted"));
+      assert.ok(main.includes('addEventListener("controllerchange"'));
+      assert.ok(main.includes("activeOwnerRequest?.abort()"));
+      assert.ok(main.includes("session?.close()"));
+      assert.ok(main.includes("session.onClose"));
+      assert.ok(main.includes("if (activeOwnerRequest !== request)"));
+      assert.ok(main.includes("if (result.ok) result.value.session.close()"));
+      const lockStart = main.indexOf("function lockOwnerSession(");
+      const lockEnd = main.indexOf("function renderState(", lockStart);
+      assert.ok(lockStart >= 0 && lockEnd > lockStart);
+      assert.ok(
+        main.slice(lockStart, lockEnd).includes('ownerCredential.value = "";'),
+      );
+    });
+
     it("preserves the finish-review corrections", () => {
       for (const copy of [
         "Health request rejected",
@@ -109,23 +232,36 @@ describe(
       assert.ok(main.includes("its overall health flag is false"));
     });
 
-    it("stores presentation preferences only and keeps owner authority absent", () => {
+    it("stores presentation preferences only and keeps owner bearer private", () => {
       assert.ok(main.includes('const APPEARANCE_KEY = "memori.appearance.v1"'));
       assert.ok(main.includes("localStorage.setItem(APPEARANCE_KEY"));
+      assert.ok(main.includes("const credential = ownerCredential.value"));
+      assert.ok(main.includes('ownerCredential.value = "";'));
+      assert.ok(main.includes("openBrowserOwnerSession(base, credential"));
+      assert.ok(main.includes('ownerUnlock.addEventListener("click"'));
+      assert.ok(main.includes('ownerCredential.addEventListener("keydown"'));
+      assert.ok(main.includes('if (event.key !== "Enter") return;'));
       for (const forbidden of [
         "Authorization",
-        "Bearer",
         "csrf",
         "ownerCreate",
-        "ownerStatus",
+        ".verify(",
+        "ownerRebuild",
+        "sessionStorage",
+        "indexedDB",
+        "caches.",
         "document.cookie",
       ])
         assert.ok(
           !main.includes(forbidden),
           `unexpected authority surface: ${forbidden}`,
         );
-      assert.ok(html.includes("Owner workflows stay locked"));
-      assert.ok(html.includes("This slice requests no owner credential"));
+      assert.ok(!main.includes('localStorage.setItem("owner'));
+      assert.ok(!main.includes("ownerCredential.textContent"));
+      assert.ok(/never\s+rendered/.test(html));
+      assert.ok(
+        /held\s+only\s+inside\s+the\s+private\s+browser\s+session/.test(html),
+      );
     });
 
     it("uses authored interface geometry and never ships the raster comp", () => {

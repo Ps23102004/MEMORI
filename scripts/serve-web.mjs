@@ -41,8 +41,11 @@ const assets = new Map([
   ["/assets/index.js", ["assets/index.js", "text/javascript; charset=utf-8"]],
   ["/assets/index.css", ["assets/index.css", "text/css; charset=utf-8"]],
 ]);
-const displayHost = host === "::1" ? "[::1]" : host;
-const expectedHost = `${displayHost}:${port}`;
+// Chromium rejects bracketed IPv6 literals in connect-src. When the listener
+// is explicitly bound to ::1, expose it through localhost so the browser can
+// keep a strict host-scoped CSP while the socket route remains IPv6.
+const browserHost = host === "::1" ? "localhost" : host;
+const expectedHost = `${browserHost}:${port}`;
 
 const server = createServer((request, response) => {
   const fail = (status) => {
@@ -76,7 +79,7 @@ const server = createServer((request, response) => {
     "content-length": String(body.byteLength),
     "content-security-policy":
       "default-src 'none'; script-src 'self'; style-src 'self'; " +
-      "img-src 'self' data:; connect-src http://127.0.0.1:* http://localhost:* http://[::1]:*; " +
+      "img-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; " +
       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "content-type": contentType,
     "cross-origin-opener-policy": "same-origin",

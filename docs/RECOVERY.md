@@ -50,10 +50,12 @@
 
 ## Not implemented or not proven
 
-- The shipped web F0 surface can diagnose only credential-free daemon/vault
-  health and retry the bounded request. It performs no recovery mutation and
-  exposes no owner credential. Browser backup/restore controls remain
-  unimplemented.
+- The shipped web F1 surface diagnoses credential-free daemon/vault health and
+  adds inline memory-only owner Unlock/Lock/status. Internal verify proves the
+  fresh-CSRF protected transport only. It exposes no rebuild, backup, restore,
+  review, or other recovery mutation; browser backup/restore controls remain
+  unimplemented. Lock and lifecycle events abort and drop the JavaScript bearer
+  reference but do not rotate, scrub, or securely erase it.
 
 - P0-4D exposes owner-only backup create/status and isolated restore
   preview/commit/recover/status through bounded loopback HTTP, API-client, and

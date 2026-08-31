@@ -49,6 +49,7 @@ interface Response {
 }
 
 const LOCAL_ORIGIN = "http://localhost:3210";
+const ALT_LOCAL_ORIGIN = "http://127.0.0.1:3211";
 const SECRET = "HTTP_FIXTURE_SECRET_7d7c9a";
 
 async function fixture(options: CreateDaemonOptions = {}): Promise<Fixture> {
@@ -800,6 +801,7 @@ describe(
             LOCAL_ORIGIN,
           );
           assert.eq(health.headers["access-control-allow-credentials"], "true");
+          assert.eq(health.headers["cache-control"], "no-store");
           assert.ok(health.headers["access-control-allow-origin"] !== "*");
 
           const preflight = await request(
@@ -817,6 +819,15 @@ describe(
           assert.eq(
             preflight.headers["access-control-allow-origin"],
             LOCAL_ORIGIN,
+          );
+          assert.eq(preflight.headers["cache-control"], "no-store");
+          assert.eq(
+            (
+              await request(denied.daemon, "GET", "/health", {
+                origin: LOCAL_ORIGIN,
+              })
+            ).headers["cache-control"],
+            "no-store",
           );
 
           const adapterOwner = await request(
@@ -845,10 +856,10 @@ describe(
     );
 
     it(
-      "issues bounded owner-only CSRF tokens and consumes each token once",
+      "binds bounded owner-only CSRF tokens and consumes each token once",
       async () => {
         const f = await fixture({
-          allowedOrigins: [LOCAL_ORIGIN],
+          allowedOrigins: [LOCAL_ORIGIN, ALT_LOCAL_ORIGIN],
           maxCsrfTokens: 2,
         });
         try {
@@ -860,6 +871,7 @@ describe(
           });
           assert.eq(missing.status, 401);
           assert.eq(invalid.status, 401);
+          assert.eq(missing.headers["cache-control"], "no-store");
           assert.eq(missing.body, invalid.body);
           assert.eq(missing.headers, invalid.headers);
           assert.eq(
@@ -897,9 +909,18 @@ describe(
             ...auth(f.ownerToken),
           });
           const token = String(jsonBody(issued).csrfToken);
-          const cookie = issued.headers["set-cookie"]?.[0]?.split(";")[0] ?? "";
+          const setCookie = issued.headers["set-cookie"]?.[0] ?? "";
+          const cookie = setCookie.split(";")[0] ?? "";
           assert.ok(/^[0-9a-f]{64}$/.test(token));
+          assert.ok(/^memoriCsrf_[0-9a-f]{32}=/.test(cookie));
           assert.ok(cookie.endsWith(token));
+          assert.ok(setCookie.includes("; Max-Age=300"));
+          assert.ok(setCookie.includes("; Path=/v1/"));
+          assert.ok(setCookie.includes("; HttpOnly"));
+          assert.ok(setCookie.includes("; SameSite=Strict"));
+          assert.ok(!/;\s*Domain=/i.test(setCookie));
+          assert.ok(!/;\s*Secure(?:;|$)/i.test(setCookie));
+          assert.eq(issued.headers["cache-control"], "no-store");
           assert.eq(
             (
               await request(
@@ -917,6 +938,59 @@ describe(
             ).status,
             403,
           );
+          const boundHeaders = {
+            ...auth(f.ownerToken),
+            cookie,
+            "x-csrf-token": token,
+          };
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "POST",
+                "/v1/rebuild",
+                { ...boundHeaders, origin: ALT_LOCAL_ORIGIN },
+                "{}",
+              )
+            ).status,
+            403,
+          );
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "POST",
+                "/v1/rebuild",
+                {
+                  ...boundHeaders,
+                  origin: LOCAL_ORIGIN,
+                  cookie: `${cookie}; ${cookie}`,
+                },
+                "{}",
+              )
+            ).status,
+            403,
+          );
+          const replacementOwnerToken = generateToken();
+          writeTokenFile(f.root, "owner", replacementOwnerToken);
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "POST",
+                "/v1/rebuild",
+                {
+                  ...origin,
+                  ...auth(replacementOwnerToken),
+                  cookie,
+                  "x-csrf-token": token,
+                },
+                "{}",
+              )
+            ).status,
+            403,
+          );
+          writeTokenFile(f.root, "owner", f.ownerToken);
           const csrfHeaders = {
             ...origin,
             ...auth(f.ownerToken),
@@ -929,12 +1003,49 @@ describe(
             200,
           );
           assert.eq(
+            (
+              await request(f.daemon, "GET", "/status", {
+                ...origin,
+                ...auth(f.ownerToken),
+              })
+            ).headers["cache-control"],
+            "no-store",
+          );
+          assert.eq(
             (await request(f.daemon, "POST", "/v1/rebuild", csrfHeaders, "{}"))
               .status,
             403,
           );
         } finally {
           await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "uses a cryptorandom CSRF cookie name for each daemon instance",
+      async () => {
+        const first = await fixture({ allowedOrigins: [LOCAL_ORIGIN] });
+        const second = await fixture({ allowedOrigins: [LOCAL_ORIGIN] });
+        try {
+          const issue = async (f: Fixture): Promise<string> => {
+            const response = await request(f.daemon, "GET", "/v1/csrf", {
+              origin: LOCAL_ORIGIN,
+              ...auth(f.ownerToken),
+            });
+            assert.eq(response.status, 200);
+            const cookie = response.headers["set-cookie"]?.[0] ?? "";
+            const name = cookie.slice(0, cookie.indexOf("="));
+            assert.ok(/^memoriCsrf_[0-9a-f]{32}$/.test(name));
+            return name;
+          };
+          assert.ok((await issue(first)) !== (await issue(second)));
+        } finally {
+          await cleanupAll(
+            () => first.close(),
+            () => second.close(),
+          );
         }
       },
       ["integration", "security"],
@@ -955,6 +1066,9 @@ describe(
           });
           const token = String(jsonBody(issued).csrfToken);
           const cookie = issued.headers["set-cookie"]?.[0]?.split(";")[0] ?? "";
+          assert.ok(
+            (issued.headers["set-cookie"]?.[0] ?? "").includes("; Max-Age=1"),
+          );
           await delay(150);
           const expired = await request(
             f.daemon,

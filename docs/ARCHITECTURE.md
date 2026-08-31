@@ -9,7 +9,8 @@ MCP SDK server ── credential-backed HTTP ├──► daemon ──► canon
   ▲                                      │                  │
   └── official SDK stdio client          │                  ├── records/audit/policy
                                          │                  └── bounded handoff loader
-web health client ── credential-free GET /health ─┘
+web health client ── credential-free GET /health ─┤
+web owner session ── bearer status + protected verify proof ─┘
 ```
 
 - The **daemon** is the storage, policy, authorization-time, audit, and mutation
@@ -25,10 +26,11 @@ web health client ── credential-free GET /health ─┘
   assistant setup/config, safe daemon startup, and the bounded assistant operations.
   Generated generic and Qwen Code descriptors point to the built MCP entry when the
   CLI itself is built and never embed token content.
-- The **web F0** app is a static browser bundle and exact-loopback server. Its
-  browser-only client can call only credential-free `GET /health`; it sends no
-  bearer, cookie, CSRF token, body, or owner mutation. Owner workflows remain
-  visibly locked until a separate credential ceremony is reviewed.
+- The **web F1** app is a static browser bundle and exact-loopback server. Health
+  remains a credential-free `GET /health`. A separate browser-only owner client
+  supports inline memory-only Unlock/Lock and bounded `/status`; its internal
+  `/v1/verify` POST exists only to prove protected transport. No product workflow
+  or owner mutation is exposed.
 
 ## Browser health boundary
 
@@ -40,6 +42,25 @@ records. Timeout and caller cancellation cover both headers and body streaming.
 The daemon still requires the browser's exact configured Origin before returning
 health. An opaque fetch failure is reported honestly as unreachable or Origin not
 configured; the UI does not infer that the daemon is offline.
+
+## Browser owner-session boundary
+
+Owner admission requires valid health for the unchanged normalized daemon base,
+an exact HTTP loopback page origin, the same textual hostname on page and daemon,
+and no controlling service worker. The bearer field accepts 32–1024 visible
+printable ASCII characters, clears on submit, and passes the value into one
+private session object; it is never persisted, rendered, logged, or copied into
+page state. Owner requests are bounded, no-store, no-referrer, redirect-error,
+credentialed CORS calls. Authentication rejection hard-locks. Address edits,
+explicit Lock, idle close, `pagehide`, BFCache restore, and service-worker
+controller change abort work and drop the session's JavaScript bearer reference.
+
+The daemon gives every instance a random CSRF cookie name and issues random
+32-byte tokens. Cookies are `HttpOnly`, `SameSite=Strict`, `Path=/v1/`, and
+TTL-bounded; server state binds token digest, exact Origin, credential digest,
+and expiry in a bounded store. Cookie/header duplication, mismatch, replay,
+expiry, and eviction reject. The browser serializes verify, gets fresh CSRF
+immediately before each POST, and never retries an ambiguous dispatched request.
 
 ## Data and authorization
 
@@ -126,7 +147,9 @@ Each build compiles before replacing only the four known `dist` directories,
 rejects repository paths in output, applies executable modes only to Node entry
 artifacts, and prints a sorted byte count and SHA-256 list. The web server exposes
 only the three fixed files, validates its exact Host, binds only loopback, and
-sets a restrictive CSP and no-store/security headers.
+sets a restrictive CSP and no-store/security headers. For an IPv6 listener, the
+socket binds `::1` but the browser uses `localhost`: Chromium rejects bracketed
+IPv6 CSP sources. Direct `http://[::1]` transport is lower-layer evidence only.
 
 The CLI keeps its optional daemon-start import as an explicit workspace package
 boundary so that the daemon resolves its sibling worker from the daemon `dist`
@@ -146,8 +169,13 @@ port release, and child/worker cleanup.
   partial hash contract; no automatic legacy migration exists yet.
 - Complete deletion propagation through cache/vector/durable FTS, a web backup
   and restore workflow, `.mem` archive conformance, Review Inbox lifecycle,
-  owner/review UI, automated axe/Playwright coverage, Ollama integration, and
-  packaging as a desktop application remain future work. A truthful read-only
-  browser health surface, strict local `.mbak` publication, isolated
-  absent-destination restore, and owner HTTP/API-client/CLI workflows exist.
+  owner read/review product UI, durable automated axe/Playwright coverage,
+  Ollama integration, and packaging as a desktop application remain future work.
+  Truthful browser health plus memory-only owner session admission, strict local
+  `.mbak` publication, isolated absent-destination restore, and owner
+  HTTP/API-client/CLI workflows exist.
+- Plain HTTP provides no listener authenticity; a hostile local process can
+  spoof a port or receive a bearer. Same-origin XSS, extensions, and DevTools can
+  observe or use the bearer. Session close aborts and drops the JavaScript
+  reference but does not rotate, scrub, or securely erase it.
 - MEMORI is an application authorization boundary, not an operating-system sandbox.

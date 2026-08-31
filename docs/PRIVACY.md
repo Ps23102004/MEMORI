@@ -24,12 +24,23 @@ Optional Ollama support and a browser Privacy Center are design intentions, not
 implemented Phase 5A features. No claim is made about data handling by future model,
 browser, plugin, or third-party integrations.
 
-P0-WEB-F0 ships only a credential-free local health view. Its request omits
-credentials and cookies and contains no owner token, CSRF value, body, memory
-content, or mutation. Only an exact configured loopback Origin can read the
-bounded health record. Presentation preferences may be stored locally; the
-daemon address is not persisted as a connection claim. Browser owner authority
-and the Privacy Center remain unimplemented.
+P0-WEB-F1 keeps health credential-free and adds only inline owner Unlock/Lock
+plus bounded owner status. The bearer field clears on submit and the bearer is
+held only by one private in-memory session; it is not placed in a URL, build
+input, storage, service worker, log, telemetry, rendered status, or page state.
+Presentation preferences alone may use local storage. The daemon address is not
+persisted as a connection claim. Product workflows and the Privacy Center remain
+unimplemented.
+
+Owner browser calls require the same textual HTTP loopback host as the page,
+use no-store/no-referrer/redirect-error bounded fetches, and send cookies only
+through browser credential mode. Every protected verify POST obtains fresh
+single-use CSRF state immediately before dispatch. Explicit Lock,
+authentication rejection, address change, idle close, `pagehide`, BFCache
+restoration, and service-worker controller change abort and drop the JavaScript
+bearer reference. This is not secure erasure or rotation. Shipped IPv6 uses a
+`localhost` browser origin over an `::1` listener because Chromium rejects
+bracketed IPv6 CSP sources.
 
 ## Logs and errors
 
@@ -68,3 +79,9 @@ publication, and restore serialization is in-process only; multiple daemons are
 not a supported concurrent-writer configuration. Old external backups, physical
 flash erasure, user-managed copies, and deletion from third-party logs are outside
 MEMORI's control.
+
+Plain loopback HTTP provides no listener authenticity. A hostile local process
+may spoof a port and receive a bearer; same-origin XSS, extensions, and DevTools
+can observe or use it. A hostile same-user or operating-system process is outside
+the application boundary. MEMORI is not an OS sandbox, and session close makes no
+memory-scrubbing or secure-erasure claim.

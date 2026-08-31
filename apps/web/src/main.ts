@@ -1,9 +1,16 @@
 import { BRAND } from "@memori/brand";
 import {
   fetchBrowserHealth,
+  normalizeBrowserLoopbackBaseUrl,
   type BrowserHealth,
   type BrowserHealthErrorCode,
 } from "@memori/api-client/browser";
+import {
+  openBrowserOwnerSession,
+  type BrowserOwnerErrorCode,
+  type BrowserOwnerSession,
+  type BrowserOwnerStatus,
+} from "@memori/api-client/browser-owner";
 
 import { classifyHealthRecord } from "./health-state.js";
 
@@ -19,6 +26,26 @@ type HealthViewState =
   | "malformed"
   | "invalid-address"
   | "cancelled";
+
+type OwnerSessionState =
+  | "locked"
+  | "ready"
+  | "health-required"
+  | "opening"
+  | "unlocked"
+  | "invalid-address"
+  | "unsafe-page"
+  | "origin-mismatch"
+  | "service-worker-controlled"
+  | "credential-refused"
+  | "authentication-rejected"
+  | "request-rejected"
+  | "unreachable"
+  | "timeout"
+  | "too-large"
+  | "malformed"
+  | "cancelled"
+  | "unknown";
 
 interface AppearancePreferences {
   theme: "system" | "light" | "dark";
@@ -54,6 +81,13 @@ const providerValue = required<HTMLElement>("#provider-value");
 const vaultValue = required<HTMLElement>("#vault-value");
 const versionValue = required<HTMLElement>("#version-value");
 const loopbackValue = required<HTMLElement>("#loopback-value");
+const ownerForm = required<HTMLElement>("#owner-form");
+const ownerCredential = required<HTMLInputElement>("#owner-credential");
+const ownerUnlock = required<HTMLButtonElement>("#owner-unlock");
+const ownerLock = required<HTMLButtonElement>("#owner-lock");
+const ownerSessionSummary = required<HTMLElement>("#owner-session-summary");
+const ownerSessionStatus = required<HTMLElement>("#owner-session-status");
+const ownerWorkflowSession = required<HTMLElement>("#owner-workflow-session");
 
 const theme = required<HTMLSelectElement>("#theme");
 const highContrast = required<HTMLInputElement>("#high-contrast");
@@ -61,6 +95,10 @@ const reducedTransparency = required<HTMLInputElement>("#reduced-transparency");
 const reducedMotion = required<HTMLInputElement>("#reduced-motion");
 
 let activeRequest: AbortController | undefined;
+let activeOwnerRequest: AbortController | undefined;
+let ownerSession: BrowserOwnerSession | undefined;
+let ownerSessionCloseUnsubscribe: (() => void) | undefined;
+let lastVerifiedHealthBase: string | undefined;
 
 function resetLedger(): void {
   providerValue.textContent = "Not verified";
@@ -74,6 +112,202 @@ function writeHealth(health: BrowserHealth): void {
   vaultValue.textContent = health.vaultState;
   versionValue.textContent = health.version;
   loopbackValue.textContent = health.loopback ? "Confirmed" : "Not verified";
+}
+
+function serviceWorkerControlled(): boolean {
+  return (
+    "serviceWorker" in navigator && navigator.serviceWorker.controller !== null
+  );
+}
+
+function ownerStateFromError(code: BrowserOwnerErrorCode): OwnerSessionState {
+  if (code === "invalid_base_url" || code === "invalid_options")
+    return "invalid-address";
+  if (code === "unsafe_page_context") return "unsafe-page";
+  if (code === "cross_site_base_url") return "origin-mismatch";
+  if (code === "service_worker_controlled") return "service-worker-controlled";
+  if (code === "invalid_credential") return "credential-refused";
+  if (code === "authentication_rejected") return "authentication-rejected";
+  if (code === "request_rejected" || code === "http_error")
+    return "request-rejected";
+  if (code === "timeout") return "timeout";
+  if (code === "aborted" || code === "session_closed") return "cancelled";
+  if (code === "response_too_large") return "too-large";
+  if (code === "malformed_response") return "malformed";
+  if (code === "unreachable_or_origin_not_configured") return "unreachable";
+  return "unknown";
+}
+
+function ownerSessionCopy(
+  state: OwnerSessionState,
+  status?: BrowserOwnerStatus,
+): { title: string; detail: string; workflow: string } {
+  switch (state) {
+    case "ready":
+      return {
+        title: "Owner entry ready",
+        detail:
+          "A valid health response verified this exact daemon address. Enter the owner bearer inline to open a private session.",
+        workflow: "Ready for entry",
+      };
+    case "health-required":
+      return {
+        title: "Health check required",
+        detail:
+          "Run a valid credential-free health check for this exact daemon address before owner entry.",
+        workflow: "Health required",
+      };
+    case "opening":
+      return {
+        title: "Opening owner session",
+        detail:
+          "The bearer input has been cleared. MEMORI is checking owner status without storing or rendering the credential.",
+        workflow: "Opening",
+      };
+    case "unlocked":
+      return {
+        title: "Owner session unlocked",
+        detail:
+          status?.vault.available === false
+            ? "The daemon accepted the owner credential, but the owner status says the vault is unavailable. Product workflows stay unavailable here."
+            : "The daemon accepted the owner credential for this route. Product workflows stay unavailable in this web slice.",
+        workflow: "Unlocked; workflows unavailable",
+      };
+    case "invalid-address":
+      return {
+        title: "Exact loopback required",
+        detail:
+          "Owner entry requires the same exact HTTP loopback daemon address that health can verify.",
+        workflow: "Address refused",
+      };
+    case "unsafe-page":
+      return {
+        title: "Page origin refused",
+        detail:
+          "Owner entry requires this page to be served from an exact local HTTP loopback origin.",
+        workflow: "Origin refused",
+      };
+    case "origin-mismatch":
+      return {
+        title: "Origin mismatch",
+        detail:
+          "Owner entry requires the page origin and daemon address to use the same loopback host.",
+        workflow: "Origin mismatch",
+      };
+    case "service-worker-controlled":
+      return {
+        title: "Service worker control refused",
+        detail:
+          "Owner entry is blocked while a service worker controls this page. The session is locked.",
+        workflow: "Service worker blocked",
+      };
+    case "credential-refused":
+      return {
+        title: "Bearer format refused",
+        detail:
+          "Enter 32 to 1024 visible printable ASCII characters. The field was cleared.",
+        workflow: "Credential refused",
+      };
+    case "authentication-rejected":
+      return {
+        title: "Owner credential rejected",
+        detail:
+          "The daemon did not accept the owner credential. The private session is locked.",
+        workflow: "Rejected",
+      };
+    case "request-rejected":
+      return {
+        title: "Owner request rejected",
+        detail:
+          "The daemon rejected the owner status request. No product workflow was exposed.",
+        workflow: "Rejected",
+      };
+    case "unreachable":
+      return {
+        title: "No owner response",
+        detail:
+          "The daemon may be unreachable, this origin may not be configured, or the browser refused to expose a response.",
+        workflow: "No response",
+      };
+    case "timeout":
+      return {
+        title: "Owner request timed out",
+        detail:
+          "The owner status request exceeded the time limit. The session remains locked.",
+        workflow: "Timed out",
+      };
+    case "too-large":
+      return {
+        title: "Owner response too large",
+        detail:
+          "The owner status response exceeded the safe size limit and was refused.",
+        workflow: "Too large",
+      };
+    case "malformed":
+      return {
+        title: "Owner response refused",
+        detail:
+          "The daemon did not return the exact owner status record this ceremony requires.",
+        workflow: "Malformed",
+      };
+    case "cancelled":
+      return {
+        title: "Owner session locked",
+        detail:
+          "The owner ceremony was cancelled and any private session was closed.",
+        workflow: "Locked",
+      };
+    case "unknown":
+      return {
+        title: "Owner outcome unknown",
+        detail:
+          "A protected owner request could not be confirmed. MEMORI did not retry it.",
+        workflow: "Unknown",
+      };
+    case "locked":
+    default:
+      return {
+        title: "Owner session locked",
+        detail:
+          "Health remains credential-free. Owner entry is inline, memory-only, and exposes no product action controls.",
+        workflow: "Locked",
+      };
+  }
+}
+
+function renderOwnerState(
+  state: OwnerSessionState,
+  status?: BrowserOwnerStatus,
+): void {
+  const copy = ownerSessionCopy(state, status);
+  ownerForm.dataset.sessionState = state;
+  ownerSessionSummary.textContent = copy.title;
+  ownerSessionStatus.textContent = copy.detail;
+  ownerWorkflowSession.textContent = copy.workflow;
+
+  const opening = state === "opening";
+  const unlocked = state === "unlocked";
+  ownerCredential.disabled = opening || unlocked;
+  ownerUnlock.disabled = opening || unlocked;
+  ownerUnlock.setAttribute("aria-busy", String(opening));
+  ownerLock.disabled =
+    ownerSession === undefined && activeOwnerRequest === undefined;
+}
+
+function clearOwnerCloseListener(): void {
+  ownerSessionCloseUnsubscribe?.();
+  ownerSessionCloseUnsubscribe = undefined;
+}
+
+function lockOwnerSession(state: OwnerSessionState = "locked"): void {
+  ownerCredential.value = "";
+  activeOwnerRequest?.abort();
+  activeOwnerRequest = undefined;
+  const session = ownerSession;
+  ownerSession = undefined;
+  clearOwnerCloseListener();
+  session?.close();
+  renderOwnerState(state);
 }
 
 function renderState(
@@ -163,7 +397,7 @@ function renderState(
     case "invalid-address":
       statusTitle.textContent = "Loopback address required";
       statusDetail.textContent =
-        "Use exact HTTP loopback with an explicit port, such as 127.0.0.1, localhost, or [::1].";
+        "Use exact HTTP loopback with an explicit port. Match this page's hostname before owner entry.";
       break;
     case "cancelled":
       statusTitle.textContent = "Health check cancelled";
@@ -179,16 +413,22 @@ async function checkHealth(): Promise<void> {
   activeRequest?.abort();
   const request = new AbortController();
   activeRequest = request;
+  const submittedAddress = address.value;
+  const submittedBase = normalizeBrowserLoopbackBaseUrl(submittedAddress);
+  lastVerifiedHealthBase = undefined;
   renderState("loading");
 
-  const result = await fetchBrowserHealth(address.value, {
+  const result = await fetchBrowserHealth(submittedAddress, {
     signal: request.signal,
   });
   if (activeRequest !== request) return;
   activeRequest = undefined;
 
   if (result.ok) {
+    lastVerifiedHealthBase = submittedBase;
     renderState(classifyHealthRecord(result.health), result.health);
+    if (ownerSession === undefined && activeOwnerRequest === undefined)
+      renderOwnerState("ready");
     return;
   }
 
@@ -214,6 +454,62 @@ async function checkHealth(): Promise<void> {
   } else {
     renderState("malformed", undefined, code);
   }
+  if (ownerSession === undefined && activeOwnerRequest === undefined)
+    renderOwnerState("health-required");
+}
+
+async function openOwnerSession(): Promise<void> {
+  const credential = ownerCredential.value;
+  ownerCredential.value = "";
+
+  const base = normalizeBrowserLoopbackBaseUrl(address.value);
+  if (base === undefined) {
+    renderOwnerState("invalid-address");
+    address.focus();
+    return;
+  }
+  if (lastVerifiedHealthBase !== base) {
+    renderOwnerState("health-required");
+    retry.focus();
+    return;
+  }
+
+  activeOwnerRequest?.abort();
+  ownerSession?.close();
+  clearOwnerCloseListener();
+  ownerSession = undefined;
+
+  const request = new AbortController();
+  activeOwnerRequest = request;
+  renderOwnerState("opening");
+
+  const result = await openBrowserOwnerSession(base, credential, {
+    pageOrigin: window.location.origin,
+    serviceWorkerControlled: serviceWorkerControlled(),
+    signal: request.signal,
+  });
+  if (activeOwnerRequest !== request) {
+    if (result.ok) result.value.session.close();
+    return;
+  }
+  activeOwnerRequest = undefined;
+
+  if (!result.ok) {
+    renderOwnerState(ownerStateFromError(result.error.code));
+    ownerCredential.focus();
+    return;
+  }
+
+  const session = result.value.session;
+  ownerSession = session;
+  ownerSessionCloseUnsubscribe = session.onClose(() => {
+    if (ownerSession !== session) return;
+    ownerSession = undefined;
+    ownerSessionCloseUnsubscribe = undefined;
+    renderOwnerState("locked");
+  });
+  renderOwnerState("unlocked", result.value.status);
+  ownerLock.focus({ preventScroll: true });
 }
 
 function validAppearance(value: unknown): value is AppearancePreferences {
@@ -281,6 +577,36 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   void checkHealth();
 });
+ownerUnlock.addEventListener("click", () => {
+  void openOwnerSession();
+});
+ownerCredential.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  void openOwnerSession();
+});
+ownerLock.addEventListener("click", () => {
+  lockOwnerSession("locked");
+  ownerCredential.focus();
+});
+address.addEventListener("input", () => {
+  activeRequest?.abort();
+  activeRequest = undefined;
+  lastVerifiedHealthBase = undefined;
+  lockOwnerSession("health-required");
+  renderState("cancelled");
+});
+window.addEventListener("pagehide", () => {
+  lockOwnerSession("locked");
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) lockOwnerSession("locked");
+});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    lockOwnerSession("service-worker-controlled");
+  });
+}
 for (const control of [
   theme,
   highContrast,
@@ -291,4 +617,11 @@ for (const control of [
 }
 
 applyAppearance(readAppearance());
+if (
+  window.location.protocol === "http:" &&
+  window.location.hostname === "localhost"
+) {
+  address.value = "http://localhost:8787";
+}
+renderOwnerState("locked");
 void checkHealth();
