@@ -1,12 +1,14 @@
 # MEMORI — Backup and Restore Status
 
-## P0-4B strict local backup publication / dual independent review PASS
+## P0-4C isolated restore transaction / dual independent review PASS
 
 P0-4A defines the bounded canonical authority object and fixed regular-file
 bytes. P0-4B adds a strict non-mutating live-vault loader, descriptor-bound
 private backup-directory creation and migration, an in-process Authority
-snapshot barrier, and exclusive local `.mbak` publication. It still does not
-mutate a restore destination or expose an HTTP, CLI, web, or MCP operation.
+snapshot barrier, and exclusive local `.mbak` publication. P0-4C adds isolated
+restore only into an absent destination, durable roll-forward recovery, and a
+strict byte-identical post-restore check. No HTTP, API-client, CLI, web, or MCP
+backup/restore operation exists yet.
 
 ### Included authority
 
@@ -96,15 +98,49 @@ coordinated.
   source revision, byte length, and file hash—never an absolute path or memory
   content.
 
+### Isolated restore and durable recovery
+
+- Restore accepts one exact single-link `0600` regular `.mbak` from an existing
+  current-UID `0700` directory, reads at most 64 MiB without following links,
+  binds device/inode/size/mtime/ctime through the read, and requires exact
+  canonical reserialization. The caller supplies the expected vault ID.
+- The destination must be an absent safe leaf under an existing private `0700`
+  parent. A deterministic sibling transaction directory stages the exact backup,
+  canonical output bytes, and a self-hashed intent bound to the parent, stage,
+  destination, vault, backup hash/length, directory plan, and every output
+  hash/length. Each newly created directory and its modified parent are fsynced.
+- The durable intent is the point of no return. Before it, synchronous failure
+  may remove only the exact stage inode created by that call; unjournaled or
+  ambiguous deterministic slots are preserved. After it, recovery independently
+  reloads the backup and rederives the complete plan, then rolls forward.
+- Publication reserves the absent destination, installs the full authenticated
+  intent as a pending marker, publishes the complete tombstone history before
+  records, then policies, audit authority, source manifest, and the rebuilt
+  disposable lexical projection. Each file is an exact no-replace hard-link
+  publication that finishes with one name and exact `0600` mode.
+- Strict live-vault loading followed by exact backup serialization must reproduce
+  the incoming bytes and SHA-256 before COMMIT. COMMIT publication resumes exact
+  durable pending state on restart, including the before-link and linked-but-not-
+  unlinked windows; partial or divergent pending state is preserved and rejected.
+- Cleanup is authorized by hard-linked canonical intent. It can finish after the
+  staged backup is removed. The destination marker retains the full intent until
+  the transaction directory is durably removed, so recovery authenticates both
+  sides of that final removal before deleting the marker.
+- `Authority.open()` attempts this exact recovery before normal vault opening.
+  Normal vault reads and creation fail closed while a marker or transaction is
+  pending. Unknown, forged, substituted, or extra destination/transaction state
+  is never overwritten or inferred as operation-owned.
+- Restore preserves the exact source manifest and included authority, writes no
+  token or credential directory, and uses the same canonical record renderer as
+  live Authority writes. Backup→restore→backup bytes are identical, including
+  repeated tombstone history.
+
 ### Still required
 
-- Fully validated restore only into an absent isolated destination, preserving
-  the vault ID, writing tombstones first, rebuilding but never restoring the
-  disposable index, and proving a byte-identical backup→restore→backup cycle.
-- Durable restore intent/recovery, conflict refusal, owned-artifact rollback,
-  startup fail-closed behavior, and post-restore fresh daemon/search/MCP proof.
-- Owner-only HTTP/API-client/CLI workflow only after restore foundations pass
-  independent review. No assistant MCP backup or restore tool is planned.
+- Bounded owner-only HTTP/API-client/CLI backup and isolated-restore workflows.
+  No assistant MCP backup or restore tool is planned.
+- Fresh built daemon/search/official-MCP workflow evidence against a restored
+  destination once the owner surface exists.
 
 Plaintext backup may contain user-authored secrets. MEMORI does not yet scan for
 secrets and does not claim encryption, archive safety, compression, incremental
@@ -115,9 +151,14 @@ Node exposes no descriptor-relative `openat`, `linkat`, or `unlinkat` API. The
 implementation therefore requires cooperatively controlled vault ancestors and
 the exact owner-private backup directory and uses repeated finite pathname and
 inode checks. It does not claim containment of a malicious same-UID process in
-the final pathname-syscall gap.
+the final pathname-syscall gap. If that actor replaces the private destination
+parent after `mkdir` succeeds but before the new directory can be opened, restore
+fails before writing data; the replacement is untouched, but an empty
+operation-named directory can remain under the displaced parent.
 
-Both independent P0-4B reviewers returned PASS after reproducing and correcting
-backup-directory symlink traversal, source/destination root substitution, and
-long-held descriptor close-integrity failures. Final gate evidence is recorded
-in `BUILD_STATE.md` and `ORCHESTRATION_STATE.md` at the checkpoint.
+Both independent P0-4C reviewers returned PASS after corrections to startup
+recovery, terminal marker authentication, canonical record representation,
+no-intent ownership, terminal cleanup, hierarchy durability, cooperative-parent
+handling, resumable COMMIT publication, exact pending/final inode authority, and
+read-only staged/destination preflight. Final gate evidence is recorded in
+`BUILD_STATE.md` and `ORCHESTRATION_STATE.md` at the checkpoint.

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { TextDecoder } from "node:util";
 import {
   MAX_MEMORY_RECORD_BYTES,
+  canonicalStringify,
   validateMemoryRecord,
   validateVaultManifest,
   verifyMemoryRecordHash,
@@ -27,6 +28,32 @@ export interface ProjectionEntry {
   scope: string;
   status: string;
   tokenKey: string;
+}
+
+/** Build the disposable projection from already-validated canonical authority. */
+export function projectionEntriesForRecords(
+  records: readonly MemoryRecordV1[],
+  tombstones: readonly { targetId: string; kind: string }[],
+): ProjectionEntry[] {
+  const deleted = new Set(
+    tombstones
+      .filter((tombstone) => tombstone.kind === "memory")
+      .map((tombstone) => tombstone.targetId),
+  );
+  return [...records]
+    .sort((left, right) =>
+      left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+    )
+    .filter((record) => record.status !== "deleted" && !deleted.has(record.id))
+    .map((record) => ({
+      id: record.id,
+      version: record.version,
+      title: record.title,
+      type: record.type,
+      scope: record.scope.kind,
+      status: record.status,
+      tokenKey: `${record.title} ${record.canonicalText}`.toLowerCase(),
+    }));
 }
 
 function isUnlinkedDirectory(directory: string): boolean {
@@ -247,7 +274,19 @@ function readRecord(
 // projection we store JSON in the body to keep the dependency-free core simple;
 // a Markdown renderer wraps this at the UI/CLI layer.
 export function recordBody(rec: MemoryRecordV1): string {
-  return JSON.stringify(rec, null, 2);
+  return JSON.stringify(JSON.parse(canonicalStringify(rec)), null, 2);
+}
+/** Exact Markdown representation shared by every canonical memory writer. */
+export function renderCanonicalRecordMarkdown(rec: MemoryRecordV1): string {
+  const frontmatter = [
+    `id: ${rec.id}`,
+    `title: ${JSON.stringify(rec.title)}`,
+    `type: ${rec.type}`,
+    `sensitivity: ${rec.sensitivity}`,
+    `status: ${rec.status}`,
+    `version: ${rec.version}`,
+  ].join("\n");
+  return `---\n${frontmatter}\n---\n${recordBody(rec)}\n`;
 }
 export function parseRecordBody(blob: string): MemoryRecordV1 {
   const value: unknown = JSON.parse(rawAfterFrontmatter(blob));

@@ -39,20 +39,27 @@
   included authority, an owner-only in-process read-drain/mutation barrier,
   descriptor-bound migration to a private `0700` backup directory, and
   exclusive verified `0600` `.mbak` publication with inode-authorized rollback.
-  No restore mutation is claimed.
+- P0-4C adds absent-destination isolated restore under a canonical self-hashed
+  intent. It stages the exact backup and independently rederived output plan,
+  publishes tombstones first, rebuilds the disposable projection, and requires
+  strict backup-byte identity before COMMIT. The full intent marker blocks normal
+  reads until cleanup. Recovery resumes exact pending COMMIT hard-link state,
+  survives loss of the external source and either side of final stage removal,
+  and preserves every partial, forged, or divergent state fail-closed. Authority
+  startup performs recovery before normal vault open.
 
 ## Not implemented or not proven
 
-- Isolated restore, durable restore recovery, conflict rollback, and
-  post-restore rebuild are not yet implemented. P0-4A/P0-4B provide only the
-  deterministic backup object/codec and strict local publication foundation.
+- Public HTTP/API-client/CLI backup and restore workflows and a fresh built
+  daemon/search/official-MCP restored-destination lifecycle are not yet
+  implemented. P0-4C is currently a foundation API plus startup recovery.
 - External-drive unavailable/reconnect behavior is not proven by a shipped UI or
   process workflow.
 - Migration rollback is a design requirement, not current production behavior.
-- Deletion propagation is proven through current portable export/import and the
-  P0-4B local backup path, which suppresses validated residual records when a
-  memory tombstone exists. It is not yet proven through restore, caches, vectors,
-  or durable FTS because those production surfaces do not exist.
+- Deletion propagation is proven through current portable export/import, strict
+  local backup, and isolated restore, which publishes complete tombstone history
+  before records. It is not yet proven through caches, vectors, or durable FTS
+  because those production surfaces do not exist.
 - Audit journals are deliberately bounded and do not yet rotate. Independent
   daemon processes are not coordinated by an inter-process mutation lock, and
   Node cannot contain a malicious same-user process that swaps a vault ancestor

@@ -34,7 +34,7 @@ import {
   validateTombstone,
   type Tombstone,
 } from "@memori/audit";
-import { vaultPaths } from "@memori/vault";
+import { renderCanonicalRecordMarkdown, vaultPaths } from "@memori/vault";
 
 export const PORTABLE_PLAN_SCHEMA = "memori-portable-plan/1" as const;
 export const MAX_PORTABLE_PLAN_ACTIONS = 512;
@@ -2490,18 +2490,7 @@ function stageDirectory(root: string, transactionId: string): string {
 }
 
 function renderRecordMarkdown(record: MemoryRecordV1): Buffer {
-  const frontmatter = [
-    `id: ${record.id}`,
-    `title: ${JSON.stringify(record.title)}`,
-    `type: ${record.type}`,
-    `sensitivity: ${record.sensitivity}`,
-    `status: ${record.status}`,
-    `version: ${record.version}`,
-  ].join("\n");
-  const bytes = Buffer.from(
-    `---\n${frontmatter}\n---\n${JSON.stringify(record, null, 2)}\n`,
-    "utf8",
-  );
+  const bytes = Buffer.from(renderCanonicalRecordMarkdown(record), "utf8");
   if (bytes.length > MAX_MEMORY_RECORD_BYTES)
     fail("invalid_stage", "portable import stage is invalid");
   return bytes;

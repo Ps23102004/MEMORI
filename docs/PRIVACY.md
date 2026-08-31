@@ -48,9 +48,10 @@ Dual-reviewed P0-2-C2 makes a strictly validated durable memory tombstone immedi
 authoritative for current daemon search, preview, handoff selection, projection
 rebuild, and official MCP reads. Physical canonical/projection cleanup is resumable,
 and a truthful owner result reports pending cleanup. Current portable export/import
-and newly created strict local backups suppress tombstoned canonical records. Restore,
-cache, vector, and durable FTS propagation are not yet claimed. Record, handoff,
-deletion, rebuild, and local backup publication serialization is in-process only;
-multiple daemons are not a supported concurrent-writer configuration. Old external
-backups, physical flash erasure, user-managed copies, and deletion from third-party
-logs are outside MEMORI's control.
+and newly created strict local backups suppress tombstoned canonical records.
+Isolated restore publishes the complete tombstone history before restored records
+and rebuilds its disposable projection. Cache, vector, and durable FTS propagation
+are not yet claimed. Record, handoff, deletion, rebuild, backup publication, and
+restore serialization is in-process only; multiple daemons are not a supported
+concurrent-writer configuration. Old external backups, physical flash erasure,
+user-managed copies, and deletion from third-party logs are outside MEMORI's control.

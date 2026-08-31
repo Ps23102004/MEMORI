@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { VaultManifest } from "@memori/schema";
 import { vaultPaths } from "./persist.ts";
+import { assertNoPendingIsolatedRestore } from "./backup-restore.ts";
 
 function failPrivateBackupDirectory(): never {
   throw new Error("vault backup directory is unsafe");
@@ -146,6 +147,7 @@ export function openOrCreateVault(
   root: string,
   vaultId: string,
 ): VaultManifest {
+  assertNoPendingIsolatedRestore(root);
   const dirs = vaultPaths(root);
   fs.mkdirSync(root, { recursive: true });
   const manifestPath = path.join(root, "manifest.json");
@@ -189,6 +191,7 @@ export function openOrCreateVault(
 
 /** Returns null when the manifest is absent (e.g. a disconnected drive). */
 export function readVault(root: string): VaultManifest | null {
+  assertNoPendingIsolatedRestore(root);
   const manifestPath = path.join(root, "manifest.json");
   if (!fs.existsSync(manifestPath)) return null;
   try {

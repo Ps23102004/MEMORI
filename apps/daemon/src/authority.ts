@@ -41,6 +41,9 @@ import {
   isInsideRoot,
   deleteMemory,
   createLocalBackup,
+  renderCanonicalRecordMarkdown,
+  hasPendingIsolatedRestore,
+  recoverIsolatedRestore,
   BackupStorageError,
   type BackupPublicationV1,
 } from "@memori/vault";
@@ -220,18 +223,6 @@ function bodyOf(raw: string): string {
   return (m !== null && m[1] !== undefined ? m[1] : raw).trim();
 }
 
-function renderRecordMarkdown(rec: MemoryRecordV1): string {
-  const fm = [
-    `id: ${rec.id}`,
-    `title: ${JSON.stringify(rec.title)}`,
-    `type: ${rec.type}`,
-    `sensitivity: ${rec.sensitivity}`,
-    `status: ${rec.status}`,
-    `version: ${rec.version}`,
-  ].join("\n");
-  return `---\n${fm}\n---\n${JSON.stringify(rec, null, 2)}\n`;
-}
-
 function parseVersion(ref: string): number {
   const m = ref.match(/@v(\d+)$/);
   return m ? Number(m[1]) : 0;
@@ -344,6 +335,20 @@ export class Authority {
   }
 
   open(): void {
+    try {
+      if (hasPendingIsolatedRestore(this.root))
+        recoverIsolatedRestore({
+          destinationParent: path.dirname(this.root),
+          destinationName: path.basename(this.root),
+        });
+    } catch {
+      this.portableRecoveryPending = true;
+      this.portableAdmissionClosed = true;
+      throw new AuthorityError(
+        "recovery_pending",
+        "isolated restore recovery is pending",
+      );
+    }
     let transactionStatePresent = false;
     try {
       fs.lstatSync(path.join(this.root, ".transactions"));
@@ -1441,7 +1446,7 @@ export class Authority {
     try {
       validateMemoryRecord(rec);
       verifyMemoryRecordHash(rec);
-      rendered = renderRecordMarkdown(rec);
+      rendered = renderCanonicalRecordMarkdown(rec);
       if (Buffer.byteLength(rendered, "utf8") > MAX_MEMORY_RECORD_BYTES)
         throw new SchemaError("record", "rendered record exceeds byte limit");
     } catch {

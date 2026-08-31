@@ -34,6 +34,7 @@ import {
 } from "./backup.ts";
 import { vaultPaths } from "./persist.ts";
 import { ensurePrivateBackupDirectory } from "./manifest.ts";
+import { registerStrictRestoreVerifier } from "./backup-restore.ts";
 
 const POSIX_MODES = process.platform !== "win32";
 const BACKUP_DIRECTORY_MODE = 0o700n;
@@ -1277,3 +1278,5 @@ export function createLocalBackup(
     }
   });
 }
+
+registerStrictRestoreVerifier(loadVaultBackup);

@@ -73,6 +73,20 @@ fixed protocol. Unsupported no-follow platforms fail closed. Invalid entries rem
 in place for rejection on later loads because Node cannot safely quarantine them by
 descriptor-relative rename.
 
+## Isolated restore boundary
+
+P0-4C restores only into an absent leaf under an existing owner-private parent.
+An exact canonical `.mbak` is copied into a deterministic sibling transaction;
+a self-hashed intent binds the parent and stage inodes, destination, vault,
+backup bytes, and the complete independently rederived output plan. Intent is
+the roll-forward point of no return. Publication creates and fsyncs the complete
+directory hierarchy, installs a full-intent destination marker, publishes
+tombstones before records and remaining authority, and rebuilds the disposable
+lexical projection. Strict live-vault loading must reproduce the original backup
+bytes before a resumable COMMIT is accepted. Startup recovery runs before normal
+Authority open, and normal reads fail closed while authenticated restore state is
+pending. Unknown or divergent state is preserved.
+
 ## Build and process artifacts
 
 `pnpm build` uses pinned esbuild to emit five ignored Node 22 ESM artifacts:
@@ -105,9 +119,9 @@ port release, and child/worker cleanup.
 - The lexical projection is not yet a durable SQLite/FTS implementation.
 - The complete-record hash intentionally rejects records written under the older
   partial hash contract; no automatic legacy migration exists yet.
-- Complete deletion propagation through restore/cache/vector/durable FTS, isolated
-  restore, public backup workflows, `.mem` archive conformance, Review Inbox
-  lifecycle, browser UI, accessibility, Ollama integration, and packaging as a
-  desktop application remain future work. Strict local `.mbak` publication exists
-  as an owner-only Authority foundation method.
+- Complete deletion propagation through cache/vector/durable FTS, public backup
+  and restore workflows, `.mem` archive conformance, Review Inbox lifecycle,
+  browser UI, accessibility, Ollama integration, and packaging as a desktop
+  application remain future work. Strict local `.mbak` publication and isolated
+  absent-destination restore exist as foundation methods.
 - MEMORI is an application authorization boundary, not an operating-system sandbox.

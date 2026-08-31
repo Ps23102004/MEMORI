@@ -52,8 +52,10 @@
     malformed/duplicate committed rows, recovers a bounded uncommitted tail,
     serializes in-process record/handoff/delete/rebuild publication, and replaces the
     projection with a no-follow same-directory fsynced atomic write. Current
-    portable export/import and strict local backup suppress tombstoned records;
-    restore, cache, vector, and durable FTS surfaces remain outside this claim.
+    portable export/import and strict local backup suppress tombstoned records.
+    Isolated restore authenticates the exact plan and publishes complete
+    tombstone history before records; cache, vector, and durable FTS surfaces
+    remain outside this claim.
 12. **Supply-chain/build ambiguity** — pnpm uses a pinned lockfile with strict peer
     dependencies; esbuild, Prettier, and MCP SDK versions are exact. The build emits a
     deterministic sorted artifact manifest and rejects local repository paths in
@@ -91,8 +93,9 @@
   filesystem process is contained. Legacy partial-hash records require explicit
   owner repair or migration.
 - The current lexical projection is a disposable JSON projection rather than a
-  crash-safe database. P0-2-C2 makes its deletion cleanup resumable; future durable
-  FTS/vector/cache/restore deletion propagation remains unimplemented.
+  crash-safe database. P0-2-C2 makes deletion cleanup resumable, and P0-4C
+  deterministically rebuilds the projection during isolated restore; future
+  durable FTS/vector/cache deletion propagation remains unimplemented.
 - Tombstone, receipt, and event journals have fixed per-row, entry-count, and
   total-file limits and do not yet rotate. Their private POSIX modes are tightened
   during controlled access. In-process mutations and rebuild publication are
@@ -101,11 +104,14 @@
   fully contain a malicious same-user process swapping a vault ancestor; the
   implementation performs no-follow and descriptor/inode checks and fails closed
   where those checks detect a change.
-- Isolated restore, public backup/restore workflows, archive extraction, official
-  portable-memory conformance, the Review Inbox, web UI/browser integration,
-  accessibility, and optional model integration are not implemented. Strict local
-  `.mbak` publication is plaintext and requires cooperatively controlled same-user
-  paths because Node lacks descriptor-relative pathname syscalls.
+- Public backup/restore workflows, archive extraction, official portable-memory
+  conformance, the Review Inbox, web UI/browser integration, accessibility, and
+  optional model integration are not implemented. Strict local `.mbak`
+  publication and isolated restore are plaintext and require cooperatively
+  controlled same-user paths because Node lacks descriptor-relative pathname
+  syscalls. A destination-parent replacement after `mkdir` but before open fails
+  before data is written yet can leave an empty transaction directory under the
+  displaced parent.
 - The built-artifact smoke uses only loopback listeners and proves local process
   behavior; it is not a general network sandbox or installer/package-signing test.
 - SSD secure erase and deletion from third-party systems are out of scope and are not
