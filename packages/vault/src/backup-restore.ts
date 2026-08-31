@@ -34,7 +34,11 @@ const DIRECTORY_MODE = 0o700n;
 const FILE_MODE = 0o600n;
 const MAX_INTENT_BYTES = 4 * 1024 * 1024;
 const MAX_PROJECTION_BYTES = 64 * 1024 * 1024;
+const RESTORE_PLAN_REGISTRY = "backup-restore-plans";
+const MAX_RESTORE_PLANS = 32;
+const MAX_RESTORE_PLAN_BYTES = 8 * 1024;
 const POSIX_MODES = process.platform !== "win32";
+const PREPARED_RESTORE_SCHEMA = "memori-backup-restore-plan/1" as const;
 
 const FINAL_DIRECTORIES = [
   ".locks",
@@ -58,6 +62,15 @@ interface EntryIdentity {
   ino: bigint;
 }
 
+export interface RestoreDirectoryIdentityV1 {
+  dev: string;
+  ino: string;
+}
+
+export interface RestoreDirectoryBindingV1 extends RestoreDirectoryIdentityV1 {
+  path: string;
+}
+
 interface FileIdentity extends EntryIdentity {
   size: bigint;
   mtimeNs: bigint;
@@ -68,6 +81,7 @@ interface BoundDirectory {
   path: string;
   descriptor: number;
   identity: EntryIdentity;
+  requirePrivate?: boolean;
 }
 
 interface RestoreOutputV1 {
@@ -107,6 +121,11 @@ interface RestorePlan {
   planHash: string;
 }
 
+interface LoadedExternalBackup {
+  plan: RestorePlan;
+  sourceDirectory: RestoreDirectoryIdentityV1;
+}
+
 interface LoadedTransaction {
   parent: BoundDirectory;
   stage: BoundDirectory;
@@ -123,12 +142,35 @@ export interface IsolatedRestoreInputV1 {
   destinationParent: string;
   destinationName: string;
   expectedVaultId: string;
+  expectedBackupDirectory?: RestoreDirectoryIdentityV1;
+  expectedDestinationParent?: RestoreDirectoryIdentityV1;
+  prepared?: PreparedIsolatedRestoreV1;
+}
+
+export interface PrepareIsolatedRestoreInputV1 {
+  backupDirectory: string;
+  backupFilename: string;
+  destinationParent: string;
+  destinationName: string;
+  expectedVaultId: string;
+  expectedBackupDirectory?: RestoreDirectoryIdentityV1;
+  expectedDestinationParent?: RestoreDirectoryIdentityV1;
 }
 
 export interface RestoreRecoveryInputV1 {
   destinationParent: string;
   destinationName: string;
   expectedVaultId?: string;
+  expectedDestinationParent?: RestoreDirectoryIdentityV1;
+  prepared?: PreparedIsolatedRestoreV1;
+}
+
+export interface CommitPreparedIsolatedRestoreInputV1 {
+  backupDirectory: string;
+  destinationParent: string;
+  prepared: PreparedIsolatedRestoreV1;
+  expectedBackupDirectory: RestoreDirectoryIdentityV1;
+  expectedDestinationParent: RestoreDirectoryIdentityV1;
 }
 
 export interface IsolatedRestoreResultV1 {
@@ -140,6 +182,33 @@ export interface IsolatedRestoreResultV1 {
   recordCount?: number;
   policyCount?: number;
   tombstoneCount?: number;
+}
+
+export interface PreparedIsolatedRestoreV1 {
+  schema: typeof PREPARED_RESTORE_SCHEMA;
+  backupFilename: string;
+  destinationName: string;
+  vaultId: string;
+  sourceRevision: number;
+  byteLength: number;
+  fileHash: string;
+  recordCount: number;
+  policyCount: number;
+  tombstoneCount: number;
+  restorePlanHash: string;
+  sourceDirectory: RestoreDirectoryIdentityV1;
+  destinationParent: RestoreDirectoryIdentityV1;
+  destinationAbsent: true;
+  destinationHash: string;
+  planHash: string;
+}
+
+export type IsolatedRestoreStatusValue =
+  "unknown" | "pending" | "complete" | "cleanup_pending" | "unavailable";
+
+export interface IsolatedRestoreStatusV1 {
+  status: IsolatedRestoreStatusValue;
+  result?: IsolatedRestoreResultV1;
 }
 
 export class BackupRestoreError extends Error {
@@ -194,6 +263,168 @@ function hash(bytes: Uint8Array | string): string {
 
 function canonicalBytes(value: unknown): Buffer {
   return Buffer.from(`${JSON.stringify(value)}\n`, "utf8");
+}
+
+function ownDataRecord(value: unknown): Record<string, unknown> {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    (Object.getPrototypeOf(value) !== Object.prototype &&
+      Object.getPrototypeOf(value) !== null)
+  )
+    fail("invalid_plan", "restore plan is invalid");
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  for (const descriptor of Object.values(descriptors)) {
+    if (
+      descriptor.get !== undefined ||
+      descriptor.set !== undefined ||
+      descriptor.enumerable !== true
+    )
+      fail("invalid_plan", "restore plan is invalid");
+  }
+  return Object.fromEntries(
+    Object.entries(descriptors).map(([key, descriptor]) => [
+      key,
+      descriptor.value,
+    ]),
+  );
+}
+
+function exactOwnKeys(
+  value: Record<string, unknown>,
+  expected: readonly string[],
+): void {
+  const actual = Object.keys(value).sort();
+  const wanted = [...expected].sort();
+  if (
+    actual.length !== wanted.length ||
+    actual.some((key, index) => key !== wanted[index])
+  )
+    fail("invalid_plan", "restore plan is invalid");
+}
+
+function identityValue(value: unknown): RestoreDirectoryIdentityV1 {
+  const record = ownDataRecord(value);
+  exactOwnKeys(record, ["dev", "ino"]);
+  if (
+    typeof record.dev !== "string" ||
+    !/^(?:0|[1-9][0-9]{0,31})$/.test(record.dev) ||
+    typeof record.ino !== "string" ||
+    !/^[1-9][0-9]{0,31}$/.test(record.ino)
+  )
+    fail("invalid_plan", "restore plan is invalid");
+  return { dev: record.dev, ino: record.ino };
+}
+
+function digestValue(value: unknown): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
+    fail("invalid_plan", "restore plan is invalid");
+  return value;
+}
+
+function countValue(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    fail("invalid_plan", "restore plan is invalid");
+  return value;
+}
+
+function preparedBase(
+  value: Omit<PreparedIsolatedRestoreV1, "planHash">,
+): Omit<PreparedIsolatedRestoreV1, "planHash"> {
+  return {
+    schema: PREPARED_RESTORE_SCHEMA,
+    backupFilename: value.backupFilename,
+    destinationName: value.destinationName,
+    vaultId: value.vaultId,
+    sourceRevision: value.sourceRevision,
+    byteLength: value.byteLength,
+    fileHash: value.fileHash,
+    recordCount: value.recordCount,
+    policyCount: value.policyCount,
+    tombstoneCount: value.tombstoneCount,
+    restorePlanHash: value.restorePlanHash,
+    sourceDirectory: {
+      dev: value.sourceDirectory.dev,
+      ino: value.sourceDirectory.ino,
+    },
+    destinationParent: {
+      dev: value.destinationParent.dev,
+      ino: value.destinationParent.ino,
+    },
+    destinationAbsent: true,
+    destinationHash: value.destinationHash,
+  };
+}
+
+function immutablePrepared(
+  value: PreparedIsolatedRestoreV1,
+): PreparedIsolatedRestoreV1 {
+  Object.freeze(value.sourceDirectory);
+  Object.freeze(value.destinationParent);
+  return Object.freeze(value);
+}
+
+export function validatePreparedIsolatedRestore(
+  value: unknown,
+): PreparedIsolatedRestoreV1 {
+  const record = ownDataRecord(value);
+  exactOwnKeys(record, [
+    "schema",
+    "backupFilename",
+    "destinationName",
+    "vaultId",
+    "sourceRevision",
+    "byteLength",
+    "fileHash",
+    "recordCount",
+    "policyCount",
+    "tombstoneCount",
+    "restorePlanHash",
+    "sourceDirectory",
+    "destinationParent",
+    "destinationAbsent",
+    "destinationHash",
+    "planHash",
+  ]);
+  if (
+    record.schema !== PREPARED_RESTORE_SCHEMA ||
+    typeof record.vaultId !== "string" ||
+    record.vaultId.length === 0 ||
+    Buffer.byteLength(record.vaultId, "utf8") > 255 ||
+    hasUnpairedSurrogate(record.vaultId) ||
+    record.destinationAbsent !== true
+  )
+    fail("invalid_plan", "restore plan is invalid");
+  const base = preparedBase({
+    schema: PREPARED_RESTORE_SCHEMA,
+    backupFilename: validateLeaf(record.backupFilename, ".mbak"),
+    destinationName: validateLeaf(record.destinationName),
+    vaultId: record.vaultId,
+    sourceRevision: countValue(record.sourceRevision),
+    byteLength: countValue(record.byteLength),
+    fileHash: digestValue(record.fileHash),
+    recordCount: countValue(record.recordCount),
+    policyCount: countValue(record.policyCount),
+    tombstoneCount: countValue(record.tombstoneCount),
+    restorePlanHash: digestValue(record.restorePlanHash),
+    sourceDirectory: identityValue(record.sourceDirectory),
+    destinationParent: identityValue(record.destinationParent),
+    destinationAbsent: true,
+    destinationHash: digestValue(record.destinationHash),
+  });
+  if (
+    base.byteLength <= 0 ||
+    base.byteLength > BACKUP_SAFETY.maxFileBytes ||
+    base.recordCount > BACKUP_SAFETY.maxRecords ||
+    base.policyCount > BACKUP_SAFETY.maxPolicies ||
+    base.tombstoneCount > BACKUP_SAFETY.maxTombstones
+  )
+    fail("invalid_plan", "restore plan is invalid");
+  const planHash = digestValue(record.planHash);
+  if (hash(canonicalBytes(base)) !== planHash)
+    fail("invalid_plan", "restore plan is invalid");
+  return immutablePrepared({ ...base, planHash });
 }
 
 function sameEntry(left: EntryIdentity, right: EntryIdentity): boolean {
@@ -304,39 +535,286 @@ function assertOwner(stats: fs.BigIntStats): void {
     fail("invalid_owner", "restore storage owner is invalid");
 }
 
-function assertPrivateDirectoryStats(stats: fs.BigIntStats): EntryIdentity {
+function assertDirectoryStats(
+  stats: fs.BigIntStats,
+  requirePrivate: boolean,
+): EntryIdentity {
   if (!stats.isDirectory() || stats.isSymbolicLink())
     fail("invalid_storage", "restore directory is invalid");
   assertOwner(stats);
-  if (POSIX_MODES && (stats.mode & 0o7777n) !== DIRECTORY_MODE)
+  if (
+    requirePrivate &&
+    POSIX_MODES &&
+    (stats.mode & 0o7777n) !== DIRECTORY_MODE
+  )
     fail("invalid_mode", "restore directory is not private");
   return { dev: stats.dev, ino: stats.ino };
 }
 
-function openPrivateDirectory(directoryPath: string): BoundDirectory {
+function openDirectory(
+  directoryPath: string,
+  requirePrivate = true,
+): BoundDirectory {
   const before = fs.lstatSync(directoryPath, { bigint: true });
-  const identity = assertPrivateDirectoryStats(before);
+  const identity = assertDirectoryStats(before, requirePrivate);
   const descriptor = fs.openSync(
     directoryPath,
     fs.constants.O_RDONLY | requireNoFollow() | requireDirectoryFlag(),
   );
   try {
     const opened = fs.fstatSync(descriptor, { bigint: true });
-    if (!sameEntry(identity, assertPrivateDirectoryStats(opened)))
+    if (!sameEntry(identity, assertDirectoryStats(opened, requirePrivate)))
       fail("storage_changed", "restore directory changed during access");
-    return { path: directoryPath, descriptor, identity };
+    return {
+      path: directoryPath,
+      descriptor,
+      identity,
+      ...(requirePrivate ? { requirePrivate: true } : {}),
+    };
   } catch (error) {
     closeCleanup(descriptor);
     throw error;
   }
 }
 
+function openPrivateDirectory(directoryPath: string): BoundDirectory {
+  return openDirectory(directoryPath, true);
+}
+
+function publicIdentity(identity: EntryIdentity): RestoreDirectoryIdentityV1 {
+  return { dev: identity.dev.toString(), ino: identity.ino.toString() };
+}
+
+function assertExpectedDirectory(
+  directory: BoundDirectory,
+  expected: RestoreDirectoryIdentityV1 | undefined,
+): void {
+  if (expected === undefined) return;
+  const identity = identityValue(expected);
+  if (
+    directory.identity.dev.toString() !== identity.dev ||
+    directory.identity.ino.toString() !== identity.ino
+  )
+    fail("storage_changed", "restore directory changed during access");
+}
+
+/** Bind one canonical private directory for later descriptor-level checks. */
+export function bindRestoreDirectory(
+  directoryValue: string,
+): RestoreDirectoryBindingV1 {
+  return boundary(() => {
+    const directoryPath = validatePath(directoryValue, "destination");
+    if (
+      !path.isAbsolute(directoryValue) ||
+      path.normalize(directoryValue) !== directoryValue
+    )
+      fail("invalid_path", "destination path is invalid");
+    let canonical: string;
+    try {
+      canonical = fs.realpathSync(directoryPath);
+    } catch {
+      fail("invalid_storage", "restore directory is invalid");
+    }
+    const directory = openPrivateDirectory(canonical);
+    try {
+      assertDirectory(directory);
+      const result: RestoreDirectoryBindingV1 = Object.freeze({
+        path: directory.path,
+        ...publicIdentity(directory.identity),
+      });
+      closeChecked(directory.descriptor);
+      return result;
+    } catch (error) {
+      closeCleanup(directory.descriptor);
+      throw error;
+    }
+  });
+}
+
+function openPrivateChild(
+  parent: BoundDirectory,
+  name: string,
+  create: boolean,
+): BoundDirectory | undefined {
+  assertDirectory(parent);
+  const childPath = path.join(parent.path, name);
+  try {
+    const child = openPrivateDirectory(childPath);
+    assertDirectory(parent);
+    return child;
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error;
+  }
+  assertDirectory(parent);
+  if (!create) return undefined;
+  return mkdirExclusive(parent, name);
+}
+
+function restorePlanFilename(planHash: string): string {
+  return `${planHash}.restore.json`;
+}
+
+function readRegisteredPlan(
+  directory: BoundDirectory,
+  filename: string,
+): PreparedIsolatedRestoreV1 {
+  const loaded = readBoundRegular(
+    directory,
+    filename,
+    MAX_RESTORE_PLAN_BYTES,
+    1n,
+  ).bytes;
+  const value = decodeFatalJson(loaded);
+  const prepared = validatePreparedIsolatedRestore(value);
+  if (
+    filename !== restorePlanFilename(prepared.planHash) ||
+    !canonicalBytes(prepared).equals(loaded)
+  )
+    fail("invalid_plan_registry", "restore plan registry is invalid");
+  return prepared;
+}
+
+function registeredPlans(
+  directory: BoundDirectory,
+): Map<string, PreparedIsolatedRestoreV1> {
+  assertDirectory(directory);
+  const names = fs.readdirSync(directory.path).sort();
+  if (names.length > MAX_RESTORE_PLANS)
+    fail("plan_limit", "restore plan registry is full");
+  const plans = new Map<string, PreparedIsolatedRestoreV1>();
+  for (const name of names) {
+    if (!/^[0-9a-f]{64}\.restore\.json$/.test(name))
+      fail("invalid_plan_registry", "restore plan registry is invalid");
+    const prepared = readRegisteredPlan(directory, name);
+    if (plans.has(prepared.planHash))
+      fail("invalid_plan_registry", "restore plan registry is invalid");
+    plans.set(prepared.planHash, prepared);
+  }
+  assertDirectory(directory);
+  return plans;
+}
+
+/** Durably retain one content-free approved-plan capability without eviction. */
+export function recordPreparedIsolatedRestore(
+  rootValue: string,
+  preparedValue: PreparedIsolatedRestoreV1,
+): PreparedIsolatedRestoreV1 {
+  return boundary(() => {
+    const prepared = validatePreparedIsolatedRestore(preparedValue);
+    const rootPath = validatePath(rootValue, "source");
+    let root: BoundDirectory | undefined;
+    let transactions: BoundDirectory | undefined;
+    let registry: BoundDirectory | undefined;
+    try {
+      root = openDirectory(rootPath, false);
+      transactions = openPrivateChild(root, ".transactions", true);
+      if (transactions === undefined)
+        fail("storage_unavailable", "restore plan registry is unavailable");
+      registry = openPrivateChild(transactions, RESTORE_PLAN_REGISTRY, true);
+      if (registry === undefined)
+        fail("storage_unavailable", "restore plan registry is unavailable");
+      const plans = registeredPlans(registry);
+      const existing = plans.get(prepared.planHash);
+      if (existing !== undefined) {
+        if (!samePrepared(existing, prepared))
+          fail("invalid_plan_registry", "restore plan registry is invalid");
+      } else {
+        if (plans.size >= MAX_RESTORE_PLANS)
+          fail("plan_limit", "restore plan registry is full");
+        const bytes = canonicalBytes(prepared);
+        if (bytes.length > MAX_RESTORE_PLAN_BYTES)
+          fail("plan_limit", "restore plan registry is full");
+        writePrivateFileExclusive(
+          registry,
+          restorePlanFilename(prepared.planHash),
+          bytes,
+        );
+        fs.fsyncSync(registry.descriptor);
+      }
+      assertDirectory(registry);
+      assertDirectory(transactions);
+      assertDirectory(root);
+      closeChecked(registry.descriptor);
+      registry = undefined;
+      closeChecked(transactions.descriptor);
+      transactions = undefined;
+      closeChecked(root.descriptor);
+      root = undefined;
+      return prepared;
+    } finally {
+      if (registry !== undefined) closeCleanup(registry.descriptor);
+      if (transactions !== undefined) closeCleanup(transactions.descriptor);
+      if (root !== undefined) closeCleanup(root.descriptor);
+    }
+  });
+}
+
+/** Strict read-only lookup of one durable approved restore plan. */
+export function loadPreparedIsolatedRestore(
+  rootValue: string,
+  destinationNameValue: string,
+  planHashValue: string,
+  backupHashValue: string,
+): PreparedIsolatedRestoreV1 | undefined {
+  return boundary(() => {
+    const destinationName = validateLeaf(destinationNameValue);
+    const planHash = digestValue(planHashValue);
+    const backupHash = digestValue(backupHashValue);
+    const rootPath = validatePath(rootValue, "source");
+    let root: BoundDirectory | undefined;
+    let transactions: BoundDirectory | undefined;
+    let registry: BoundDirectory | undefined;
+    try {
+      root = openDirectory(rootPath, false);
+      transactions = openPrivateChild(root, ".transactions", false);
+      if (transactions === undefined) {
+        closeChecked(root.descriptor);
+        root = undefined;
+        return undefined;
+      }
+      registry = openPrivateChild(transactions, RESTORE_PLAN_REGISTRY, false);
+      if (registry === undefined) {
+        closeChecked(transactions.descriptor);
+        transactions = undefined;
+        closeChecked(root.descriptor);
+        root = undefined;
+        return undefined;
+      }
+      const prepared = registeredPlans(registry).get(planHash);
+      if (
+        prepared !== undefined &&
+        (prepared.destinationName !== destinationName ||
+          prepared.fileHash !== backupHash)
+      )
+        fail("stale_plan", "restore plan is stale");
+      closeChecked(registry.descriptor);
+      registry = undefined;
+      closeChecked(transactions.descriptor);
+      transactions = undefined;
+      closeChecked(root.descriptor);
+      root = undefined;
+      return prepared;
+    } finally {
+      if (registry !== undefined) closeCleanup(registry.descriptor);
+      if (transactions !== undefined) closeCleanup(transactions.descriptor);
+      if (root !== undefined) closeCleanup(root.descriptor);
+    }
+  });
+}
+
 function assertDirectory(directory: BoundDirectory): void {
   const byPath = fs.lstatSync(directory.path, { bigint: true });
   const byDescriptor = fs.fstatSync(directory.descriptor, { bigint: true });
+  const requirePrivate = directory.requirePrivate === true;
   if (
-    !sameEntry(directory.identity, assertPrivateDirectoryStats(byPath)) ||
-    !sameEntry(directory.identity, assertPrivateDirectoryStats(byDescriptor))
+    !sameEntry(
+      directory.identity,
+      assertDirectoryStats(byPath, requirePrivate),
+    ) ||
+    !sameEntry(
+      directory.identity,
+      assertDirectoryStats(byDescriptor, requirePrivate),
+    )
   )
     fail("storage_changed", "restore directory changed during access");
 }
@@ -741,7 +1219,8 @@ function loadExternalBackup(
   directoryValue: unknown,
   filenameValue: unknown,
   expectedVaultId: unknown,
-): RestorePlan {
+  expectedDirectory?: RestoreDirectoryIdentityV1,
+): LoadedExternalBackup {
   const directoryPath = validatePath(directoryValue, "source");
   const filename = validateLeaf(filenameValue, ".mbak");
   if (typeof expectedVaultId !== "string" || expectedVaultId.length === 0)
@@ -749,6 +1228,7 @@ function loadExternalBackup(
   let directory: BoundDirectory | undefined;
   try {
     directory = openPrivateDirectory(directoryPath);
+    assertExpectedDirectory(directory, expectedDirectory);
     const loaded = readBoundRegular(
       directory,
       filename,
@@ -765,13 +1245,159 @@ function loadExternalBackup(
       fail("vault_mismatch", "backup vault identity does not match");
     const plan = buildRestorePlan(bundle, loaded.bytes);
     assertDirectory(directory);
+    assertExpectedDirectory(directory, expectedDirectory);
+    const sourceDirectory = publicIdentity(directory.identity);
     const completed = directory;
     directory = undefined;
     closeChecked(completed.descriptor);
-    return plan;
+    return { plan, sourceDirectory };
   } finally {
     if (directory !== undefined) closeCleanup(directory.descriptor);
   }
+}
+
+function destinationAbsenceHash(
+  destinationName: string,
+  parent: RestoreDirectoryIdentityV1,
+): string {
+  return hash(
+    canonicalBytes({
+      state: "absent",
+      destinationName,
+      parentDev: parent.dev,
+      parentIno: parent.ino,
+    }),
+  );
+}
+
+function preparedFor(
+  backupFilename: string,
+  destinationName: string,
+  loaded: LoadedExternalBackup,
+  destinationParent: RestoreDirectoryIdentityV1,
+): PreparedIsolatedRestoreV1 {
+  const bundle = loaded.plan.bundle;
+  const base = preparedBase({
+    schema: PREPARED_RESTORE_SCHEMA,
+    backupFilename,
+    destinationName,
+    vaultId: bundle.manifest.vaultId,
+    sourceRevision: bundle.manifest.source.indexRevision,
+    byteLength: loaded.plan.backupBytes.length,
+    fileHash: loaded.plan.backupHash,
+    recordCount: bundle.records.length,
+    policyCount: bundle.policies.length,
+    tombstoneCount: bundle.tombstones.length,
+    restorePlanHash: loaded.plan.planHash,
+    sourceDirectory: loaded.sourceDirectory,
+    destinationParent,
+    destinationAbsent: true,
+    destinationHash: destinationAbsenceHash(destinationName, destinationParent),
+  });
+  return immutablePrepared({
+    ...base,
+    planHash: hash(canonicalBytes(base)),
+  });
+}
+
+function samePrepared(
+  left: PreparedIsolatedRestoreV1,
+  right: PreparedIsolatedRestoreV1,
+): boolean {
+  return canonicalBytes(left).equals(canonicalBytes(right));
+}
+
+function assertPreparedMatches(
+  expectedValue: PreparedIsolatedRestoreV1,
+  actual: PreparedIsolatedRestoreV1,
+): PreparedIsolatedRestoreV1 {
+  const expected = validatePreparedIsolatedRestore(expectedValue);
+  if (!samePrepared(expected, actual))
+    fail("stale_plan", "restore plan is stale");
+  return expected;
+}
+
+function preparedResult(
+  prepared: PreparedIsolatedRestoreV1,
+  status: IsolatedRestoreResultV1["status"],
+): IsolatedRestoreResultV1 {
+  return {
+    status,
+    vaultId: prepared.vaultId,
+    sourceRevision: prepared.sourceRevision,
+    byteLength: prepared.byteLength,
+    fileHash: prepared.fileHash,
+    recordCount: prepared.recordCount,
+    policyCount: prepared.policyCount,
+    tombstoneCount: prepared.tombstoneCount,
+  };
+}
+
+function assertTransactionMatchesPrepared(
+  transaction: LoadedTransaction,
+  preparedValue: PreparedIsolatedRestoreV1 | undefined,
+): void {
+  if (preparedValue === undefined) return;
+  const prepared = validatePreparedIsolatedRestore(preparedValue);
+  if (
+    transaction.intent.destinationName !== prepared.destinationName ||
+    transaction.intent.parentDev !== prepared.destinationParent.dev ||
+    transaction.intent.parentIno !== prepared.destinationParent.ino ||
+    transaction.intent.vaultId !== prepared.vaultId ||
+    transaction.intent.sourceRevision !== prepared.sourceRevision ||
+    transaction.intent.backupByteLength !== prepared.byteLength ||
+    transaction.intent.backupHash !== prepared.fileHash ||
+    transaction.intent.planHash !== prepared.restorePlanHash ||
+    transaction.plan.bundle.records.length !== prepared.recordCount ||
+    transaction.plan.bundle.policies.length !== prepared.policyCount ||
+    transaction.plan.bundle.tombstones.length !== prepared.tombstoneCount ||
+    destinationAbsenceHash(
+      prepared.destinationName,
+      publicIdentity(transaction.parent.identity),
+    ) !== prepared.destinationHash
+  )
+    fail("stale_plan", "restore plan is stale");
+}
+
+/** Prepare a deterministic, content-free plan without mutating either vault. */
+export function prepareIsolatedRestore(
+  input: PrepareIsolatedRestoreInputV1,
+): PreparedIsolatedRestoreV1 {
+  return boundary(() => {
+    const backupFilename = validateLeaf(input.backupFilename, ".mbak");
+    const destinationName = validateLeaf(input.destinationName);
+    const destinationParent = validatePath(
+      input.destinationParent,
+      "destination",
+    );
+    const loaded = loadExternalBackup(
+      input.backupDirectory,
+      backupFilename,
+      input.expectedVaultId,
+      input.expectedBackupDirectory,
+    );
+    let parent: BoundDirectory | undefined;
+    try {
+      parent = openPrivateDirectory(destinationParent);
+      assertExpectedDirectory(parent, input.expectedDestinationParent);
+      inspectAbsent(path.join(parent.path, destinationName));
+      inspectAbsent(transactionPath(parent.path, destinationName));
+      assertDirectory(parent);
+      assertExpectedDirectory(parent, input.expectedDestinationParent);
+      const prepared = preparedFor(
+        backupFilename,
+        destinationName,
+        loaded,
+        publicIdentity(parent.identity),
+      );
+      const completed = parent;
+      parent = undefined;
+      closeChecked(completed.descriptor);
+      return prepared;
+    } finally {
+      if (parent !== undefined) closeCleanup(parent.descriptor);
+    }
+  });
 }
 
 function intentBase(
@@ -2181,6 +2807,7 @@ function recoverTerminalCleanup(
   destinationName: string,
   expectedVaultId: string | undefined,
   stagePath: string,
+  preparedValue?: PreparedIsolatedRestoreV1,
 ): IsolatedRestoreResultV1 | undefined {
   let destination: BoundDirectory;
   try {
@@ -2235,6 +2862,27 @@ function recoverTerminalCleanup(
       !equalJson(intent.outputs, plan.outputs)
     )
       fail("verification_failed", "restored authority differs from its intent");
+    if (preparedValue !== undefined) {
+      const prepared = validatePreparedIsolatedRestore(preparedValue);
+      if (
+        intent.destinationName !== prepared.destinationName ||
+        intent.parentDev !== prepared.destinationParent.dev ||
+        intent.parentIno !== prepared.destinationParent.ino ||
+        intent.vaultId !== prepared.vaultId ||
+        intent.sourceRevision !== prepared.sourceRevision ||
+        intent.backupByteLength !== prepared.byteLength ||
+        intent.backupHash !== prepared.fileHash ||
+        intent.planHash !== prepared.restorePlanHash ||
+        plan.bundle.records.length !== prepared.recordCount ||
+        plan.bundle.policies.length !== prepared.policyCount ||
+        plan.bundle.tombstones.length !== prepared.tombstoneCount ||
+        destinationAbsenceHash(
+          destinationName,
+          publicIdentity(parent.identity),
+        ) !== prepared.destinationHash
+      )
+        fail("stale_plan", "restore plan is stale");
+    }
     validateDestinationTree({ intent, plan }, destination, true);
     let stage: BoundDirectory | undefined;
     try {
@@ -2274,27 +2922,229 @@ function recoverTerminalCleanup(
   }
 }
 
+function assertPlanMatchesPrepared(
+  plan: RestorePlan,
+  parent: BoundDirectory,
+  prepared: PreparedIsolatedRestoreV1,
+): void {
+  if (
+    plan.bundle.manifest.vaultId !== prepared.vaultId ||
+    plan.bundle.manifest.source.indexRevision !== prepared.sourceRevision ||
+    plan.backupBytes.length !== prepared.byteLength ||
+    plan.backupHash !== prepared.fileHash ||
+    plan.planHash !== prepared.restorePlanHash ||
+    plan.bundle.records.length !== prepared.recordCount ||
+    plan.bundle.policies.length !== prepared.policyCount ||
+    plan.bundle.tombstones.length !== prepared.tombstoneCount ||
+    destinationAbsenceHash(
+      prepared.destinationName,
+      publicIdentity(parent.identity),
+    ) !== prepared.destinationHash
+  )
+    fail("stale_plan", "restore plan is stale");
+}
+
+function verifyCompletedDestination(
+  destination: BoundDirectory,
+  plan: RestorePlan,
+): void {
+  for (const relative of FINAL_DIRECTORIES) {
+    const directory = openPrivateDirectory(
+      path.join(destination.path, relative),
+    );
+    closeChecked(directory.descriptor);
+  }
+  for (const output of plan.outputs) {
+    const bytes = plan.outputBytes.get(output.path);
+    if (bytes === undefined) fail("invalid_plan", "restore plan is invalid");
+    const directory = openPrivateDirectory(
+      path.join(destination.path, path.dirname(output.path)),
+    );
+    try {
+      verifyExactFile(directory, path.basename(output.path), bytes, 1n);
+    } finally {
+      closeChecked(directory.descriptor);
+    }
+  }
+  assertDirectory(destination);
+}
+
+export interface InspectIsolatedRestoreStatusInputV1 {
+  destinationParent: string;
+  prepared: PreparedIsolatedRestoreV1;
+  expectedDestinationParent: RestoreDirectoryIdentityV1;
+}
+
+/** Inspect approved restore state without normalizing or recovering it. */
+export function inspectIsolatedRestoreStatus(
+  input: InspectIsolatedRestoreStatusInputV1,
+): IsolatedRestoreStatusV1 {
+  return boundary(() => {
+    const prepared = validatePreparedIsolatedRestore(input.prepared);
+    try {
+      const parentPath = validatePath(input.destinationParent, "destination");
+      let parent: BoundDirectory | undefined;
+      let transaction: LoadedTransaction | undefined;
+      try {
+        parent = openPrivateDirectory(parentPath);
+        assertExpectedDirectory(parent, input.expectedDestinationParent);
+        if (
+          prepared.destinationParent.dev !== parent.identity.dev.toString() ||
+          prepared.destinationParent.ino !== parent.identity.ino.toString()
+        )
+          fail("stale_plan", "restore plan is stale");
+        const stagePath = transactionPath(
+          parent.path,
+          prepared.destinationName,
+        );
+        try {
+          fs.lstatSync(stagePath, { bigint: true });
+          transaction = loadTransaction(
+            parent,
+            prepared.destinationName,
+            prepared.vaultId,
+          );
+          assertTransactionMatchesPrepared(transaction, prepared);
+          const status = transaction.committed ? "cleanup_pending" : "pending";
+          closeChecked(transaction.stage.descriptor);
+          transaction = undefined;
+          const completedParent = parent;
+          parent = undefined;
+          closeChecked(completedParent.descriptor);
+          return status === "cleanup_pending"
+            ? {
+                status,
+                result: preparedResult(prepared, "recovered"),
+              }
+            : { status };
+        } catch (error) {
+          if (transaction !== undefined) {
+            closeCleanup(transaction.stage.descriptor);
+            transaction = undefined;
+          }
+          if (errorCode(error) !== "ENOENT") throw error;
+        }
+
+        if (parent === undefined)
+          fail("storage_changed", "restore directory changed during access");
+        const activeParent = parent;
+        const destinationPath = path.join(
+          activeParent.path,
+          prepared.destinationName,
+        );
+        let destination: BoundDirectory;
+        try {
+          destination = openPrivateDirectory(destinationPath);
+        } catch (error) {
+          if (errorCode(error) !== "ENOENT") throw error;
+          assertDirectory(activeParent);
+          const completedParent = activeParent;
+          parent = undefined;
+          closeChecked(completedParent.descriptor);
+          return { status: "unknown" };
+        }
+        try {
+          let marker: Buffer | undefined;
+          try {
+            marker = readBoundRegular(
+              destination,
+              RESTORE_MARKER,
+              MAX_INTENT_BYTES,
+              1n,
+            ).bytes;
+          } catch (error) {
+            if (errorCode(error) !== "ENOENT") throw error;
+          }
+          let bundle: BackupBundleV1;
+          try {
+            bundle = loadRestoredVault(destination.path);
+          } catch {
+            fail(
+              "verification_failed",
+              "restored authority failed strict validation",
+            );
+          }
+          const bytes = Buffer.from(serializeBackupFile(bundle));
+          const plan = buildRestorePlan(bundle, bytes);
+          assertPlanMatchesPrepared(plan, activeParent, prepared);
+          verifyCompletedDestination(destination, plan);
+          if (marker !== undefined) {
+            const intent = parseIntent(marker);
+            if (
+              intent.destinationName !== prepared.destinationName ||
+              intent.parentDev !== prepared.destinationParent.dev ||
+              intent.parentIno !== prepared.destinationParent.ino ||
+              intent.vaultId !== prepared.vaultId ||
+              intent.backupHash !== prepared.fileHash ||
+              intent.backupByteLength !== prepared.byteLength ||
+              intent.planHash !== prepared.restorePlanHash
+            )
+              fail("stale_plan", "restore plan is stale");
+          }
+          closeChecked(destination.descriptor);
+          const completedParent = activeParent;
+          parent = undefined;
+          closeChecked(completedParent.descriptor);
+          return {
+            status: marker === undefined ? "complete" : "cleanup_pending",
+            result: preparedResult(prepared, "recovered"),
+          };
+        } catch (error) {
+          closeCleanup(destination.descriptor);
+          throw error;
+        }
+      } finally {
+        if (transaction !== undefined)
+          closeCleanup(transaction.stage.descriptor);
+        if (parent !== undefined) closeCleanup(parent.descriptor);
+      }
+    } catch {
+      return { status: "unavailable" };
+    }
+  });
+}
+
 /** Restore one canonical backup into one absent destination vault. */
 export function restoreBackupIsolated(
   input: IsolatedRestoreInputV1,
 ): IsolatedRestoreResultV1 {
   return boundary(() => {
+    const prepared =
+      input.prepared === undefined
+        ? undefined
+        : validatePreparedIsolatedRestore(input.prepared);
     const destinationParent = validatePath(
       input.destinationParent,
       "destination",
     );
     const destinationName = validateLeaf(input.destinationName);
-    const plan = loadExternalBackup(
+    const loaded = loadExternalBackup(
       input.backupDirectory,
       input.backupFilename,
       input.expectedVaultId,
+      input.expectedBackupDirectory ?? prepared?.sourceDirectory,
     );
+    const plan = loaded.plan;
     let parent: BoundDirectory | undefined;
     let transaction: LoadedTransaction | undefined;
     try {
       parent = openPrivateDirectory(destinationParent);
+      assertExpectedDirectory(
+        parent,
+        input.expectedDestinationParent ?? prepared?.destinationParent,
+      );
       inspectAbsent(path.join(parent.path, destinationName));
       inspectAbsent(transactionPath(parent.path, destinationName));
+      if (prepared !== undefined)
+        assertPreparedMatches(
+          prepared,
+          preparedFor(
+            validateLeaf(input.backupFilename, ".mbak"),
+            destinationName,
+            loaded,
+            publicIdentity(parent.identity),
+          ),
+        );
       const staged = stageTransaction(
         parent,
         destinationName,
@@ -2324,17 +3174,42 @@ export function restoreBackupIsolated(
   });
 }
 
+/** Commit only the exact prepared source and absent destination capability. */
+export function commitPreparedIsolatedRestore(
+  input: CommitPreparedIsolatedRestoreInputV1,
+): IsolatedRestoreResultV1 {
+  const prepared = validatePreparedIsolatedRestore(input.prepared);
+  return restoreBackupIsolated({
+    backupDirectory: input.backupDirectory,
+    backupFilename: prepared.backupFilename,
+    destinationParent: input.destinationParent,
+    destinationName: prepared.destinationName,
+    expectedVaultId: prepared.vaultId,
+    expectedBackupDirectory: input.expectedBackupDirectory,
+    expectedDestinationParent: input.expectedDestinationParent,
+    prepared,
+  });
+}
+
 /** Roll back pre-intent staging or roll forward a durable isolated restore. */
 export function recoverIsolatedRestore(
   input: RestoreRecoveryInputV1,
 ): IsolatedRestoreResultV1 {
   return boundary(() => {
+    const prepared =
+      input.prepared === undefined
+        ? undefined
+        : validatePreparedIsolatedRestore(input.prepared);
     const parentPath = validatePath(input.destinationParent, "destination");
     const destinationName = validateLeaf(input.destinationName);
     let parent: BoundDirectory | undefined;
     let transaction: LoadedTransaction | undefined;
     try {
       parent = openPrivateDirectory(parentPath);
+      assertExpectedDirectory(
+        parent,
+        input.expectedDestinationParent ?? prepared?.destinationParent,
+      );
       const stagePath = transactionPath(parent.path, destinationName);
       try {
         fs.lstatSync(stagePath, { bigint: true });
@@ -2345,6 +3220,7 @@ export function recoverIsolatedRestore(
           destinationName,
           input.expectedVaultId,
           stagePath,
+          prepared,
         );
         if (completed !== undefined) {
           closeChecked(parent.descriptor);
@@ -2361,6 +3237,7 @@ export function recoverIsolatedRestore(
           destinationName,
           input.expectedVaultId,
         );
+        assertTransactionMatchesPrepared(transaction, prepared);
       } catch (error) {
         if (
           !(error instanceof BackupRestoreError) ||
@@ -2372,6 +3249,7 @@ export function recoverIsolatedRestore(
           destinationName,
           input.expectedVaultId,
           stagePath,
+          prepared,
         );
         if (completed !== undefined) {
           closeChecked(parent.descriptor);

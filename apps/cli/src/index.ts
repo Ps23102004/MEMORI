@@ -7,10 +7,13 @@ import {
   LoopbackDaemonClient,
   MemoriClientError,
   assertLoopbackBaseUrl,
+  type BackupFileRequest,
   type ContextPreviewRequest,
   type CreatePolicyInput,
   type DaemonClient,
   type HandoffRequest,
+  type IsolatedRestoreCommitRequest,
+  type IsolatedRestoreOutcomeRequest,
   type PortableCommitRequest,
   type PortableStatusRequest,
   type ProposeRequest,
@@ -132,12 +135,20 @@ export const USAGE = [
   "  portable recover",
   "  portable status import --plan-hash HASH",
   "  portable status export FILE.mem --plan-hash HASH --output-hash HASH",
+  "  backup create FILE.mbak",
+  "  backup status FILE.mbak",
+  "  restore preview FILE.mbak DESTINATION",
+  "  restore commit FILE.mbak DESTINATION --plan-hash HASH --backup-hash HASH --destination-hash HASH --approve-plaintext-restore",
+  "  restore recover DESTINATION --plan-hash HASH --backup-hash HASH",
+  "  restore status DESTINATION --plan-hash HASH --backup-hash HASH",
   "  daemon [--init]    describe daemon start; process entry executes when requested",
   "  help | version",
   "",
   "identity and authority time are credential/daemon controlled, never CLI flags.",
   "portable previews omit memory content and perform no secret scanning.",
   "portable commit approval attests an independent out-of-band plaintext/secret review.",
+  "backup files and restores are plaintext; MEMORI performs no secret scan and makes no encryption claim.",
+  "isolated restore creates only an absent destination and never merges or overwrites.",
 ].join("\n");
 
 class CliUsageError extends Error {}
@@ -293,6 +304,43 @@ function portableFilename(value: string): string {
   )
     throw new CliUsageError("portable filename is invalid");
   return value;
+}
+
+function safeFilesystemLeaf(
+  value: string,
+  suffix: string | undefined,
+  field: string,
+): string {
+  if (
+    value.length === 0 ||
+    Buffer.byteLength(value, "utf8") > 255 ||
+    (suffix !== undefined && (!value.endsWith(suffix) || value === suffix)) ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    /[\x00-\x1f\x7f:<>"|?*]/.test(value) ||
+    /[\ud800-\udfff]/u.test(value) ||
+    /[. ]$/.test(value)
+  )
+    throw new CliUsageError(`${field} is invalid`);
+  const stem = suffix === undefined ? value : value.slice(0, -suffix.length);
+  const deviceStem = stem.split(".")[0]?.toLowerCase() ?? "";
+  if (
+    stem.length === 0 ||
+    stem === "." ||
+    stem === ".." ||
+    ["con", "prn", "aux", "nul", "clock$"].includes(deviceStem) ||
+    /^(?:com|lpt)[1-9]$/.test(deviceStem)
+  )
+    throw new CliUsageError(`${field} is invalid`);
+  return value;
+}
+
+function backupFilename(value: string): string {
+  return safeFilesystemLeaf(value, ".mbak", "backup filename");
+}
+
+function restoreDestinationName(value: string): string {
+  return safeFilesystemLeaf(value, undefined, "restore destination");
 }
 
 function commaList(
@@ -704,6 +752,143 @@ async function portableCommand(
   throw new CliUsageError("portable command is invalid");
 }
 
+async function backupCommand(
+  tail: string[],
+  client: () => DaemonClient,
+  out: (value: string) => void,
+): Promise<CliResult> {
+  const operation = tail[0];
+  if (operation === "create" || operation === "status") {
+    const parsed = parseArgs(tail.slice(1), {}, 1, 1);
+    const input: BackupFileRequest = {
+      filename: backupFilename(parsed.positionals[0]!),
+    };
+    const result =
+      operation === "create"
+        ? await client().ownerCreateBackup(input)
+        : await client().ownerBackupStatus(input);
+    return {
+      code: 0,
+      action: `backup ${operation}`,
+      out: emitJson(out, result),
+    };
+  }
+  if (
+    tail.some(
+      (value) =>
+        value.startsWith("--") &&
+        isForbiddenFlag(value.slice(2).split("=", 1)[0]!),
+    )
+  )
+    throw new CliUsageError(
+      "identity, credential, and time options are forbidden",
+    );
+  throw new CliUsageError("backup command is invalid");
+}
+
+function restoreOutcomeRequest(
+  destinationName: string,
+  flags: Record<string, string | true>,
+): IsolatedRestoreOutcomeRequest {
+  const planHash = valueFlag(flags, "plan-hash");
+  const backupHash = valueFlag(flags, "backup-hash");
+  if (planHash === undefined || backupHash === undefined)
+    throw new CliUsageError("restore outcome requires hashes");
+  return {
+    destinationName: restoreDestinationName(destinationName),
+    planHash: digest(planHash, "plan hash"),
+    backupHash: digest(backupHash, "backup hash"),
+  };
+}
+
+async function restoreCommand(
+  tail: string[],
+  client: () => DaemonClient,
+  out: (value: string) => void,
+): Promise<CliResult> {
+  const operation = tail[0];
+  if (operation === "preview") {
+    const parsed = parseArgs(tail.slice(1), {}, 2, 2);
+    const result = await client().ownerPreviewIsolatedRestore({
+      filename: backupFilename(parsed.positionals[0]!),
+      destinationName: restoreDestinationName(parsed.positionals[1]!),
+    });
+    return {
+      code: 0,
+      action: "restore preview",
+      out: emitJson(out, result),
+    };
+  }
+  if (operation === "commit") {
+    const parsed = parseArgs(
+      tail.slice(1),
+      {
+        "plan-hash": "value",
+        "backup-hash": "value",
+        "destination-hash": "value",
+        "approve-plaintext-restore": "boolean",
+      },
+      2,
+      2,
+    );
+    const planHash = valueFlag(parsed.flags, "plan-hash");
+    const backupHash = valueFlag(parsed.flags, "backup-hash");
+    const destinationHash = valueFlag(parsed.flags, "destination-hash");
+    if (
+      planHash === undefined ||
+      backupHash === undefined ||
+      destinationHash === undefined ||
+      parsed.flags["approve-plaintext-restore"] !== true
+    )
+      throw new CliUsageError(
+        "restore commit requires hashes and plaintext-review approval",
+      );
+    const input: IsolatedRestoreCommitRequest = {
+      filename: backupFilename(parsed.positionals[0]!),
+      destinationName: restoreDestinationName(parsed.positionals[1]!),
+      planHash: digest(planHash, "plan hash"),
+      backupHash: digest(backupHash, "backup hash"),
+      destinationHash: digest(destinationHash, "destination hash"),
+      plaintextReviewApproved: true,
+    };
+    const result = await client().ownerCommitIsolatedRestore(input);
+    return {
+      code: 0,
+      action: "restore commit",
+      out: emitJson(out, result),
+    };
+  }
+  if (operation === "recover" || operation === "status") {
+    const parsed = parseArgs(
+      tail.slice(1),
+      { "plan-hash": "value", "backup-hash": "value" },
+      1,
+      1,
+    );
+    const input = restoreOutcomeRequest(parsed.positionals[0]!, parsed.flags);
+    const result =
+      operation === "recover"
+        ? await client().ownerRecoverIsolatedRestore(input)
+        : await client().ownerIsolatedRestoreStatus(input);
+    return {
+      code: 0,
+      action: `restore ${operation}`,
+      out: emitJson(out, result),
+    };
+  }
+  if (
+    tail.some(
+      (value) =>
+        value.startsWith("--") &&
+        isForbiddenFlag(value.slice(2).split("=", 1)[0]!),
+    )
+  )
+    throw new CliUsageError(
+      "identity, credential, and time options are forbidden",
+    );
+  throw new CliUsageError("restore command is invalid");
+}
+
 /** Run one command. Validation completes before any client method dispatch. */
 export async function runCli(
   argv: string[],
@@ -844,6 +1029,10 @@ export async function runCli(
         return await assistantCommand(tail, client, env, out);
       case "portable":
         return await portableCommand(tail, client, out);
+      case "backup":
+        return await backupCommand(tail, client, out);
+      case "restore":
+        return await restoreCommand(tail, client, out);
       case "daemon":
       case "start": {
         const parsed = parseArgs(tail, { init: "boolean" }, 0, 0);

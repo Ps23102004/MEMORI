@@ -50,8 +50,14 @@ rebuild, and official MCP reads. Physical canonical/projection cleanup is resuma
 and a truthful owner result reports pending cleanup. Current portable export/import
 and newly created strict local backups suppress tombstoned canonical records.
 Isolated restore publishes the complete tombstone history before restored records
-and rebuilds its disposable projection. Cache, vector, and durable FTS propagation
-are not yet claimed. Record, handoff, deletion, rebuild, backup publication, and
-restore serialization is in-process only; multiple daemons are not a supported
-concurrent-writer configuration. Old external backups, physical flash erasure,
-user-managed copies, and deletion from third-party logs are outside MEMORI's control.
+and rebuilds its disposable projection. The P0-4D owner wire returns only bounded
+leaf names, hashes, revisions, counts, and status; no path, credential, identity,
+time, or memory content is returned. Restored policies remain inert until the
+owner creates fresh credentials, and the built flow proves source credentials are
+rejected. Backups are plaintext and may contain user-authored secrets; approval is
+an owner attestation, not automatic scanning. Cache, vector, and durable FTS
+propagation are not yet claimed. Record, handoff, deletion, rebuild, backup
+publication, and restore serialization is in-process only; multiple daemons are
+not a supported concurrent-writer configuration. Old external backups, physical
+flash erasure, user-managed copies, and deletion from third-party logs are outside
+MEMORI's control.

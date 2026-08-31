@@ -27,6 +27,7 @@ export interface DaemonEnv {
   allowedOrigins: string[];
   portableInboxDirectory?: string;
   portableOutboxDirectory?: string;
+  restoreParentDirectory?: string;
 }
 
 /** Read the daemon configuration from the (immutable) environment. */
@@ -45,6 +46,7 @@ export function readDaemonEnv(): DaemonEnv {
       : process.env.MEMORI_ALLOWED_ORIGINS.split(",");
   const portableInboxDirectory = process.env.MEMORI_PORTABLE_INBOX_DIR;
   const portableOutboxDirectory = process.env.MEMORI_PORTABLE_OUTBOX_DIR;
+  const restoreParentDirectory = process.env.MEMORI_RESTORE_PARENT_DIR;
   return {
     vaultDir,
     host,
@@ -58,6 +60,9 @@ export function readDaemonEnv(): DaemonEnv {
     ...(portableOutboxDirectory === undefined || portableOutboxDirectory === ""
       ? {}
       : { portableOutboxDirectory }),
+    ...(restoreParentDirectory === undefined || restoreParentDirectory === ""
+      ? {}
+      : { restoreParentDirectory }),
   };
 }
 
@@ -76,6 +81,8 @@ function daemonConfig(
     override.portableInboxDirectory ?? defaults.portableInboxDirectory;
   const portableOutboxDirectory =
     override.portableOutboxDirectory ?? defaults.portableOutboxDirectory;
+  const restoreParentDirectory =
+    override.restoreParentDirectory ?? defaults.restoreParentDirectory;
   if (
     typeof vaultDir !== "string" ||
     vaultDir.trim() === "" ||
@@ -105,7 +112,12 @@ function daemonConfig(
       (typeof portableOutboxDirectory !== "string" ||
         portableOutboxDirectory.length === 0 ||
         portableOutboxDirectory.length > 4096 ||
-        /[\x00-\x1f\x7f]/.test(portableOutboxDirectory)))
+        /[\x00-\x1f\x7f]/.test(portableOutboxDirectory))) ||
+    (restoreParentDirectory !== undefined &&
+      (typeof restoreParentDirectory !== "string" ||
+        restoreParentDirectory.length === 0 ||
+        restoreParentDirectory.length > 4096 ||
+        /[\x00-\x1f\x7f]/.test(restoreParentDirectory)))
   )
     throw new Error("daemon configuration is invalid");
   return {
@@ -119,6 +131,7 @@ function daemonConfig(
     ...(portableOutboxDirectory === undefined
       ? {}
       : { portableOutboxDirectory }),
+    ...(restoreParentDirectory === undefined ? {} : { restoreParentDirectory }),
   };
 }
 
@@ -190,6 +203,9 @@ export async function runDaemon(
       ...(cfg.portableOutboxDirectory === undefined
         ? {}
         : { portableOutboxDirectory: cfg.portableOutboxDirectory }),
+      ...(cfg.restoreParentDirectory === undefined
+        ? {}
+        : { restoreParentDirectory: cfg.restoreParentDirectory }),
     });
   } catch {
     log("daemon startup failed");

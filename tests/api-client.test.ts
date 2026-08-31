@@ -45,6 +45,49 @@ function portableSummary(operation: "export" | "import") {
   };
 }
 
+function backupPublication(filename = "owner backup.mbak") {
+  return {
+    filename,
+    vaultId: "vault_backup_public",
+    sourceRevision: 3,
+    byteLength: 2048,
+    fileHash: "6".repeat(64),
+  };
+}
+
+function restorePlan() {
+  return {
+    schema: "memori-backup-restore-plan/1",
+    operation: "restore",
+    vaultId: "vault_backup_public",
+    sourceRevision: 3,
+    backupByteLength: 2048,
+    backupHash: HASHES.source,
+    destinationHash: HASHES.destination,
+    planHash: HASHES.plan,
+    counts: { records: 1, policies: 1, tombstones: 0 },
+    encryption: "plaintext",
+    contentIncluded: false,
+    overwrite: false,
+    committable: true,
+  } as const;
+}
+
+function restoreOutcome(status: "committed" | "cleanup_pending" = "committed") {
+  return {
+    status,
+    result: {
+      vaultId: "vault_backup_public",
+      sourceRevision: 3,
+      backupByteLength: 2048,
+      backupHash: HASHES.source,
+      recordCount: 1,
+      policyCount: 1,
+      tombstoneCount: 0,
+    },
+  };
+}
+
 interface RunningServer {
   baseUrl: string;
   close(): Promise<void>;
@@ -871,6 +914,223 @@ describe(
         planHash: HASHES.plan,
         outputHash: HASHES.output,
       });
+    });
+
+    it("routes the exact backup and isolated-restore owner surface", async () => {
+      const calls: Array<{ route: string; body: unknown }> = [];
+      const server = await startServer("127.0.0.1", async (req, res) => {
+        const body = JSON.parse(await requestBody(req)) as unknown;
+        calls.push({ route: req.url ?? "", body });
+        switch (req.url) {
+          case "/v1/admin/backup/create":
+            sendJson(res, backupPublication());
+            return;
+          case "/v1/admin/backup/status":
+            sendJson(res, {
+              status: "published",
+              publication: backupPublication(),
+            });
+            return;
+          case "/v1/admin/restore/preview":
+            sendJson(res, restorePlan());
+            return;
+          case "/v1/admin/restore/commit":
+            sendJson(res, restoreOutcome());
+            return;
+          case "/v1/admin/restore/recover":
+            sendJson(res, restoreOutcome("cleanup_pending"));
+            return;
+          case "/v1/admin/restore/status":
+            sendJson(res, { status: "pending" });
+            return;
+          default:
+            sendJson(
+              res,
+              { error: { code: "missing", message: "missing" } },
+              404,
+            );
+        }
+      });
+      const file = { filename: "owner backup.mbak" };
+      const preview = {
+        ...file,
+        destinationName: "restored vault",
+      };
+      const outcome = {
+        destinationName: "restored vault",
+        planHash: HASHES.plan,
+        backupHash: HASHES.source,
+      };
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        assert.eq(await client.ownerCreateBackup(file), backupPublication());
+        assert.eq(await client.ownerBackupStatus(file), {
+          status: "published",
+          publication: backupPublication(),
+        });
+        assert.eq(
+          await client.ownerPreviewIsolatedRestore(preview),
+          restorePlan(),
+        );
+        assert.eq(
+          await client.ownerCommitIsolatedRestore({
+            ...preview,
+            planHash: HASHES.plan,
+            backupHash: HASHES.source,
+            destinationHash: HASHES.destination,
+            plaintextReviewApproved: true,
+          }),
+          restoreOutcome(),
+        );
+        assert.eq(
+          await client.ownerRecoverIsolatedRestore(outcome),
+          restoreOutcome("cleanup_pending"),
+        );
+        assert.eq(await client.ownerIsolatedRestoreStatus(outcome), {
+          status: "pending",
+        });
+      } finally {
+        await server.close();
+      }
+      assert.eq(
+        calls.map((call) => call.route),
+        [
+          "/v1/admin/backup/create",
+          "/v1/admin/backup/status",
+          "/v1/admin/restore/preview",
+          "/v1/admin/restore/commit",
+          "/v1/admin/restore/recover",
+          "/v1/admin/restore/status",
+        ],
+      );
+      assert.eq(calls[0]?.body, file);
+      assert.eq(calls[1]?.body, file);
+      assert.eq(calls[2]?.body, preview);
+      assert.eq(calls[3]?.body, {
+        ...preview,
+        planHash: HASHES.plan,
+        backupHash: HASHES.source,
+        destinationHash: HASHES.destination,
+        plaintextReviewApproved: true,
+      });
+      assert.eq(calls[4]?.body, outcome);
+      assert.eq(calls[5]?.body, outcome);
+    });
+
+    it("strictly validates backup responses and never retries mutations", async () => {
+      let requests = 0;
+      const server = await startServer("127.0.0.1", async (req, res) => {
+        requests++;
+        await requestBody(req);
+        if (requests === 1) {
+          sendJson(res, {
+            ...backupPublication("leaky.mbak"),
+            absolutePath: `/tmp/${SERVER_SECRET}/leaky.mbak`,
+          });
+          return;
+        }
+        if (requests === 2) {
+          sendJson(res, {
+            status: "unknown",
+            publication: backupPublication(),
+          });
+          return;
+        }
+        if (requests === 3) {
+          sendJson(res, { ...restorePlan(), memoryText: SERVER_SECRET });
+          return;
+        }
+        if (requests === 4) {
+          sendJson(res, { status: "unknown", result: restoreOutcome().result });
+          return;
+        }
+        if (requests === 5) {
+          sendJson(
+            res,
+            { error: { code: "restore_failed", message: SERVER_SECRET } },
+            500,
+          );
+          return;
+        }
+        req.resume();
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+          timeoutMs: 500,
+        });
+        await asyncClientError(
+          "outcome_unknown",
+          () => client.ownerCreateBackup({ filename: "leaky.mbak" }),
+          [SERVER_SECRET],
+        );
+        await asyncClientError("invalid_response", () =>
+          client.ownerBackupStatus({ filename: "owner.mbak" }),
+        );
+        await asyncClientError(
+          "invalid_response",
+          () =>
+            client.ownerPreviewIsolatedRestore({
+              filename: "owner.mbak",
+              destinationName: "restored",
+            }),
+          [SERVER_SECRET],
+        );
+        await asyncClientError("outcome_unknown", () =>
+          client.ownerCommitIsolatedRestore({
+            filename: "owner.mbak",
+            destinationName: "restored",
+            planHash: HASHES.plan,
+            backupHash: HASHES.source,
+            destinationHash: HASHES.destination,
+            plaintextReviewApproved: true,
+          }),
+        );
+        await asyncClientError(
+          "http_error",
+          () =>
+            client.ownerRecoverIsolatedRestore({
+              destinationName: "restored",
+              planHash: HASHES.plan,
+              backupHash: HASHES.source,
+            }),
+          [SERVER_SECRET],
+        );
+        await asyncClientError("outcome_unknown", () =>
+          client.ownerCreateBackup(
+            { filename: "timeout.mbak" },
+            { timeoutMs: 20 },
+          ),
+        );
+        assert.eq(
+          requests,
+          6,
+          "backup and restore mutations are single-attempt",
+        );
+
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await asyncClientError("aborted", () =>
+          client.ownerCommitIsolatedRestore(
+            {
+              filename: "owner.mbak",
+              destinationName: "restored",
+              planHash: HASHES.plan,
+              backupHash: HASHES.source,
+              destinationHash: HASHES.destination,
+              plaintextReviewApproved: true,
+            },
+            { signal: preAborted.signal },
+          ),
+        );
+        assert.eq(requests, 6, "pre-dispatch abort sends no request");
+      } finally {
+        await server.close();
+      }
     });
 
     it("accepts bounded portable samples while rejecting unstructured conflict text", async () => {

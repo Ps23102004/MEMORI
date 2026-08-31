@@ -2,6 +2,9 @@ import * as fs from "node:fs";
 import { TextDecoder } from "node:util";
 import type { AccessReceiptV1 } from "@memori/schema";
 import {
+  type BackupFileRequest,
+  type BackupPublicationResult,
+  type BackupStatusResult,
   type ContextPreviewRequest,
   type ContextPreviewResult,
   type CreatePolicyInput,
@@ -10,6 +13,12 @@ import {
   type HandoffRequest,
   type HandoffResult,
   type Health,
+  type IsolatedRestoreCommitRequest,
+  type IsolatedRestoreOutcomeRequest,
+  type IsolatedRestoreOutcomeResult,
+  type IsolatedRestorePlanSummary,
+  type IsolatedRestorePreviewRequest,
+  type IsolatedRestoreResultMetadata,
   type ProposalResult,
   type ProposeRequest,
   type PortableActionSummary,
@@ -651,6 +660,180 @@ function portableOutcomeStatus(value: unknown): PortableOutcomeStatus {
   return { status: row.status };
 }
 
+function responseBackupFilename(value: unknown): string {
+  const filename = responseString(value, 255);
+  if (
+    Buffer.byteLength(filename, "utf8") > 255 ||
+    !filename.endsWith(".mbak") ||
+    filename === ".mbak" ||
+    filename.includes("/") ||
+    filename.includes("\\") ||
+    /[\x00-\x1f\x7f:<>"|?*]/.test(filename) ||
+    /[. ]\.mbak$/.test(filename) ||
+    /[\ud800-\udfff]/u.test(filename)
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const stem = filename.slice(0, -5);
+  const deviceStem = stem.split(".")[0]?.toLowerCase() ?? "";
+  if (
+    stem === "." ||
+    stem === ".." ||
+    ["con", "prn", "aux", "nul", "clock$"].includes(deviceStem) ||
+    /^(?:com|lpt)[1-9]$/.test(deviceStem)
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return filename;
+}
+
+function backupPublication(value: unknown): BackupPublicationResult {
+  const row = exactRecord(value, [
+    "filename",
+    "vaultId",
+    "sourceRevision",
+    "byteLength",
+    "fileHash",
+  ]);
+  const byteLength = responseInteger(row.byteLength, 64 * 1024 * 1024);
+  if (byteLength < 1) fail("invalid_response", "daemon response is invalid");
+  return {
+    filename: responseBackupFilename(row.filename),
+    vaultId: responsePortableId(row.vaultId),
+    sourceRevision: responseInteger(
+      row.sourceRevision,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    byteLength,
+    fileHash: responseDigest(row.fileHash),
+  };
+}
+
+function backupStatus(value: unknown): BackupStatusResult {
+  const row = exactRecord(value, ["status"], ["publication"]);
+  if (row.status === "unknown") {
+    exactRecord(value, ["status"]);
+    return { status: "unknown" };
+  }
+  if (row.status !== "published")
+    fail("invalid_response", "daemon response is invalid");
+  exactRecord(value, ["status", "publication"]);
+  return {
+    status: "published",
+    publication: backupPublication(row.publication),
+  };
+}
+
+function restoreCounts(value: unknown): {
+  records: number;
+  policies: number;
+  tombstones: number;
+} {
+  const row = exactRecord(value, ["records", "policies", "tombstones"]);
+  return {
+    records: responseInteger(row.records),
+    policies: responseInteger(row.policies, 1024),
+    tombstones: responseInteger(row.tombstones),
+  };
+}
+
+function isolatedRestorePlan(value: unknown): IsolatedRestorePlanSummary {
+  const row = exactRecord(value, [
+    "schema",
+    "operation",
+    "vaultId",
+    "sourceRevision",
+    "backupByteLength",
+    "backupHash",
+    "destinationHash",
+    "planHash",
+    "counts",
+    "encryption",
+    "contentIncluded",
+    "overwrite",
+    "committable",
+  ]);
+  if (
+    row.schema !== "memori-backup-restore-plan/1" ||
+    row.operation !== "restore" ||
+    row.encryption !== "plaintext" ||
+    row.contentIncluded !== false ||
+    row.overwrite !== false ||
+    row.committable !== true
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const backupByteLength = responseInteger(
+    row.backupByteLength,
+    64 * 1024 * 1024,
+  );
+  if (backupByteLength < 1)
+    fail("invalid_response", "daemon response is invalid");
+  return {
+    schema: "memori-backup-restore-plan/1",
+    operation: "restore",
+    vaultId: responsePortableId(row.vaultId),
+    sourceRevision: responseInteger(
+      row.sourceRevision,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    backupByteLength,
+    backupHash: responseDigest(row.backupHash),
+    destinationHash: responseDigest(row.destinationHash),
+    planHash: responseDigest(row.planHash),
+    counts: restoreCounts(row.counts),
+    encryption: "plaintext",
+    contentIncluded: false,
+    overwrite: false,
+    committable: true,
+  };
+}
+
+function isolatedRestoreMetadata(
+  value: unknown,
+): IsolatedRestoreResultMetadata {
+  const row = exactRecord(value, [
+    "vaultId",
+    "sourceRevision",
+    "backupByteLength",
+    "backupHash",
+    "recordCount",
+    "policyCount",
+    "tombstoneCount",
+  ]);
+  const backupByteLength = responseInteger(
+    row.backupByteLength,
+    64 * 1024 * 1024,
+  );
+  if (backupByteLength < 1)
+    fail("invalid_response", "daemon response is invalid");
+  return {
+    vaultId: responsePortableId(row.vaultId),
+    sourceRevision: responseInteger(
+      row.sourceRevision,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    backupByteLength,
+    backupHash: responseDigest(row.backupHash),
+    recordCount: responseInteger(row.recordCount),
+    policyCount: responseInteger(row.policyCount, 1024),
+    tombstoneCount: responseInteger(row.tombstoneCount),
+  };
+}
+
+function isolatedRestoreOutcome(value: unknown): IsolatedRestoreOutcomeResult {
+  const row = exactRecord(value, ["status"], ["result"]);
+  if (
+    row.status === "unknown" ||
+    row.status === "pending" ||
+    row.status === "unavailable"
+  ) {
+    exactRecord(value, ["status"]);
+    return { status: row.status };
+  }
+  if (row.status !== "committed" && row.status !== "cleanup_pending")
+    fail("invalid_response", "daemon response is invalid");
+  exactRecord(value, ["status", "result"]);
+  return { status: row.status, result: isolatedRestoreMetadata(row.result) };
+}
+
 async function cancelBody(response: Response): Promise<void> {
   try {
     await response.body?.cancel();
@@ -981,6 +1164,81 @@ export class LoopbackDaemonClient implements DaemonClient {
     options?: RequestOptions,
   ): Promise<{ assistantId: string; tokenPath: string }> {
     return this.request("POST", "/v1/admin/policy", input, options);
+  }
+
+  ownerCreateBackup(
+    input: BackupFileRequest,
+    options?: RequestOptions,
+  ): Promise<BackupPublicationResult> {
+    return this.portableMutation(
+      "/v1/admin/backup/create",
+      input,
+      options,
+      backupPublication,
+    );
+  }
+
+  async ownerBackupStatus(
+    input: BackupFileRequest,
+    options?: RequestOptions,
+  ): Promise<BackupStatusResult> {
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/admin/backup/status",
+      input,
+      options,
+    );
+    return backupStatus(payload);
+  }
+
+  async ownerPreviewIsolatedRestore(
+    input: IsolatedRestorePreviewRequest,
+    options?: RequestOptions,
+  ): Promise<IsolatedRestorePlanSummary> {
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/admin/restore/preview",
+      input,
+      options,
+    );
+    return isolatedRestorePlan(payload);
+  }
+
+  ownerCommitIsolatedRestore(
+    input: IsolatedRestoreCommitRequest,
+    options?: RequestOptions,
+  ): Promise<IsolatedRestoreOutcomeResult> {
+    return this.portableMutation(
+      "/v1/admin/restore/commit",
+      input,
+      options,
+      isolatedRestoreOutcome,
+    );
+  }
+
+  ownerRecoverIsolatedRestore(
+    input: IsolatedRestoreOutcomeRequest,
+    options?: RequestOptions,
+  ): Promise<IsolatedRestoreOutcomeResult> {
+    return this.portableMutation(
+      "/v1/admin/restore/recover",
+      input,
+      options,
+      isolatedRestoreOutcome,
+    );
+  }
+
+  async ownerIsolatedRestoreStatus(
+    input: IsolatedRestoreOutcomeRequest,
+    options?: RequestOptions,
+  ): Promise<IsolatedRestoreOutcomeResult> {
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/admin/restore/status",
+      input,
+      options,
+    );
+    return isolatedRestoreOutcome(payload);
   }
 
   async ownerPreviewPortableExport(

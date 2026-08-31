@@ -10,11 +10,12 @@
 - P0-3C2 checkpoint: `93aeb22`
 - P0-4A checkpoint: `bf6144e`
 - P0-4B checkpoint: `49c4f91`
+- P0-4C checkpoint: `3af2aab`
 - Baseline audit date: 2026-08-30
 
 ## Working tree
 
-- This state records the dual-reviewed P0-4C isolated restore transaction and
+- This state records the independently reviewed P0-4D owner backup/restore workflow and
   its current verification.
 - No reset, clean, branch switch, push, or destructive operation performed.
 
@@ -48,13 +49,21 @@ startup/read barriers, and durable roll-forward cleanup. It exposes no public
 route. Both independent reviewers returned PASS after correcting startup,
 terminal ownership, canonical representation, hierarchy durability, COMMIT
 crash windows, and exact pending/final inode authority.
+P0-4D exposes six owner-only leaf/hash routes, strict API-client and CLI
+workflows, a restart-safe private 32-plan no-eviction registry, and a fresh
+restored-daemon built lifecycle. Old source credentials are rejected and fresh
+credentials retrieve restored memory through CLI, API client, and the unchanged
+four-tool official MCP. Independent review initially found only a noncanonical
+macOS temp fixture; production correctly failed closed, the fixture was fixed,
+and the fresh review returned PASS.
 
 ## Active task
 
-`P0-4D-OWNER-BACKUP-RESTORE` — checkpoint the dual-reviewed P0-4C isolated
-restore foundation, then add bounded owner-only HTTP/API-client/CLI backup and
-restore workflows plus a fresh restored-destination built lifecycle. Backup
-remains outside `.mem`; assistant MCP tools and encryption claims are excluded.
+`P0-WEB-FOUNDATION` — checkpoint the completed P0-4D owner workflow, then build
+the earliest remaining P0 dependency: a real web application backed by the
+browser-safe loopback client, followed by nonempty accessibility and responsive
+browser gates. Backup remains outside `.mem`; assistant MCP tools and encryption
+claims are excluded.
 
 ## Task board
 
@@ -75,6 +84,7 @@ remains outside `.mem`; assistant MCP tools and encryption claims are excluded.
 | P0-4A                | Establish deterministic canonical-authority backup object and fixed bytes          | GPT 5.6 Terra                                                    | implementer      | schema/audit validators, vault backup contract/codec, focused tests, recovery/truth-state docs                                          | PASS   | GPT 5.6 Sol plus GPT 5.5                                      | dual independent PASS after aggregate, allocation, manifest-checksum, tombstone-history, receipt-authority, event-state, framing, and exact-LF-row corrections; `memori-backup/1`; exact 48-byte `MEMBKUP\n` framing; allocation-bounded row/component/whole-file caps; typecheck/lint/format/diff PASS; unit 114/114; integration 117/117; security 180/180; full 214/214; verify/built E2E/double-build PASS                                                                                                                                                                                                                                                                         |
 | P0-4B                | Add strict local live-vault backup loading and exclusive publication               | GPT 5.6 Terra                                                    | implementer      | vault backup storage/manifest, Authority barrier, focused storage/fault tests, backup/recovery/truth-state docs                         | PASS   | GPT 5.6 Sol plus GPT 5.5                                      | dual independent PASS after audit-exclusion, backup-directory symlink, legacy-mode migration, source/destination substitution, temp ownership, and guard-close corrections; bounded non-mutating complete authority load; exact 0700/0600 descriptor-bound exclusive `.mbak`; root/backups identity held across load/publication; owner-only foundation method; typecheck/lint/format/diff PASS; unit 114/114; integration 137/137; security 200/200; full 234/234                                                                                                                                                                                                                     |
 | P0-4C                | Add absent-destination isolated restore and durable recovery                       | GPT 5.6 Terra                                                    | implementer      | vault restore transaction, shared record/projection rendering, Authority startup, focused restore/fault tests, truth-state docs         | PASS   | GPT 5.6 Sol plus GPT 5.5                                      | dual independent PASS after startup, terminal-marker, writer-byte, no-intent ownership, final-rmdir, parent-swap, directory-fsync, resumable-COMMIT, exact pending-pair, and read-only tree-preflight corrections; canonical self-hashed intent; tombstone-first no-replace publication; strict backup-byte round-trip; source-loss and terminal recovery; unknown state preserved; explicit cooperative-parent residual; typecheck/lint/format/diff PASS; unit 114/114; integration 156/156; security 219/219; full 253/253; 21 tests; verify/built E2E/double-build PASS                                                                                                             |
+| P0-4D                | Expose bounded owner backup/restore and prove fresh restored runtime               | GPT 5.6 Terra plus Codex Sol 5.6 integration                     | implementer      | vault registry, Authority, wire/HTTP/server, API client, CLI, E2E/smoke, focused tests, truth-state docs                                | PASS   | GPT 5.6 Sol                                                   | independent PASS after canonical macOS fixture correction; six owner leaf/hash routes; configured private restore root; content-free durable 32-plan no-eviction registry; strict API client; explicit plaintext-approval CLI; old-token rejection; fresh-credential CLI/API-client/official-MCP retrieval; exact four MCP tools; typecheck/lint/format/diff PASS; unit 114/114; integration 164/164; security 227/227; full 261/261; 21 tests; verify/built E2E/double-build PASS                                                                                                                                                                                                     |
 | P5A-1                | Recover coherent shared wire contract and consumers                                | GPT 5.6 Terra                                                    | implementer      | schema wire types, API contract, daemon response/authority, CLI/MCP adapters, two tests                                                 | PASS   | GPT 5.6 Sol plus GPT 5.6 Sol fallback for unavailable Kimi K3 | typecheck 0; unit 35/35; integration 21/21; security 9/9; full 49/49                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | P5A-2                | Repair TypeScript and test infrastructure                                          | GPT 5.6 Terra (fallback for unavailable Qwen3.8 27B and GLM 5.2) | implementer      | `tsconfig.check.json`, test runner, filtered-run cleanup test tag                                                                       | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                      | effective 17 aliases; exact 10-file discovery; typecheck 0; unit 35/35; integration 21/21; security 10/10 with empty isolated temp root; full 49/49; empty E2E/a11y exit 1; invalid filter exit 2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | P5A-3                | Harden the API client                                                              | GPT 5.6 Terra (fallback for unavailable GLM 5.2 and Kimi K3)     | implementer      | API-client source/tests and only necessary production caller adaptations                                                                | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                      | initial CHANGES_REQUIRED on redirect escape; C1 PASS with redirect target 0 requests; typecheck 0; unit 37/37; integration 31/31; security 22/22 with empty isolated temp root; full 61/61                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -155,8 +165,8 @@ remains outside `.mem`; assistant MCP tools and encryption claims are excluded.
   of no return. It publishes tombstones first, rebuilds the lexical projection,
   strictly reproduces the source backup bytes before COMMIT, resumes exact
   pending hard-link states, recovers before normal Authority open, and preserves
-  unknown state. It writes no credentials. Public owner workflows, merge,
-  overwrite, cross-vault rewrite, encryption, secret scanning, multi-daemon
+  unknown state. It writes no credentials. P0-4D adds owner-only workflows and
+  fresh-runtime proof. Merge, overwrite, cross-vault rewrite, encryption, secret scanning, multi-daemon
   coordination, and malicious same-UID pathname containment remain unclaimed.
   The tested cooperative-parent residual can leave only an empty transaction
   directory under a displaced parent when replacement occurs after `mkdir` but
@@ -164,24 +174,25 @@ remains outside `.mem`; assistant MCP tools and encryption claims are excluded.
 
 ## Current verification
 
-- P0-4C: `pnpm typecheck` and `pnpm lint` — PASS.
-- P0-4C: authoritative 131-file format and `git diff --check` — PASS with
+- P0-4D: `pnpm typecheck` and `pnpm lint` — PASS.
+- P0-4D: authoritative 131-file format and `git diff --check` — PASS with
   unrelated untracked `apps/mcp/src/bridge.ts` excluded and restored at SHA-256
-  `396e44c51adb945d8c4243064e299bcd98e71fc0f3bfeaf50aefa4ddcaf29084`.
-- P0-4C: test discovery — exactly 21 sorted test files.
-- P0-4C: `pnpm test:unit` — PASS, 114/114.
-- P0-4C: `pnpm test:integration` — PASS, 156/156.
-- P0-4C: `pnpm test:security` — PASS, 219/219.
-- P0-4C: `pnpm test` — PASS, 253/253 unique assertions.
-- P0-4C `pnpm verify` passes typecheck, narrow lint, authoritative format, build,
-  full 253/253, and built daemon/CLI/official-MCP/handoff-worker E2E. Its two
+  `46acc5993e7f28689b525a1f6f37b6818f8f9a5104dfad4e97817d3be46a9df8`.
+- P0-4D: test discovery — exactly 21 sorted test files.
+- P0-4D: `pnpm test:unit` — PASS, 114/114.
+- P0-4D: `pnpm test:integration` — PASS, 164/164.
+- P0-4D: `pnpm test:security` — PASS, 227/227.
+- P0-4D: `pnpm test` — PASS, 261/261 unique assertions.
+- P0-4D `pnpm verify` passes typecheck, narrow lint, authoritative format, build,
+  full 261/261, and built daemon/CLI/API-client/official-MCP/handoff-worker
+  backup→restore E2E. Its two
   builds emitted identical hashes.
 - `pnpm test:a11y` remains a truthful 0/0 exit-1 failure because no web app or
-  accessibility fixture exists. Both P0-4C independent reviews pass.
+  accessibility fixture exists. The fresh P0-4D independent review passes.
 
 ## Exact next action
 
-Checkpoint the dual-reviewed isolated restore foundation, then implement bounded
-owner-only HTTP/API-client/CLI backup and restore workflows and one fresh built
-daemon/search/official-MCP restored-destination lifecycle. Do not add assistant
-MCP backup tools, fold backup into `.mem`, or claim plaintext encryption.
+Checkpoint the independently reviewed owner backup/restore workflow, then begin
+the real web application and nonempty browser accessibility gates. Keep the
+benchmark correction and release hardening visible. Do not add assistant MCP
+backup tools, fold backup into `.mem`, or claim plaintext encryption.

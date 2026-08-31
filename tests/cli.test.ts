@@ -17,6 +17,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import {
   LoopbackDaemonClient,
   type AccessReceiptSummary,
+  type BackupFileRequest,
   type ContextPreviewRequest,
   type ContextPreviewResult,
   type CreatePolicyInput,
@@ -25,6 +26,10 @@ import {
   type HandoffRequest,
   type HandoffResult,
   type Health,
+  type IsolatedRestoreCommitRequest,
+  type IsolatedRestoreOutcomeRequest,
+  type IsolatedRestorePlanSummary,
+  type IsolatedRestorePreviewRequest,
   type PassportPreview,
   type PortableCommitRequest,
   type PortableFileRequest,
@@ -78,6 +83,18 @@ type _PreviewRequestIncludesActiveHandoff = Assert<
 >;
 type _HandoffRequestIsSafe = Assert<ExcludesForbiddenKeys<HandoffRequest>>;
 type _ProposeRequestIsSafe = Assert<ExcludesForbiddenKeys<ProposeRequest>>;
+type _BackupFileRequestIsSafe = Assert<
+  ExcludesForbiddenKeys<BackupFileRequest>
+>;
+type _RestorePreviewRequestIsSafe = Assert<
+  ExcludesForbiddenKeys<IsolatedRestorePreviewRequest>
+>;
+type _RestoreCommitRequestIsSafe = Assert<
+  ExcludesForbiddenKeys<IsolatedRestoreCommitRequest>
+>;
+type _RestoreOutcomeRequestIsSafe = Assert<
+  ExcludesForbiddenKeys<IsolatedRestoreOutcomeRequest>
+>;
 
 const REPOSITORY_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const CLI_ENTRY = join(REPOSITORY_ROOT, "apps", "cli", "src", "index.ts");
@@ -136,6 +153,34 @@ function portablePlan(operation: "export" | "import"): PortablePlanSummary {
     secretReviewRequired: true,
     planHash: "5".repeat(64),
     reviewContentIncluded: false,
+  };
+}
+
+function backupPublication(filename = "owner backup.mbak") {
+  return {
+    filename,
+    vaultId: "vault_fake",
+    sourceRevision: 1,
+    byteLength: 2048,
+    fileHash: "6".repeat(64),
+  };
+}
+
+function isolatedRestorePlan(): IsolatedRestorePlanSummary {
+  return {
+    schema: "memori-backup-restore-plan/1",
+    operation: "restore",
+    vaultId: "vault_fake",
+    sourceRevision: 1,
+    backupByteLength: 2048,
+    backupHash: "1".repeat(64),
+    destinationHash: "2".repeat(64),
+    planHash: "5".repeat(64),
+    counts: { records: 0, policies: 0, tombstones: 0 },
+    encryption: "plaintext",
+    contentIncluded: false,
+    overwrite: false,
+    committable: true,
   };
 }
 
@@ -243,6 +288,44 @@ function makeFakeClient(tokenPath = "/unavailable/token"): {
     }> {
       calls.push({ tool: "ownerCreateAssistantProfile", args: input });
       return { assistantId: input.assistantId, tokenPath };
+    },
+    async ownerCreateBackup(input: BackupFileRequest) {
+      calls.push({ tool: "ownerCreateBackup", args: input });
+      return backupPublication(input.filename);
+    },
+    async ownerBackupStatus(input: BackupFileRequest) {
+      calls.push({ tool: "ownerBackupStatus", args: input });
+      return {
+        status: "published" as const,
+        publication: backupPublication(input.filename),
+      };
+    },
+    async ownerPreviewIsolatedRestore(input: IsolatedRestorePreviewRequest) {
+      calls.push({ tool: "ownerPreviewIsolatedRestore", args: input });
+      return isolatedRestorePlan();
+    },
+    async ownerCommitIsolatedRestore(input: IsolatedRestoreCommitRequest) {
+      calls.push({ tool: "ownerCommitIsolatedRestore", args: input });
+      return {
+        status: "committed" as const,
+        result: {
+          vaultId: "vault_fake",
+          sourceRevision: 1,
+          backupByteLength: 2048,
+          backupHash: input.backupHash,
+          recordCount: 0,
+          policyCount: 0,
+          tombstoneCount: 0,
+        },
+      };
+    },
+    async ownerRecoverIsolatedRestore(input: IsolatedRestoreOutcomeRequest) {
+      calls.push({ tool: "ownerRecoverIsolatedRestore", args: input });
+      return { status: "pending" as const };
+    },
+    async ownerIsolatedRestoreStatus(input: IsolatedRestoreOutcomeRequest) {
+      calls.push({ tool: "ownerIsolatedRestoreStatus", args: input });
+      return { status: "unknown" as const };
     },
     async ownerPreviewPortableExport(
       input: PortableFileRequest,
@@ -524,6 +607,95 @@ describe(
         ).result.action,
         "portable status export",
       );
+
+      assert.eq(
+        (await invoke(["backup", "create", "owner copy.mbak"], client)).result
+          .action,
+        "backup create",
+      );
+      assert.eq(calls.at(-1), {
+        tool: "ownerCreateBackup",
+        args: { filename: "owner copy.mbak" },
+      });
+      assert.eq(
+        (await invoke(["backup", "status", "owner copy.mbak"], client)).result
+          .action,
+        "backup status",
+      );
+      assert.eq(calls.at(-1)?.tool, "ownerBackupStatus");
+      assert.eq(
+        (
+          await invoke(
+            ["restore", "preview", "owner copy.mbak", "restored vault"],
+            client,
+          )
+        ).result.action,
+        "restore preview",
+      );
+      assert.eq(calls.at(-1), {
+        tool: "ownerPreviewIsolatedRestore",
+        args: {
+          filename: "owner copy.mbak",
+          destinationName: "restored vault",
+        },
+      });
+      assert.eq(
+        (
+          await invoke(
+            [
+              "restore",
+              "commit",
+              "owner copy.mbak",
+              "restored vault",
+              "--plan-hash",
+              hashes.plan,
+              "--backup-hash",
+              hashes.source,
+              "--destination-hash",
+              hashes.destination,
+              "--approve-plaintext-restore",
+            ],
+            client,
+          )
+        ).result.action,
+        "restore commit",
+      );
+      assert.eq(calls.at(-1), {
+        tool: "ownerCommitIsolatedRestore",
+        args: {
+          filename: "owner copy.mbak",
+          destinationName: "restored vault",
+          planHash: hashes.plan,
+          backupHash: hashes.source,
+          destinationHash: hashes.destination,
+          plaintextReviewApproved: true,
+        },
+      });
+      for (const operation of ["recover", "status"] as const) {
+        assert.eq(
+          (
+            await invoke(
+              [
+                "restore",
+                operation,
+                "restored vault",
+                "--plan-hash",
+                hashes.plan,
+                "--backup-hash",
+                hashes.source,
+              ],
+              client,
+            )
+          ).result.action,
+          `restore ${operation}`,
+        );
+      }
+      assert.eq(calls.at(-2)?.tool, "ownerRecoverIsolatedRestore");
+      assert.eq(calls.at(-1)?.tool, "ownerIsolatedRestoreStatus");
+      assert.ok(
+        help.stdout.includes("backup files and restores are plaintext"),
+      );
+      assert.ok(help.stdout.includes("never merges or overwrites"));
     });
 
     it("rejects forbidden, unknown, duplicate, missing, empty, and invalid input pre-dispatch", async () => {
@@ -587,6 +759,42 @@ describe(
           "valid.mem",
           "--plan-hash",
           "1".repeat(64),
+        ],
+        ["backup"],
+        ["backup", "create", "../outside.mbak"],
+        ["backup", "create", "C:outside.mbak"],
+        ["backup", "create", "CON.mbak"],
+        ["backup", "create", "valid.mem"],
+        ["backup", "status", "valid.mbak", "extra"],
+        ["restore"],
+        ["restore", "preview", "../outside.mbak", "restored"],
+        ["restore", "preview", "valid.mbak", "../outside"],
+        ["restore", "preview", "valid.mbak", "CON"],
+        ["restore", "commit", "valid.mbak", "restored"],
+        [
+          "restore",
+          "commit",
+          "valid.mbak",
+          "restored",
+          "--plan-hash",
+          "5".repeat(64),
+          "--backup-hash",
+          "1".repeat(64),
+          "--destination-hash",
+          "2".repeat(64),
+        ],
+        ["restore", "recover", "restored"],
+        ["restore", "status", "restored", "--plan-hash", "5".repeat(64)],
+        [
+          "restore",
+          "status",
+          "restored",
+          "--plan-hash",
+          "5".repeat(64),
+          "--backup-hash",
+          "1".repeat(64),
+          "--directory",
+          "/tmp",
         ],
       ];
       const forbidden = [

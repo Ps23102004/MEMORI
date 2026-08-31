@@ -38,6 +38,10 @@ interface PortableFixture extends Fixture {
   outbox: string;
 }
 
+interface BackupFixture extends Fixture {
+  restoreParent: string;
+}
+
 interface Response {
   status: number;
   headers: http.IncomingHttpHeaders;
@@ -145,6 +149,161 @@ async function portableFixture(
     fs.rmSync(base, { recursive: true, force: true });
     throw error;
   }
+}
+
+async function backupFixture(
+  options: CreateDaemonOptions = {},
+): Promise<BackupFixture> {
+  const base = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "memori-http-backup-")),
+  );
+  const root = path.join(base, "vault");
+  const restoreParent = path.join(base, "restore parent");
+  fs.mkdirSync(restoreParent, { mode: 0o700 });
+  if (process.platform !== "win32") fs.chmodSync(restoreParent, 0o700);
+  let daemon: DaemonServer | undefined;
+  try {
+    const authority = new Authority({ root, createIfMissing: true });
+    authority.open();
+    const ownerToken = generateToken();
+    writeTokenFile(root, "owner", ownerToken);
+    const policy = await authority.createPolicy({
+      assistantId: "assistant_http_backup",
+      displayName: "HTTP backup test assistant",
+      sensitivityCeiling: "private",
+      allowedPurposes: ["review"],
+    });
+    daemon = await createDaemonServer(authority, {
+      host: "127.0.0.1",
+      port: 0,
+      ...options,
+      restoreParentDirectory: restoreParent,
+    });
+    return {
+      base,
+      root,
+      restoreParent,
+      authority,
+      daemon,
+      ownerToken,
+      assistantToken: policy.token,
+      async close(): Promise<void> {
+        try {
+          await daemon!.stop();
+        } finally {
+          fs.rmSync(base, { recursive: true, force: true });
+        }
+      },
+    };
+  } catch (error) {
+    if (daemon !== undefined) await daemon.stop().catch(() => {});
+    fs.rmSync(base, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+interface BackupRouteAuthority {
+  backupStatus(
+    caller: unknown,
+    filename: string,
+  ):
+    | { status: "unknown" }
+    | {
+        status: "published";
+        publication: {
+          filename: string;
+          vaultId: string;
+          sourceRevision: number;
+          byteLength: number;
+          fileHash: string;
+        };
+      };
+  previewIsolatedRestore(
+    caller: unknown,
+    input: {
+      backupFilename: string;
+      destinationParent: string;
+      destinationName: string;
+    },
+    binding: { path: string; dev: bigint; ino: bigint },
+  ): Promise<Record<string, unknown>>;
+  commitIsolatedRestore(
+    caller: unknown,
+    input: {
+      backupFilename: string;
+      destinationParent: string;
+      destinationName: string;
+      planHash: string;
+      backupHash: string;
+      destinationHash: string;
+      plaintextReviewApproved: true;
+    },
+    binding: { path: string; dev: bigint; ino: bigint },
+  ): Promise<Record<string, unknown>>;
+  recoverIsolatedRestoreDestination(
+    caller: unknown,
+    input: {
+      destinationParent: string;
+      destinationName: string;
+      planHash: string;
+      backupHash: string;
+    },
+    binding: { path: string; dev: bigint; ino: bigint },
+  ): Promise<Record<string, unknown>>;
+  isolatedRestoreStatus(
+    caller: unknown,
+    input: {
+      destinationParent: string;
+      destinationName: string;
+      planHash: string;
+      backupHash: string;
+    },
+    binding: { path: string; dev: bigint; ino: bigint },
+  ):
+    | { status: "unknown" | "pending" | "unavailable" }
+    | {
+        status: "committed" | "cleanup_pending";
+        result: Record<string, unknown>;
+      };
+}
+
+function backupRouteAuthority(authority: Authority): BackupRouteAuthority {
+  return authority as unknown as BackupRouteAuthority;
+}
+
+function restorePreview(planHash = "a".repeat(64)): Record<string, unknown> {
+  return {
+    schema: "memori-backup-restore-plan/1",
+    operation: "restore",
+    vaultId: "vault_backup_http",
+    sourceRevision: 2,
+    backupByteLength: 2048,
+    backupHash: "b".repeat(64),
+    destinationHash: "c".repeat(64),
+    planHash,
+    counts: { records: 1, policies: 1, tombstones: 0 },
+    encryption: "plaintext",
+    contentIncluded: false,
+    overwrite: false,
+    committable: true,
+  };
+}
+
+function restoreCommit(
+  status: "committed" | "cleanup_pending" = "committed",
+): Record<string, unknown> {
+  return {
+    status,
+    result: {
+      vaultId: "vault_backup_http",
+      sourceRevision: 2,
+      backupByteLength: 2048,
+      backupHash: "b".repeat(64),
+      recordCount: 1,
+      policyCount: 1,
+      tombstoneCount: 0,
+    },
+  };
 }
 
 async function cleanupAll(
@@ -579,7 +738,9 @@ describe(
           assert.eq(suppliedResponse.status, 201);
           const suppliedResult = JSON.parse(
             suppliedResponse.body.toString("utf8"),
-          ) as { contentHash?: unknown };
+          ) as {
+            contentHash?: unknown;
+          };
           assert.ok(
             typeof suppliedResult.contentHash === "string" &&
               suppliedResult.contentHash !== attackerHash,
@@ -1942,6 +2103,507 @@ describe(
           });
           assert.ok(!fs.existsSync(path.join(original, "bound.mem")));
           assert.ok(!fs.existsSync(path.join(f.outbox, "bound.mem")));
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "serves owner-only backup creation and isolated restore routes without exposing content",
+      async () => {
+        const f = await backupFixture();
+        const marker = `${SECRET} backup plaintext`;
+        const planHash = "a".repeat(64);
+        const backupHash = "b".repeat(64);
+        const destinationHash = "c".repeat(64);
+        const routeAuthority = backupRouteAuthority(f.authority);
+        try {
+          await f.authority.createDurableRecord(
+            makeMemory({
+              vaultId: f.authority.manifest.vaultId,
+              canonicalText: marker,
+            }),
+          );
+          routeAuthority.backupStatus = (_caller, filename) => {
+            assert.eq(filename, "owner backup.mbak");
+            return {
+              status: "published",
+              publication: {
+                filename: "owner backup.mbak",
+                vaultId: "vault_backup_http",
+                sourceRevision: 2,
+                byteLength: 2048,
+                fileHash: backupHash,
+              },
+            };
+          };
+          routeAuthority.previewIsolatedRestore = async (
+            _caller,
+            input,
+            binding,
+          ) => {
+            assert.eq(input, {
+              backupFilename: "owner backup.mbak",
+              destinationParent: f.restoreParent,
+              destinationName: "restored_safe",
+            });
+            assert.eq(binding.path, f.restoreParent);
+            assert.eq(typeof binding.dev, "bigint");
+            assert.eq(typeof binding.ino, "bigint");
+            return restorePreview(planHash);
+          };
+          routeAuthority.commitIsolatedRestore = async (
+            _caller,
+            input,
+            binding,
+          ) => {
+            assert.eq(input, {
+              backupFilename: "owner backup.mbak",
+              destinationParent: f.restoreParent,
+              destinationName: "restored_safe",
+              planHash,
+              backupHash,
+              destinationHash,
+              plaintextReviewApproved: true,
+            });
+            assert.eq(binding.path, f.restoreParent);
+            return restoreCommit("committed");
+          };
+          routeAuthority.recoverIsolatedRestoreDestination = async (
+            _caller,
+            input,
+            binding,
+          ) => {
+            assert.eq(input, {
+              destinationParent: f.restoreParent,
+              destinationName: "restored_safe",
+              planHash,
+              backupHash,
+            });
+            assert.eq(binding.path, f.restoreParent);
+            return restoreCommit("cleanup_pending");
+          };
+          routeAuthority.isolatedRestoreStatus = (_caller, input, binding) => {
+            assert.eq(input, {
+              destinationParent: f.restoreParent,
+              destinationName: "restored_safe",
+              planHash,
+              backupHash,
+            });
+            assert.eq(binding.path, f.restoreParent);
+            return restoreCommit("committed") as {
+              status: "committed";
+              result: Record<string, unknown>;
+            };
+          };
+
+          const unavailable = await fixture();
+          const unavailableRoutes = backupRouteAuthority(unavailable.authority);
+          unavailableRoutes.backupStatus = (_caller, filename) => {
+            assert.eq(filename, "no restore root.mbak");
+            return { status: "unknown" };
+          };
+          try {
+            const backupWithoutRestoreRoot = await request(
+              unavailable.daemon,
+              "POST",
+              "/v1/admin/backup/create",
+              auth(unavailable.ownerToken),
+              JSON.stringify({ filename: "no restore root.mbak" }),
+            );
+            assert.eq(backupWithoutRestoreRoot.status, 200);
+            assert.ok(
+              fs.existsSync(
+                path.join(
+                  vaultPaths(unavailable.root).backups,
+                  "no restore root.mbak",
+                ),
+              ),
+            );
+            const backupStatusWithoutRestoreRoot = await request(
+              unavailable.daemon,
+              "POST",
+              "/v1/admin/backup/status",
+              auth(unavailable.ownerToken),
+              JSON.stringify({ filename: "no restore root.mbak" }),
+            );
+            assert.eq(backupStatusWithoutRestoreRoot.status, 200);
+            assert.eq(jsonBody(backupStatusWithoutRestoreRoot), {
+              status: "unknown",
+            });
+            const response = await request(
+              unavailable.daemon,
+              "POST",
+              "/v1/admin/restore/preview",
+              auth(unavailable.ownerToken),
+              JSON.stringify({
+                filename: "owner backup.mbak",
+                destinationName: "restored_safe",
+              }),
+            );
+            assert.eq(response.status, 503);
+            assert.eq(jsonBody(response), {
+              error: {
+                code: "backup_unavailable",
+                message: "request rejected",
+              },
+            });
+          } finally {
+            await unavailable.close();
+          }
+
+          const assistant = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/backup/create",
+            auth(f.assistantToken),
+            JSON.stringify({ filename: "assistant.mbak" }),
+          );
+          assert.eq(assistant.status, 403);
+          assert.ok(
+            !fs.existsSync(
+              path.join(vaultPaths(f.root).backups, "assistant.mbak"),
+            ),
+          );
+
+          const unknown = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/backup/create",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "owner backup.mbak", path: f.base }),
+          );
+          assert.eq(unknown.status, 400);
+          const getPreview = await request(
+            f.daemon,
+            "GET",
+            "/v1/admin/restore/preview",
+            auth(f.ownerToken),
+          );
+          assert.eq(getPreview.status, 404);
+          const oversized = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/backup/create",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "oversized.mbak",
+              padding: "x".repeat(4096),
+            }),
+          );
+          assert.eq(oversized.status, 413);
+          assert.eq(jsonBody(oversized), {
+            error: { code: "payload_too_large", message: "request rejected" },
+          });
+          assert.ok(
+            !fs.existsSync(
+              path.join(vaultPaths(f.root).backups, "oversized.mbak"),
+            ),
+          );
+          const oversizedRestore = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/restore/preview",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "oversized.mbak",
+              destinationName: "restored_safe",
+              padding: "x".repeat(4096),
+            }),
+          );
+          assert.eq(oversizedRestore.status, 413);
+          assert.eq(jsonBody(oversizedRestore), {
+            error: { code: "payload_too_large", message: "request rejected" },
+          });
+          const csrfDenied = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/backup/create",
+            { ...auth(f.ownerToken), origin: LOCAL_ORIGIN },
+            JSON.stringify({ filename: "csrf.mbak" }),
+          );
+          assert.eq(csrfDenied.status, 403);
+          assert.eq(jsonBody(csrfDenied), {
+            error: { code: "csrf_rejected", message: "request rejected" },
+          });
+          assert.ok(
+            !fs.existsSync(path.join(vaultPaths(f.root).backups, "csrf.mbak")),
+          );
+          const restoreCsrfDenied = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/restore/commit",
+            { ...auth(f.ownerToken), origin: LOCAL_ORIGIN },
+            JSON.stringify({
+              filename: "owner backup.mbak",
+              destinationName: "restored_safe",
+              planHash,
+              backupHash,
+              destinationHash,
+              plaintextReviewApproved: true,
+            }),
+          );
+          assert.eq(restoreCsrfDenied.status, 403);
+          assert.eq(jsonBody(restoreCsrfDenied), {
+            error: { code: "csrf_rejected", message: "request rejected" },
+          });
+
+          for (const [route, body] of [
+            ["/v1/admin/backup/create", { filename: "../outside.mbak" }],
+            ["/v1/admin/backup/create", { filename: "CON.mbak" }],
+            ["/v1/admin/backup/create", { filename: "wrong.mem" }],
+            [
+              "/v1/admin/restore/preview",
+              {
+                filename: "owner backup.mbak",
+                destinationName: "../restored",
+              },
+            ],
+            [
+              "/v1/admin/restore/commit",
+              {
+                filename: "owner backup.mbak",
+                destinationName: "restored_safe",
+                planHash,
+                backupHash,
+                destinationHash,
+                plaintextReviewApproved: false,
+              },
+            ],
+          ] as const) {
+            const invalid = await request(
+              f.daemon,
+              "POST",
+              route,
+              auth(f.ownerToken),
+              JSON.stringify(body),
+            );
+            assert.eq(invalid.status, 400);
+            assert.eq(jsonBody(invalid), {
+              error: {
+                code: "backup_invalid_request",
+                message: "request rejected",
+              },
+            });
+          }
+
+          const created = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/backup/create",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "owner backup.mbak" }),
+          );
+          assert.eq(created.status, 200);
+          assert.ok(
+            fs.existsSync(
+              path.join(vaultPaths(f.root).backups, "owner backup.mbak"),
+            ),
+          );
+          const createWire = created.body.toString("utf8");
+          assert.ok(!createWire.includes(marker));
+          assert.ok(!createWire.includes(f.base));
+          assert.ok(!createWire.includes(f.ownerToken));
+          const backupStatus = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/backup/status",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "owner backup.mbak" }),
+          );
+          assert.eq(backupStatus.status, 200);
+          assert.eq(jsonBody(backupStatus), {
+            status: "published",
+            publication: {
+              filename: "owner backup.mbak",
+              vaultId: "vault_backup_http",
+              sourceRevision: 2,
+              byteLength: 2048,
+              fileHash: backupHash,
+            },
+          });
+
+          const preview = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/restore/preview",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "owner backup.mbak",
+              destinationName: "restored_safe",
+            }),
+          );
+          assert.eq(preview.status, 200);
+          assert.ok(preview.body.length <= 512 * 1024);
+          const previewWire = preview.body.toString("utf8");
+          assert.ok(!previewWire.includes(marker));
+          assert.ok(!previewWire.includes(f.base));
+          assert.ok(!previewWire.includes(f.ownerToken));
+          assert.eq(jsonBody(preview).contentIncluded, false);
+
+          const committed = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/restore/commit",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "owner backup.mbak",
+              destinationName: "restored_safe",
+              planHash,
+              backupHash,
+              destinationHash,
+              plaintextReviewApproved: true,
+            }),
+          );
+          assert.eq(committed.status, 200);
+          assert.eq(jsonBody(committed).status, "committed");
+
+          const status = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/restore/status",
+            auth(f.ownerToken),
+            JSON.stringify({
+              destinationName: "restored_safe",
+              planHash,
+              backupHash,
+            }),
+          );
+          assert.eq(status.status, 200);
+          assert.eq(jsonBody(status), restoreCommit("committed"));
+
+          const recovered = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/restore/recover",
+            auth(f.ownerToken),
+            JSON.stringify({
+              destinationName: "restored_safe",
+              planHash,
+              backupHash,
+            }),
+          );
+          assert.eq(recovered.status, 200);
+          assert.eq(jsonBody(recovered).status, "cleanup_pending");
+          assert.ok(!recovered.body.toString("utf8").includes(marker));
+          assert.ok(!recovered.body.toString("utf8").includes(f.base));
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "validates backup restore roots at startup and rejects inode replacement before use",
+      async () => {
+        const base = fs.realpathSync(
+          fs.mkdtempSync(path.join(os.tmpdir(), "memori-http-backup-config-")),
+        );
+        const root = path.join(base, "vault");
+        const restoreParent = path.join(base, "restore-parent");
+        const inbox = path.join(base, "inbox");
+        const outbox = path.join(base, "outbox");
+        fs.mkdirSync(restoreParent, { mode: 0o700 });
+        fs.mkdirSync(inbox, { mode: 0o700 });
+        fs.mkdirSync(outbox, { mode: 0o700 });
+        if (process.platform !== "win32") {
+          fs.chmodSync(restoreParent, 0o700);
+          fs.chmodSync(inbox, 0o700);
+          fs.chmodSync(outbox, 0o700);
+        }
+        const authority = new Authority({ root, createIfMissing: true });
+        authority.open();
+        const reject = async (options: CreateDaemonOptions): Promise<void> => {
+          let message = "";
+          let started: DaemonServer | undefined;
+          try {
+            started = await createDaemonServer(authority, options);
+          } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+          } finally {
+            await started?.stop();
+          }
+          assert.eq(message, "daemon configuration is invalid");
+          assert.ok(!message.includes(base));
+        };
+        try {
+          await reject({ restoreParentDirectory: "relative" });
+          await reject({ restoreParentDirectory: path.join(base, "missing") });
+          await reject({ restoreParentDirectory: root });
+          await reject({
+            restoreParentDirectory: vaultPaths(root).backups,
+          });
+          const nested = path.join(inbox, "nested");
+          fs.mkdirSync(nested, { mode: 0o700 });
+          if (process.platform !== "win32") fs.chmodSync(nested, 0o700);
+          await reject({
+            portableInboxDirectory: inbox,
+            portableOutboxDirectory: outbox,
+            restoreParentDirectory: inbox,
+          });
+          await reject({
+            portableInboxDirectory: inbox,
+            portableOutboxDirectory: outbox,
+            restoreParentDirectory: nested,
+          });
+          const linked = path.join(base, "linked-restore-parent");
+          fs.symlinkSync(restoreParent, linked);
+          await reject({ restoreParentDirectory: linked });
+          if (process.platform !== "win32") {
+            fs.chmodSync(restoreParent, 0o755);
+            await reject({ restoreParentDirectory: restoreParent });
+            fs.chmodSync(restoreParent, 0o700);
+            fs.chmodSync(restoreParent, 0o1700);
+            await reject({ restoreParentDirectory: restoreParent });
+            fs.chmodSync(restoreParent, 0o700);
+          }
+        } finally {
+          fs.rmSync(base, { recursive: true, force: true });
+        }
+
+        const f = await backupFixture();
+        const routeAuthority = backupRouteAuthority(f.authority);
+        let invoked = false;
+        routeAuthority.previewIsolatedRestore = async () => {
+          invoked = true;
+          return restorePreview();
+        };
+        try {
+          const original = `${f.restoreParent}-original`;
+          fs.renameSync(f.restoreParent, original);
+          fs.mkdirSync(f.restoreParent, { mode: 0o700 });
+          if (process.platform !== "win32")
+            fs.chmodSync(f.restoreParent, 0o700);
+          const preview = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/restore/preview",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "owner backup.mbak",
+              destinationName: "restored_safe",
+            }),
+          );
+          assert.eq(preview.status, 400);
+          assert.eq(jsonBody(preview), {
+            error: {
+              code: "backup_invalid_request",
+              message: "request rejected",
+            },
+          });
+          assert.ok(
+            !invoked,
+            "replaced restore parent is rejected pre-dispatch",
+          );
+          assert.ok(!preview.body.toString("utf8").includes(f.base));
+          assert.ok(
+            !fs.existsSync(path.join(f.restoreParent, "restored_safe")),
+          );
+          fs.rmSync(f.restoreParent, { recursive: true, force: true });
+          fs.renameSync(original, f.restoreParent);
         } finally {
           await f.close();
         }

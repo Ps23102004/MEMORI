@@ -41,11 +41,21 @@ import {
   isInsideRoot,
   deleteMemory,
   createLocalBackup,
+  inspectLocalBackup,
+  bindRestoreDirectory,
+  prepareIsolatedRestore,
+  commitPreparedIsolatedRestore,
+  inspectIsolatedRestoreStatus,
+  loadPreparedIsolatedRestore,
+  recordPreparedIsolatedRestore,
   renderCanonicalRecordMarkdown,
   hasPendingIsolatedRestore,
   recoverIsolatedRestore,
+  BackupRestoreError,
   BackupStorageError,
   type BackupPublicationV1,
+  type PreparedIsolatedRestoreV1,
+  type RestoreDirectoryIdentityV1,
 } from "@memori/vault";
 import {
   tombstoneLog,
@@ -69,6 +79,12 @@ import {
   type DaemonStatus,
   type VerifyReport,
 } from "./response.ts";
+import type {
+  BackupStatusResult,
+  IsolatedRestoreOutcomeResult,
+  IsolatedRestorePlanSummary,
+  IsolatedRestoreResultMetadata,
+} from "@memori/schema";
 import {
   type Caller,
   loadCredentialTable,
@@ -289,6 +305,88 @@ export interface PortableCommitInput extends PortableApproval {
   filename: string;
 }
 
+export interface RestoreParentCapability {
+  path: string;
+  dev: bigint;
+  ino: bigint;
+}
+
+export interface IsolatedRestorePreviewInput {
+  backupFilename: string;
+  destinationParent: string;
+  destinationName: string;
+}
+
+export interface IsolatedRestoreCommitInput extends IsolatedRestorePreviewInput {
+  planHash: string;
+  backupHash: string;
+  destinationHash: string;
+  plaintextReviewApproved: true;
+}
+
+export interface IsolatedRestoreOutcomeInput {
+  destinationParent: string;
+  destinationName: string;
+  planHash: string;
+  backupHash: string;
+}
+
+function restoreIdentity(
+  capability: RestoreParentCapability,
+): RestoreDirectoryIdentityV1 {
+  return { dev: capability.dev.toString(), ino: capability.ino.toString() };
+}
+
+function restoreResultMetadata(
+  prepared: PreparedIsolatedRestoreV1,
+): IsolatedRestoreResultMetadata {
+  return {
+    vaultId: prepared.vaultId,
+    sourceRevision: prepared.sourceRevision,
+    backupByteLength: prepared.byteLength,
+    backupHash: prepared.fileHash,
+    recordCount: prepared.recordCount,
+    policyCount: prepared.policyCount,
+    tombstoneCount: prepared.tombstoneCount,
+  };
+}
+
+function restorePlanSummary(
+  prepared: PreparedIsolatedRestoreV1,
+): IsolatedRestorePlanSummary {
+  return {
+    schema: "memori-backup-restore-plan/1",
+    operation: "restore",
+    vaultId: prepared.vaultId,
+    sourceRevision: prepared.sourceRevision,
+    backupByteLength: prepared.byteLength,
+    backupHash: prepared.fileHash,
+    destinationHash: prepared.destinationHash,
+    planHash: prepared.planHash,
+    counts: {
+      records: prepared.recordCount,
+      policies: prepared.policyCount,
+      tombstones: prepared.tombstoneCount,
+    },
+    encryption: "plaintext",
+    contentIncluded: false,
+    overwrite: false,
+    committable: true,
+  };
+}
+
+function publicRestoreOutcome(
+  prepared: PreparedIsolatedRestoreV1,
+  status:
+    "unknown" | "pending" | "complete" | "cleanup_pending" | "unavailable",
+): IsolatedRestoreOutcomeResult {
+  if (status === "complete")
+    return { status: "committed", result: restoreResultMetadata(prepared) };
+  if (status === "cleanup_pending")
+    return { status, result: restoreResultMetadata(prepared) };
+  return { status };
+}
+
 /**
  * The single memory authority: storage + firewall + audit. Every read path
  * funnels through the deterministic policy engine and writes an audit receipt.
@@ -306,7 +404,8 @@ export class Authority {
   private preparedPortablePlans = new Map<string, IssuedPortablePlan>();
   private preparedPortablePlanBytes = 0;
   private portableAdmissionClosed = false;
-  private portableBarrierOwner: "import" | "recovery" | "backup" | undefined;
+  private portableBarrierOwner:
+    "import" | "recovery" | "backup" | "restore" | undefined;
   private portableRecoveryPending = false;
   private portableCleanupPending = false;
   private activePortableReads = 0;
@@ -537,7 +636,7 @@ export class Authority {
   }
 
   private acquirePortableBarrier(
-    owner: "import" | "recovery" | "backup",
+    owner: "import" | "recovery" | "backup" | "restore",
   ): void {
     if (this.portableBarrierOwner !== undefined)
       throw new AuthorityError(
@@ -549,7 +648,7 @@ export class Authority {
   }
 
   private releasePortableBarrier(
-    owner: "import" | "recovery" | "backup",
+    owner: "import" | "recovery" | "backup" | "restore",
     reopen: boolean,
   ): void {
     if (this.portableBarrierOwner !== owner)
@@ -579,6 +678,21 @@ export class Authority {
   private waitForPortableReads(): Promise<void> {
     if (this.activePortableReads === 0) return Promise.resolve();
     return new Promise((resolve) => this.portableReadDrain.push(resolve));
+  }
+
+  private async withAuthorityBarrier<T>(
+    owner: "backup" | "restore",
+    operation: () => Promise<T> | T,
+  ): Promise<T> {
+    this.assertPortableAvailable();
+    this.acquirePortableBarrier(owner);
+    try {
+      await this.waitForPortableReads();
+      return await this.serializeMemoryMutation(async () => operation());
+    } finally {
+      if (this.portableBarrierOwner === owner)
+        this.releasePortableBarrier(owner, true);
+    }
   }
 
   private performPortableRecovery(): PortableRecoveryResult {
@@ -1733,6 +1847,252 @@ export class Authority {
         "owner_required",
         "this admin action requires the owner credential",
       );
+  }
+
+  backupStatus(caller: Caller, filename: string): BackupStatusResult {
+    this.assertOwner(caller);
+    this.assertPortableAvailable();
+    try {
+      const publication = inspectLocalBackup(this.root, filename);
+      return publication === undefined
+        ? { status: "unknown" }
+        : { status: "published", publication };
+    } catch (error) {
+      if (error instanceof BackupStorageError)
+        throw new AuthorityError(
+          error.code === "invalid_path" ? "invalid_request" : "backup_failed",
+          "local backup status is unavailable",
+        );
+      throw error;
+    }
+  }
+
+  async previewIsolatedRestore(
+    caller: Caller,
+    input: IsolatedRestorePreviewInput,
+    expectedDirectory: RestoreParentCapability,
+  ): Promise<IsolatedRestorePlanSummary> {
+    this.assertOwner(caller);
+    return this.withAuthorityBarrier("restore", () => {
+      try {
+        if (
+          input.destinationParent !== expectedDirectory.path ||
+          input.destinationName.length === 0 ||
+          input.backupFilename.length === 0
+        )
+          throw new AuthorityError(
+            "invalid_request",
+            "isolated restore request is invalid",
+          );
+        const source = bindRestoreDirectory(vaultPaths(this.root).backups);
+        const prepared = prepareIsolatedRestore({
+          backupDirectory: source.path,
+          backupFilename: input.backupFilename,
+          destinationParent: expectedDirectory.path,
+          destinationName: input.destinationName,
+          expectedVaultId: this.manifest.vaultId,
+          expectedBackupDirectory: { dev: source.dev, ino: source.ino },
+          expectedDestinationParent: restoreIdentity(expectedDirectory),
+        });
+        recordPreparedIsolatedRestore(this.root, prepared);
+        return restorePlanSummary(prepared);
+      } catch (error) {
+        if (error instanceof AuthorityError) throw error;
+        if (error instanceof BackupRestoreError) {
+          if (
+            error.code === "target_exists" ||
+            error.code === "storage_changed" ||
+            error.code === "stale_plan"
+          )
+            throw new AuthorityError(
+              "conflict",
+              "isolated restore request conflicts with storage",
+            );
+          if (error.code === "plan_limit")
+            throw new AuthorityError(
+              "backup_failed",
+              "isolated restore plan capacity is unavailable",
+            );
+          throw new AuthorityError(
+            error.code === "invalid_path" ||
+              error.code === "invalid_identity" ||
+              error.code === "invalid_plan"
+              ? "invalid_request"
+              : "backup_failed",
+            "isolated restore preview failed",
+          );
+        }
+        throw error;
+      }
+    });
+  }
+
+  async commitIsolatedRestore(
+    caller: Caller,
+    input: IsolatedRestoreCommitInput,
+    expectedDirectory: RestoreParentCapability,
+  ): Promise<IsolatedRestoreOutcomeResult> {
+    this.assertOwner(caller);
+    return this.withAuthorityBarrier("restore", () => {
+      let prepared: PreparedIsolatedRestoreV1 | undefined;
+      try {
+        if (
+          input.plaintextReviewApproved !== true ||
+          input.destinationParent !== expectedDirectory.path
+        )
+          throw new AuthorityError(
+            "invalid_request",
+            "isolated restore approval is invalid",
+          );
+        prepared = loadPreparedIsolatedRestore(
+          this.root,
+          input.destinationName,
+          input.planHash,
+          input.backupHash,
+        );
+        if (
+          prepared === undefined ||
+          prepared.backupFilename !== input.backupFilename ||
+          prepared.destinationHash !== input.destinationHash ||
+          prepared.destinationParent.dev !== expectedDirectory.dev.toString() ||
+          prepared.destinationParent.ino !== expectedDirectory.ino.toString()
+        )
+          throw new AuthorityError(
+            "conflict",
+            "isolated restore plan is stale",
+          );
+        commitPreparedIsolatedRestore({
+          backupDirectory: vaultPaths(this.root).backups,
+          destinationParent: expectedDirectory.path,
+          prepared,
+          expectedBackupDirectory: prepared.sourceDirectory,
+          expectedDestinationParent: restoreIdentity(expectedDirectory),
+        });
+        return publicRestoreOutcome(prepared, "complete");
+      } catch (error) {
+        if (error instanceof AuthorityError) throw error;
+        if (error instanceof BackupRestoreError && prepared !== undefined) {
+          const status = inspectIsolatedRestoreStatus({
+            destinationParent: expectedDirectory.path,
+            prepared,
+            expectedDestinationParent: restoreIdentity(expectedDirectory),
+          });
+          if (status.status !== "unknown")
+            return publicRestoreOutcome(prepared, status.status);
+          if (
+            error.code === "target_exists" ||
+            error.code === "storage_changed" ||
+            error.code === "stale_plan"
+          )
+            throw new AuthorityError(
+              "conflict",
+              "isolated restore plan is stale",
+            );
+          throw new AuthorityError(
+            error.code === "invalid_path" || error.code === "invalid_plan"
+              ? "invalid_request"
+              : "backup_failed",
+            "isolated restore commit failed",
+          );
+        }
+        throw error;
+      }
+    });
+  }
+
+  async recoverIsolatedRestoreDestination(
+    caller: Caller,
+    input: IsolatedRestoreOutcomeInput,
+    expectedDirectory: RestoreParentCapability,
+  ): Promise<IsolatedRestoreOutcomeResult> {
+    this.assertOwner(caller);
+    return this.withAuthorityBarrier("restore", () => {
+      let prepared: PreparedIsolatedRestoreV1 | undefined;
+      try {
+        if (input.destinationParent !== expectedDirectory.path)
+          throw new AuthorityError(
+            "invalid_request",
+            "isolated restore request is invalid",
+          );
+        prepared = loadPreparedIsolatedRestore(
+          this.root,
+          input.destinationName,
+          input.planHash,
+          input.backupHash,
+        );
+        if (prepared === undefined) return { status: "unknown" };
+        recoverIsolatedRestore({
+          destinationParent: expectedDirectory.path,
+          destinationName: prepared.destinationName,
+          expectedVaultId: prepared.vaultId,
+          expectedDestinationParent: restoreIdentity(expectedDirectory),
+          prepared,
+        });
+        const status = inspectIsolatedRestoreStatus({
+          destinationParent: expectedDirectory.path,
+          prepared,
+          expectedDestinationParent: restoreIdentity(expectedDirectory),
+        });
+        return publicRestoreOutcome(prepared, status.status);
+      } catch (error) {
+        if (error instanceof AuthorityError) throw error;
+        if (error instanceof BackupRestoreError && prepared !== undefined) {
+          const status = inspectIsolatedRestoreStatus({
+            destinationParent: expectedDirectory.path,
+            prepared,
+            expectedDestinationParent: restoreIdentity(expectedDirectory),
+          });
+          return publicRestoreOutcome(prepared, status.status);
+        }
+        if (error instanceof BackupRestoreError)
+          throw new AuthorityError(
+            error.code === "invalid_path" || error.code === "invalid_plan"
+              ? "invalid_request"
+              : "backup_failed",
+            "isolated restore recovery failed",
+          );
+        throw error;
+      }
+    });
+  }
+
+  isolatedRestoreStatus(
+    caller: Caller,
+    input: IsolatedRestoreOutcomeInput,
+    expectedDirectory: RestoreParentCapability,
+  ): IsolatedRestoreOutcomeResult {
+    this.assertOwner(caller);
+    this.assertPortableAvailable();
+    try {
+      if (input.destinationParent !== expectedDirectory.path)
+        throw new AuthorityError(
+          "invalid_request",
+          "isolated restore request is invalid",
+        );
+      const prepared = loadPreparedIsolatedRestore(
+        this.root,
+        input.destinationName,
+        input.planHash,
+        input.backupHash,
+      );
+      if (prepared === undefined) return { status: "unknown" };
+      const status = inspectIsolatedRestoreStatus({
+        destinationParent: expectedDirectory.path,
+        prepared,
+        expectedDestinationParent: restoreIdentity(expectedDirectory),
+      });
+      return publicRestoreOutcome(prepared, status.status);
+    } catch (error) {
+      if (error instanceof AuthorityError) throw error;
+      if (error instanceof BackupRestoreError)
+        throw new AuthorityError(
+          error.code === "invalid_path" || error.code === "invalid_plan"
+            ? "invalid_request"
+            : "backup_failed",
+          "isolated restore status failed",
+        );
+      throw error;
+    }
   }
 
   /**

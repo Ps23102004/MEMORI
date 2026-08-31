@@ -213,3 +213,76 @@ export type PortableStatusRequest =
 export interface PortableOutcomeStatus {
   status: PortableOutcomeStatusValue;
 }
+
+// Owner-only deterministic backup and absent-destination restore wire contract.
+// Requests carry bounded leaf names and authority hashes only; local directories
+// remain daemon configuration and canonical content never crosses this surface.
+export interface BackupFileRequest {
+  filename: string;
+}
+
+export interface BackupPublicationResult {
+  filename: string;
+  vaultId: string;
+  sourceRevision: number;
+  byteLength: number;
+  fileHash: string;
+}
+
+export type BackupStatusResult =
+  | { status: "unknown" }
+  | { status: "published"; publication: BackupPublicationResult };
+
+export interface IsolatedRestorePreviewRequest extends BackupFileRequest {
+  destinationName: string;
+}
+
+export interface IsolatedRestorePlanSummary {
+  schema: "memori-backup-restore-plan/1";
+  operation: "restore";
+  vaultId: string;
+  sourceRevision: number;
+  backupByteLength: number;
+  backupHash: string;
+  destinationHash: string;
+  planHash: string;
+  counts: {
+    records: number;
+    policies: number;
+    tombstones: number;
+  };
+  encryption: "plaintext";
+  contentIncluded: false;
+  overwrite: false;
+  committable: true;
+}
+
+export interface IsolatedRestoreCommitRequest extends IsolatedRestorePreviewRequest {
+  planHash: string;
+  backupHash: string;
+  destinationHash: string;
+  plaintextReviewApproved: true;
+}
+
+export interface IsolatedRestoreOutcomeRequest {
+  destinationName: string;
+  planHash: string;
+  backupHash: string;
+}
+
+export interface IsolatedRestoreResultMetadata {
+  vaultId: string;
+  sourceRevision: number;
+  backupByteLength: number;
+  backupHash: string;
+  recordCount: number;
+  policyCount: number;
+  tombstoneCount: number;
+}
+
+export type IsolatedRestoreOutcomeResult =
+  | { status: "unknown" | "pending" | "unavailable" }
+  | {
+      status: "committed" | "cleanup_pending";
+      result: IsolatedRestoreResultMetadata;
+    };

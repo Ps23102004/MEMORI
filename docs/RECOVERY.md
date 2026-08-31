@@ -50,9 +50,13 @@
 
 ## Not implemented or not proven
 
-- Public HTTP/API-client/CLI backup and restore workflows and a fresh built
-  daemon/search/official-MCP restored-destination lifecycle are not yet
-  implemented. P0-4C is currently a foundation API plus startup recovery.
+- P0-4D exposes owner-only backup create/status and isolated restore
+  preview/commit/recover/status through bounded loopback HTTP, API-client, and
+  CLI contracts. Prepared capabilities persist in a strict private 32-entry,
+  no-eviction registry so outcome status and post-intent recovery survive
+  restart. Built E2E proves fresh restored-daemon startup, rejection of source
+  credentials, creation of fresh credentials, and restored retrieval through
+  CLI, API client, and the unchanged four-tool official MCP surface.
 - External-drive unavailable/reconnect behavior is not proven by a shipped UI or
   process workflow.
 - Migration rollback is a design requirement, not current production behavior.

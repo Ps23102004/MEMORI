@@ -7,10 +7,16 @@ import { describe, it, assert } from "@memori/testkit";
 import {
   BackupRestoreError,
   backupFileHash,
+  bindRestoreDirectory,
+  commitPreparedIsolatedRestore,
   createLocalBackup,
+  inspectIsolatedRestoreStatus,
+  loadPreparedIsolatedRestore,
   loadVaultBackup,
   openOrCreateVault,
+  prepareIsolatedRestore,
   readVault,
+  recordPreparedIsolatedRestore,
   renderCanonicalRecordMarkdown,
   recoverIsolatedRestore,
   restoreBackupIsolated,
@@ -24,9 +30,11 @@ import {
 } from "@memori/schema";
 import type { Tombstone } from "@memori/audit";
 import { Authority } from "../apps/daemon/src/authority.ts";
+import type { Caller } from "../apps/daemon/src/auth.ts";
 import { isoNow, makeMemory, makePolicy } from "./helpers.ts";
 
 const VAULT_ID = "vault_backup_restore";
+const OWNER: Caller = { role: "owner" };
 
 interface Fixture {
   base: string;
@@ -140,6 +148,22 @@ function restoreStage(parent: string, destinationName: string): string {
     .digest("hex")
     .slice(0, 40);
   return path.join(parent, `.memori-restore-${digest}`);
+}
+
+function restoreCapability(directory: string): {
+  path: string;
+  dev: bigint;
+  ino: bigint;
+} {
+  const bound = bindRestoreDirectory(directory);
+  return { path: bound.path, dev: BigInt(bound.dev), ino: BigInt(bound.ino) };
+}
+
+function restoreIdentity(binding: { dev: string; ino: string }): {
+  dev: string;
+  ino: string;
+} {
+  return { dev: binding.dev, ino: binding.ino };
 }
 
 function snapshotTree(root: string): string {
@@ -1096,6 +1120,297 @@ describe(
         } finally {
           cleanup(value);
         }
+      }
+    });
+
+    it("prepares deterministic plans and retains a strict bounded registry", () => {
+      const value = fixture();
+      try {
+        const source = bindRestoreDirectory(value.backupDirectory);
+        const parent = bindRestoreDirectory(value.destinationParent);
+        const prepare = (destinationName: string) =>
+          prepareIsolatedRestore({
+            backupDirectory: value.backupDirectory,
+            backupFilename: value.backupFilename,
+            destinationParent: value.destinationParent,
+            destinationName,
+            expectedVaultId: VAULT_ID,
+            expectedBackupDirectory: restoreIdentity(source),
+            expectedDestinationParent: restoreIdentity(parent),
+          });
+        const first = prepare("planned destination 00");
+        assert.eq(first, prepare("planned destination 00"));
+        assert.eq(recordPreparedIsolatedRestore(value.source, first), first);
+        assert.eq(
+          loadPreparedIsolatedRestore(
+            value.source,
+            first.destinationName,
+            first.planHash,
+            first.fileHash,
+          ),
+          first,
+        );
+        for (let index = 1; index < 32; index++)
+          recordPreparedIsolatedRestore(
+            value.source,
+            prepare(`planned destination ${String(index).padStart(2, "0")}`),
+          );
+        const over = prepare("planned destination overflow");
+        expectRestoreError(
+          () => recordPreparedIsolatedRestore(value.source, over),
+          "plan_limit",
+        );
+      } finally {
+        cleanup(value);
+      }
+
+      const malformed = fixture();
+      try {
+        const source = bindRestoreDirectory(malformed.backupDirectory);
+        const parent = bindRestoreDirectory(malformed.destinationParent);
+        const prepared = prepareIsolatedRestore({
+          backupDirectory: malformed.backupDirectory,
+          backupFilename: malformed.backupFilename,
+          destinationParent: malformed.destinationParent,
+          destinationName: "strict registry destination",
+          expectedVaultId: VAULT_ID,
+          expectedBackupDirectory: restoreIdentity(source),
+          expectedDestinationParent: restoreIdentity(parent),
+        });
+        recordPreparedIsolatedRestore(malformed.source, prepared);
+        const registry = path.join(
+          malformed.source,
+          ".transactions",
+          "backup-restore-plans",
+        );
+        fs.writeFileSync(path.join(registry, "UNKNOWN"), "UNRELATED", {
+          mode: 0o600,
+        });
+        expectRestoreError(
+          () =>
+            loadPreparedIsolatedRestore(
+              malformed.source,
+              prepared.destinationName,
+              prepared.planHash,
+              prepared.fileHash,
+            ),
+          "invalid_plan_registry",
+        );
+        assert.eq(
+          fs.readFileSync(path.join(registry, "UNKNOWN"), "utf8"),
+          "UNRELATED",
+        );
+      } finally {
+        cleanup(malformed);
+      }
+    });
+
+    it("rejects stale backup bytes and a replaced destination parent before mutation", () => {
+      const stale = fixture();
+      try {
+        const source = bindRestoreDirectory(stale.backupDirectory);
+        const parent = bindRestoreDirectory(stale.destinationParent);
+        const prepared = prepareIsolatedRestore({
+          backupDirectory: stale.backupDirectory,
+          backupFilename: stale.backupFilename,
+          destinationParent: stale.destinationParent,
+          destinationName: "stale destination",
+          expectedVaultId: VAULT_ID,
+          expectedBackupDirectory: restoreIdentity(source),
+          expectedDestinationParent: restoreIdentity(parent),
+        });
+        writeRecord(stale.source, record("mem_freshness_change"));
+        createLocalBackup(stale.source, "replacement.mbak");
+        fs.unlinkSync(path.join(stale.backupDirectory, stale.backupFilename));
+        fs.renameSync(
+          path.join(stale.backupDirectory, "replacement.mbak"),
+          path.join(stale.backupDirectory, stale.backupFilename),
+        );
+        expectRestoreError(
+          () =>
+            commitPreparedIsolatedRestore({
+              backupDirectory: stale.backupDirectory,
+              destinationParent: stale.destinationParent,
+              prepared,
+              expectedBackupDirectory: restoreIdentity(source),
+              expectedDestinationParent: restoreIdentity(parent),
+            }),
+          "stale_plan",
+        );
+        assert.ok(
+          !fs.existsSync(
+            path.join(stale.destinationParent, prepared.destinationName),
+          ),
+        );
+      } finally {
+        cleanup(stale);
+      }
+
+      const swapped = fixture();
+      const displaced = `${swapped.destinationParent}.displaced`;
+      try {
+        const source = bindRestoreDirectory(swapped.backupDirectory);
+        const parent = bindRestoreDirectory(swapped.destinationParent);
+        const prepared = prepareIsolatedRestore({
+          backupDirectory: swapped.backupDirectory,
+          backupFilename: swapped.backupFilename,
+          destinationParent: swapped.destinationParent,
+          destinationName: "swapped destination",
+          expectedVaultId: VAULT_ID,
+          expectedBackupDirectory: restoreIdentity(source),
+          expectedDestinationParent: restoreIdentity(parent),
+        });
+        fs.renameSync(swapped.destinationParent, displaced);
+        fs.mkdirSync(swapped.destinationParent, { mode: 0o700 });
+        assert.eq(
+          inspectIsolatedRestoreStatus({
+            destinationParent: swapped.destinationParent,
+            prepared,
+            expectedDestinationParent: restoreIdentity(parent),
+          }),
+          { status: "unavailable" },
+        );
+        expectRestoreError(
+          () =>
+            commitPreparedIsolatedRestore({
+              backupDirectory: swapped.backupDirectory,
+              destinationParent: swapped.destinationParent,
+              prepared,
+              expectedBackupDirectory: restoreIdentity(source),
+              expectedDestinationParent: restoreIdentity(parent),
+            }),
+          "storage_changed",
+        );
+        assert.eq(fs.readdirSync(swapped.destinationParent), []);
+        assert.eq(fs.readdirSync(displaced), []);
+      } finally {
+        cleanup(swapped);
+      }
+    });
+
+    it("keeps pending status restart-safe and recovers without the source backup", async () => {
+      const value = fixture();
+      const destinationName = "authority pending destination";
+      const expectedDirectory = restoreCapability(value.destinationParent);
+      const destinationParent = expectedDirectory.path;
+      const destination = path.join(destinationParent, destinationName);
+      const require = createRequire(import.meta.url);
+      const mutableFs = require("node:fs") as typeof import("node:fs");
+      const originalLink = mutableFs.linkSync;
+      try {
+        const authority = new Authority({
+          root: value.source,
+          vaultId: VAULT_ID,
+          now: isoNow,
+        });
+        authority.open();
+        const preview = await authority.previewIsolatedRestore(
+          OWNER,
+          {
+            backupFilename: value.backupFilename,
+            destinationParent,
+            destinationName,
+          },
+          expectedDirectory,
+        );
+        assert.eq(
+          authority.isolatedRestoreStatus(
+            OWNER,
+            {
+              destinationParent,
+              destinationName,
+              planHash: preview.planHash,
+              backupHash: preview.backupHash,
+            },
+            expectedDirectory,
+          ),
+          { status: "unknown" },
+        );
+        let faulted = false;
+        mutableFs.linkSync = ((
+          sourcePath: fs.PathLike,
+          targetPath: fs.PathLike,
+        ) => {
+          if (
+            !faulted &&
+            String(targetPath).startsWith(`${destination}${path.sep}`)
+          ) {
+            faulted = true;
+            throw new Error("INJECT_DESTINATION_PUBLICATION_FAILURE");
+          }
+          return originalLink(sourcePath, targetPath);
+        }) as typeof fs.linkSync;
+        syncBuiltinESMExports();
+        const pending = await authority.commitIsolatedRestore(
+          OWNER,
+          {
+            backupFilename: value.backupFilename,
+            destinationParent,
+            destinationName,
+            planHash: preview.planHash,
+            backupHash: preview.backupHash,
+            destinationHash: preview.destinationHash,
+            plaintextReviewApproved: true,
+          },
+          expectedDirectory,
+        );
+        assert.ok(faulted);
+        assert.eq(pending, { status: "pending" });
+        mutableFs.linkSync = originalLink;
+        syncBuiltinESMExports();
+        fs.unlinkSync(path.join(value.backupDirectory, value.backupFilename));
+
+        const restarted = new Authority({
+          root: value.source,
+          vaultId: VAULT_ID,
+          now: isoNow,
+        });
+        restarted.open();
+        assert.eq(
+          restarted.isolatedRestoreStatus(
+            OWNER,
+            {
+              destinationParent,
+              destinationName,
+              planHash: preview.planHash,
+              backupHash: preview.backupHash,
+            },
+            expectedDirectory,
+          ),
+          { status: "pending" },
+        );
+        const recovered = await restarted.recoverIsolatedRestoreDestination(
+          OWNER,
+          {
+            destinationParent,
+            destinationName,
+            planHash: preview.planHash,
+            backupHash: preview.backupHash,
+          },
+          expectedDirectory,
+        );
+        assert.eq(recovered.status, "committed");
+        if (recovered.status !== "committed")
+          throw new Error("expected committed restore outcome");
+        assert.eq(recovered.result.backupHash, preview.backupHash);
+        assert.eq(loadVaultBackup(destination).manifest.vaultId, VAULT_ID);
+        assert.eq(
+          restarted.isolatedRestoreStatus(
+            OWNER,
+            {
+              destinationParent,
+              destinationName,
+              planHash: preview.planHash,
+              backupHash: preview.backupHash,
+            },
+            expectedDirectory,
+          ).status,
+          "committed",
+        );
+      } finally {
+        mutableFs.linkSync = originalLink;
+        syncBuiltinESMExports();
+        cleanup(value);
       }
     });
   },

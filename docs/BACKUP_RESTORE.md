@@ -1,14 +1,17 @@
 # MEMORI — Backup and Restore Status
 
-## P0-4C isolated restore transaction / dual independent review PASS
+## P0-4D owner workflow and restored-runtime proof / independent review PASS
 
 P0-4A defines the bounded canonical authority object and fixed regular-file
 bytes. P0-4B adds a strict non-mutating live-vault loader, descriptor-bound
 private backup-directory creation and migration, an in-process Authority
 snapshot barrier, and exclusive local `.mbak` publication. P0-4C adds isolated
 restore only into an absent destination, durable roll-forward recovery, and a
-strict byte-identical post-restore check. No HTTP, API-client, CLI, web, or MCP
-backup/restore operation exists yet.
+strict byte-identical post-restore check. P0-4D exposes that authority through
+bounded owner-only HTTP, API-client, and CLI workflows and proves a fresh built
+daemon/API-client/CLI/official-MCP lifecycle against the restored destination.
+The assistant MCP surface remains exactly four tools and has no backup or
+restore operation.
 
 ### Included authority
 
@@ -135,12 +138,46 @@ coordinated.
   live Authority writes. Backup→restore→backup bytes are identical, including
   repeated tombstone history.
 
+### Owner-only public workflow
+
+- The daemon accepts only safe `.mbak` and destination leaf names. Backup files
+  remain under the canonical live-vault `backups/` directory; restore targets
+  remain under one startup-bound `MEMORI_RESTORE_PARENT_DIR`. The configured
+  parent must be an exact canonical pre-existing current-UID `0700` directory,
+  cannot alias or nest with the live vault or configured portable roots, and is
+  rebound by device/inode before every request.
+- Owner routes are `POST /v1/admin/backup/create`, `backup/status`,
+  `restore/preview`, `restore/commit`, `restore/recover`, and `restore/status`.
+  They reuse the loopback Host, bearer, Origin/CSRF, fatal-UTF-8, 4-KiB body,
+  bounded-response, and sanitized-error boundary. Paths, identity, time,
+  credentials, and memory content never cross the public wire.
+- Restore preview records a deterministic content-free capability under the
+  private `.transactions/backup-restore-plans` registry. Files are exact
+  canonical `0600` JSON, the directories remain `0700`, there are at most 32
+  plans of at most 8 KiB each, and capacity never evicts an earlier plan.
+  Portable transaction cleanup recognizes only this exact validated sibling.
+- Commit requires the exact plan, backup, and destination hashes plus explicit
+  `plaintextReviewApproved: true`. Create, commit, and recover make one attempt;
+  a post-dispatch timeout or malformed mutation response becomes
+  `outcome_unknown`, and status/recover resolve durable state after restart.
+  Restore never merges with or overwrites an existing destination.
+- The CLI exposes `backup create|status` and
+  `restore preview|commit|recover|status`. It accepts no directory path,
+  credential, caller identity, or time override. Approval is explicit through
+  `--approve-plaintext-restore`; it is not automatic secret scanning.
+- Built E2E creates approved memory and a handoff, publishes and restores a
+  backup through the executable CLI, stops the source daemon, starts a fresh
+  daemon on the restored vault, proves old owner and assistant credentials are
+  rejected, creates fresh credentials, and retrieves the restored memory
+  through the CLI, API client, and official MCP. Handoffs are exercised in the
+  source flow but are intentionally not claimed as backup content.
+
 ### Still required
 
-- Bounded owner-only HTTP/API-client/CLI backup and isolated-restore workflows.
-  No assistant MCP backup or restore tool is planned.
-- Fresh built daemon/search/official-MCP workflow evidence against a restored
-  destination once the owner surface exists.
+- A web owner workflow and accessibility coverage after the web application
+  exists.
+- A future owner plan-registry retirement operation if more than 32 lifetime
+  restore plans is required; P0-4D deliberately does not evict capabilities.
 
 Plaintext backup may contain user-authored secrets. MEMORI does not yet scan for
 secrets and does not claim encryption, archive safety, compression, incremental
@@ -160,5 +197,8 @@ Both independent P0-4C reviewers returned PASS after corrections to startup
 recovery, terminal marker authentication, canonical record representation,
 no-intent ownership, terminal cleanup, hierarchy durability, cooperative-parent
 handling, resumable COMMIT publication, exact pending/final inode authority, and
-read-only staged/destination preflight. Final gate evidence is recorded in
+read-only staged/destination preflight. The P0-4D independent review initially
+found a noncanonical macOS temporary test root; production correctly failed
+closed, the fixture was canonicalized, and the fresh review returned PASS with
+integration 164/164 and built E2E PASS. Final gate evidence is recorded in
 `BUILD_STATE.md` and `ORCHESTRATION_STATE.md` at the checkpoint.

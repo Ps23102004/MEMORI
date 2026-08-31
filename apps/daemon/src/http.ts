@@ -127,6 +127,76 @@ const portableStatusBody = z.discriminatedUnion("operation", [
     .strict(),
 ]);
 
+function isBackupFilename(value: string): boolean {
+  if (
+    value.length === 0 ||
+    Buffer.byteLength(value, "utf8") > 255 ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    /[:<>"|?*\u0000-\u001f\u007f]/.test(value) ||
+    hasUnpairedSurrogate(value) ||
+    !value.endsWith(".mbak")
+  )
+    return false;
+  const stem = value.slice(0, -5);
+  const deviceStem = stem.split(".")[0]?.toLowerCase() ?? "";
+  return (
+    stem.length > 0 &&
+    !/[. ]$/.test(stem) &&
+    !["con", "prn", "aux", "nul", "clock$"].includes(deviceStem) &&
+    !/^(?:com|lpt)[1-9]$/.test(deviceStem)
+  );
+}
+
+function isRestoreDestinationName(value: string): boolean {
+  if (
+    value.length === 0 ||
+    Buffer.byteLength(value, "utf8") > 255 ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    value === "." ||
+    value === ".." ||
+    /[:<>"|?*\u0000-\u001f\u007f]/.test(value) ||
+    hasUnpairedSurrogate(value) ||
+    /[. ]$/.test(value)
+  )
+    return false;
+  const deviceStem = value.split(".")[0]?.toLowerCase() ?? "";
+  return (
+    !["con", "prn", "aux", "nul", "clock$"].includes(deviceStem) &&
+    !/^(?:com|lpt)[1-9]$/.test(deviceStem)
+  );
+}
+
+const backupFilenameSchema = z.string().refine(isBackupFilename);
+const restoreDestinationNameSchema = z
+  .string()
+  .refine(isRestoreDestinationName);
+const backupFileBody = z.object({ filename: backupFilenameSchema }).strict();
+const backupRestorePreviewBody = z
+  .object({
+    filename: backupFilenameSchema,
+    destinationName: restoreDestinationNameSchema,
+  })
+  .strict();
+const backupRestoreCommitBody = z
+  .object({
+    filename: backupFilenameSchema,
+    destinationName: restoreDestinationNameSchema,
+    planHash: digestSchema,
+    backupHash: digestSchema,
+    destinationHash: digestSchema,
+    plaintextReviewApproved: z.literal(true),
+  })
+  .strict();
+const backupRestoreRecoveryBody = z
+  .object({
+    destinationName: restoreDestinationNameSchema,
+    planHash: digestSchema,
+    backupHash: digestSchema,
+  })
+  .strict();
+
 /** Exact bind-host validation; ports belong in the separate port option. */
 export function isLoopbackHost(host: string | undefined): boolean {
   return host !== undefined && LOOPBACK_HOSTS.has(host);
@@ -930,6 +1000,7 @@ export interface CreateDaemonOptions {
   maxCsrfTokens?: number;
   portableInboxDirectory?: string;
   portableOutboxDirectory?: string;
+  restoreParentDirectory?: string;
 }
 
 interface NormalizedOptions {
@@ -960,12 +1031,29 @@ interface RequestRuntime {
     inbox: PortableDirectoryBinding;
     outbox: PortableDirectoryBinding;
   };
+  restoreParentDirectory?: RestoreParentBinding;
 }
 
 interface PortableDirectoryBinding {
   path: string;
   dev: number;
   ino: number;
+}
+
+interface RestoreParentBinding {
+  path: string;
+  dev: bigint;
+  ino: bigint;
+}
+
+class BackupHttpError extends Error {
+  readonly code: string;
+
+  constructor(code: string) {
+    super("backup request rejected");
+    this.name = "BackupHttpError";
+    this.code = code;
+  }
 }
 
 function portableDirectoryFlags(): number {
@@ -1029,6 +1117,56 @@ function inspectPortableDirectory(value: string): PortableDirectoryBinding {
   }
 }
 
+function inspectRestoreParentDirectory(value: string): RestoreParentBinding {
+  const before = fs.lstatSync(value, { bigint: true });
+  if (before.isSymbolicLink() || !before.isDirectory())
+    throw new Error("invalid directory");
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(value, portableDirectoryFlags());
+    const opened = fs.fstatSync(descriptor, { bigint: true });
+    const resolved = fs.realpathSync(value);
+    const after = fs.lstatSync(resolved, { bigint: true });
+    const final = fs.realpathSync(value);
+    const currentUid =
+      typeof process.getuid === "function"
+        ? BigInt(process.getuid())
+        : undefined;
+    if (
+      resolved !== value ||
+      final !== resolved ||
+      opened.isSymbolicLink() ||
+      !opened.isDirectory() ||
+      after.isSymbolicLink() ||
+      !after.isDirectory() ||
+      before.dev !== opened.dev ||
+      before.ino !== opened.ino ||
+      after.dev !== opened.dev ||
+      after.ino !== opened.ino ||
+      (process.platform !== "win32" &&
+        ((before.mode & 0o7777n) !== 0o700n ||
+          (opened.mode & 0o7777n) !== 0o700n ||
+          (after.mode & 0o7777n) !== 0o700n)) ||
+      (currentUid !== undefined &&
+        (before.uid !== currentUid ||
+          opened.uid !== currentUid ||
+          after.uid !== currentUid))
+    )
+      throw new Error("invalid directory");
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    return { path: resolved, dev: opened.dev, ino: opened.ino };
+  } finally {
+    if (descriptor !== undefined) {
+      try {
+        fs.closeSync(descriptor);
+      } catch {
+        // The caller converts every inspection failure to one fixed category.
+      }
+    }
+  }
+}
+
 function relatedPath(left: string, right: string): boolean {
   const relative = path.relative(left, right);
   return (
@@ -1049,6 +1187,23 @@ function bindPortableDirectory(value: string): PortableDirectoryBinding {
     throw new Error("daemon configuration is invalid");
   try {
     return inspectPortableDirectory(value);
+  } catch {
+    throw new Error("daemon configuration is invalid");
+  }
+}
+
+function bindRestoreParentDirectory(value: string): RestoreParentBinding {
+  if (
+    !path.isAbsolute(value) ||
+    path.normalize(value) !== value ||
+    value.length === 0 ||
+    value.length > 4096 ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    hasUnpairedSurrogate(value)
+  )
+    throw new Error("daemon configuration is invalid");
+  try {
+    return inspectRestoreParentDirectory(value);
   } catch {
     throw new Error("daemon configuration is invalid");
   }
@@ -1089,6 +1244,53 @@ function portableDirectoryBindings(
   return { inbox, outbox };
 }
 
+function restoreParentBinding(
+  vaultRoot: string,
+  restoreParentValue: string | undefined,
+  portableDirectories: RequestRuntime["portableDirectories"],
+): RestoreParentBinding | undefined {
+  if (restoreParentValue === undefined) return undefined;
+  const restore = bindRestoreParentDirectory(restoreParentValue);
+  let vault: string;
+  let vaultStats: fs.BigIntStats;
+  try {
+    vault = fs.realpathSync(vaultRoot);
+    vaultStats = fs.lstatSync(vault, { bigint: true });
+    if (vaultStats.isSymbolicLink() || !vaultStats.isDirectory())
+      throw new Error("invalid vault");
+  } catch {
+    throw new Error("daemon configuration is invalid");
+  }
+  if (
+    (restore.dev === vaultStats.dev && restore.ino === vaultStats.ino) ||
+    relatedPath(vault, restore.path) ||
+    relatedPath(restore.path, vault)
+  )
+    throw new Error("daemon configuration is invalid");
+  const portableBindings =
+    portableDirectories === undefined
+      ? []
+      : [portableDirectories.inbox, portableDirectories.outbox];
+  for (const portable of portableBindings) {
+    let portableStats: fs.BigIntStats;
+    try {
+      portableStats = fs.lstatSync(portable.path, { bigint: true });
+      if (portableStats.isSymbolicLink() || !portableStats.isDirectory())
+        throw new Error("invalid portable root");
+    } catch {
+      throw new Error("daemon configuration is invalid");
+    }
+    if (
+      (restore.dev === portableStats.dev &&
+        restore.ino === portableStats.ino) ||
+      relatedPath(restore.path, portable.path) ||
+      relatedPath(portable.path, restore.path)
+    )
+      throw new Error("daemon configuration is invalid");
+  }
+  return restore;
+}
+
 function assertPortableDirectoryBinding(
   binding: PortableDirectoryBinding,
 ): string {
@@ -1103,6 +1305,25 @@ function assertPortableDirectoryBinding(
       "portable location is invalid",
     );
   }
+}
+
+function assertRestoreParentBinding(binding: RestoreParentBinding): string {
+  try {
+    const current = inspectRestoreParentDirectory(binding.path);
+    if (current.dev !== binding.dev || current.ino !== binding.ino)
+      throw new Error("changed");
+    return binding.path;
+  } catch {
+    throw new BackupHttpError("backup_invalid_request");
+  }
+}
+
+function assertPublicBackupSummary(value: unknown): void {
+  if (
+    Buffer.byteLength(JSON.stringify(value), "utf8") >
+    MAX_PUBLIC_PORTABLE_SUMMARY_BYTES
+  )
+    throw new BackupHttpError("backup_limit");
 }
 
 function boundedInteger(
@@ -1227,6 +1448,11 @@ export async function createDaemonServer(
     opts.portableInboxDirectory,
     opts.portableOutboxDirectory,
   );
+  const configuredRestoreParentDirectory = restoreParentBinding(
+    authority.root,
+    opts.restoreParentDirectory,
+    configuredPortableDirectories,
+  );
   const server = http.createServer();
   const sockets = new Set<net.Socket>();
   const runtime: RequestRuntime = {
@@ -1244,6 +1470,9 @@ export async function createDaemonServer(
     ...(configuredPortableDirectories === undefined
       ? {}
       : { portableDirectories: configuredPortableDirectories }),
+    ...(configuredRestoreParentDirectory === undefined
+      ? {}
+      : { restoreParentDirectory: configuredRestoreParentDirectory }),
   };
 
   server.requestTimeout = 0;
@@ -1339,6 +1568,8 @@ function authorityFailure(error: unknown): { status: number; code: string } {
       return { status: 409, code: "propose_only_violation" };
     case "upstream_timeout":
       return { status: 504, code: "upstream_timeout" };
+    case "backup_failed":
+      return { status: 500, code: "backup_failed" };
     case "recovery_pending":
       return { status: 409, code: "portable_recovery_pending" };
     default:
@@ -1347,6 +1578,13 @@ function authorityFailure(error: unknown): { status: number; code: string } {
 }
 
 function requestFailure(error: unknown): { status: number; code: string } {
+  if (error instanceof BackupHttpError) {
+    if (error.code === "backup_limit")
+      return { status: 413, code: "backup_limit" };
+    if (error.code === "backup_unavailable")
+      return { status: 503, code: "backup_unavailable" };
+    return { status: 400, code: "backup_invalid_request" };
+  }
   if (!(error instanceof PortableTransactionError))
     return authorityFailure(error);
   if (
@@ -1398,6 +1636,8 @@ function ownerRoute(pathname: string): boolean {
     pathname === "/v1/admin/record" ||
     pathname === "/v1/admin/handoff" ||
     pathname === "/v1/admin/delete" ||
+    pathname.startsWith("/v1/admin/backup/") ||
+    pathname.startsWith("/v1/admin/restore/") ||
     pathname.startsWith("/v1/admin/portable/")
   );
 }
@@ -1479,9 +1719,12 @@ async function handleRequest(
 
   let body: unknown;
   if (MUTATING.has(method)) {
-    const requestBodyCap = pathname.startsWith("/v1/admin/portable/")
-      ? Math.min(runtime.maxRequestBodyBytes, 4 * 1024)
-      : runtime.maxRequestBodyBytes;
+    const requestBodyCap =
+      pathname.startsWith("/v1/admin/portable/") ||
+      pathname.startsWith("/v1/admin/backup/") ||
+      pathname.startsWith("/v1/admin/restore/")
+        ? Math.min(runtime.maxRequestBodyBytes, 4 * 1024)
+        : runtime.maxRequestBodyBytes;
     const read = await readBody(req, requestBodyCap, deadlineAt);
     if (!read.ok) {
       if (read.reason === "too_large")
@@ -1704,6 +1947,132 @@ async function handleRequest(
         ),
         responseConfig,
       );
+    }
+
+    if (pathname === "/v1/admin/backup/create" && method === "POST") {
+      const parsed = backupFileBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "backup_invalid_request", responseConfig);
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () => runtime.authority.createBackup(caller, parsed.data.filename),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      assertPublicBackupSummary(dispatched.value);
+      return send(res, 200, dispatched.value, responseConfig);
+    }
+    if (pathname === "/v1/admin/backup/status" && method === "POST") {
+      const parsed = backupFileBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "backup_invalid_request", responseConfig);
+      const status = runtime.authority.backupStatus(
+        caller,
+        parsed.data.filename,
+      );
+      assertPublicBackupSummary(status);
+      return send(res, 200, status, responseConfig);
+    }
+    if (pathname === "/v1/admin/restore/preview" && method === "POST") {
+      const parsed = backupRestorePreviewBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "backup_invalid_request", responseConfig);
+      const binding = runtime.restoreParentDirectory;
+      if (binding === undefined)
+        return fail(res, 503, "backup_unavailable", responseConfig);
+      const destinationParent = assertRestoreParentBinding(binding);
+      const preview = await runtime.authority.previewIsolatedRestore(
+        caller,
+        {
+          backupFilename: parsed.data.filename,
+          destinationParent,
+          destinationName: parsed.data.destinationName,
+        },
+        binding,
+      );
+      assertPublicBackupSummary(preview);
+      return send(res, 200, preview, responseConfig);
+    }
+    if (pathname === "/v1/admin/restore/commit" && method === "POST") {
+      const parsed = backupRestoreCommitBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "backup_invalid_request", responseConfig);
+      const binding = runtime.restoreParentDirectory;
+      if (binding === undefined)
+        return fail(res, 503, "backup_unavailable", responseConfig);
+      const destinationParent = assertRestoreParentBinding(binding);
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () =>
+          runtime.authority.commitIsolatedRestore(
+            caller,
+            {
+              backupFilename: parsed.data.filename,
+              destinationParent,
+              destinationName: parsed.data.destinationName,
+              planHash: parsed.data.planHash,
+              backupHash: parsed.data.backupHash,
+              destinationHash: parsed.data.destinationHash,
+              plaintextReviewApproved: true,
+            },
+            binding,
+          ),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      assertPublicBackupSummary(dispatched.value);
+      return send(res, 200, dispatched.value, responseConfig);
+    }
+    if (pathname === "/v1/admin/restore/recover" && method === "POST") {
+      const parsed = backupRestoreRecoveryBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "backup_invalid_request", responseConfig);
+      const binding = runtime.restoreParentDirectory;
+      if (binding === undefined)
+        return fail(res, 503, "backup_unavailable", responseConfig);
+      const destinationParent = assertRestoreParentBinding(binding);
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () =>
+          runtime.authority.recoverIsolatedRestoreDestination(
+            caller,
+            {
+              destinationParent,
+              destinationName: parsed.data.destinationName,
+              planHash: parsed.data.planHash,
+              backupHash: parsed.data.backupHash,
+            },
+            binding,
+          ),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      assertPublicBackupSummary(dispatched.value);
+      return send(res, 200, dispatched.value, responseConfig);
+    }
+    if (pathname === "/v1/admin/restore/status" && method === "POST") {
+      const parsed = backupRestoreRecoveryBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "backup_invalid_request", responseConfig);
+      const binding = runtime.restoreParentDirectory;
+      if (binding === undefined)
+        return fail(res, 503, "backup_unavailable", responseConfig);
+      const destinationParent = assertRestoreParentBinding(binding);
+      const status = runtime.authority.isolatedRestoreStatus(
+        caller,
+        {
+          destinationParent,
+          destinationName: parsed.data.destinationName,
+          planHash: parsed.data.planHash,
+          backupHash: parsed.data.backupHash,
+        },
+        binding,
+      );
+      assertPublicBackupSummary(status);
+      return send(res, 200, status, responseConfig);
     }
 
     if (pathname === "/v1/search" && method === "POST") {

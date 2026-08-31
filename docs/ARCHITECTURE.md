@@ -87,6 +87,14 @@ bytes before a resumable COMMIT is accepted. Startup recovery runs before normal
 Authority open, and normal reads fail closed while authenticated restore state is
 pending. Unknown or divergent state is preserved.
 
+P0-4D keeps filesystem authority out of the wire. The owner supplies only safe
+leaf names and hashes; the daemon binds one canonical private restore parent at
+startup and rechecks its device/inode on every request. Prepared restore
+capabilities are content-free, durable, exact-canonical private files capped at
+32 entries with no eviction. Six owner-only routes provide backup create/status
+and restore preview/commit/recover/status. The API client and CLI mirror those
+operations, while assistant MCP remains exactly four non-backup tools.
+
 ## Build and process artifacts
 
 `pnpm build` uses pinned esbuild to emit five ignored Node 22 ESM artifacts:
@@ -119,9 +127,9 @@ port release, and child/worker cleanup.
 - The lexical projection is not yet a durable SQLite/FTS implementation.
 - The complete-record hash intentionally rejects records written under the older
   partial hash contract; no automatic legacy migration exists yet.
-- Complete deletion propagation through cache/vector/durable FTS, public backup
-  and restore workflows, `.mem` archive conformance, Review Inbox lifecycle,
+- Complete deletion propagation through cache/vector/durable FTS, a web backup
+  and restore workflow, `.mem` archive conformance, Review Inbox lifecycle,
   browser UI, accessibility, Ollama integration, and packaging as a desktop
-  application remain future work. Strict local `.mbak` publication and isolated
-  absent-destination restore exist as foundation methods.
+  application remain future work. Strict local `.mbak` publication, isolated
+  absent-destination restore, and owner HTTP/API-client/CLI workflows exist.
 - MEMORI is an application authorization boundary, not an operating-system sandbox.

@@ -28,6 +28,7 @@ import {
 import {
   BACKUP_SAFETY,
   createBackupBundle,
+  parseBackupFile,
   serializeBackupFile,
   validateBackupBundle,
   type BackupBundleV1,
@@ -85,6 +86,20 @@ export interface BackupPublicationV1 {
   sourceRevision: number;
   byteLength: number;
   fileHash: string;
+}
+
+function publicationForBytes(
+  filename: string,
+  bytes: Buffer,
+  bundle: BackupBundleV1,
+): BackupPublicationV1 {
+  return {
+    filename,
+    vaultId: bundle.manifest.vaultId,
+    sourceRevision: bundle.manifest.source.indexRevision,
+    byteLength: bytes.length,
+    fileHash: createHash("sha256").update(bytes).digest("hex"),
+  };
 }
 
 export class BackupStorageError extends Error {
@@ -1236,6 +1251,139 @@ export function publishBackupFileExclusive(
   return boundary(() =>
     publishBackupFileExclusiveInternal(directory, filename, value),
   );
+}
+
+function inspectPublishedBackup(
+  directory: BoundDirectory,
+  filename: string,
+): BackupPublicationV1 | undefined {
+  assertDirectory(directory);
+  const filePath = path.join(directory.path, filename);
+  let beforeStats: fs.BigIntStats;
+  try {
+    beforeStats = fs.lstatSync(filePath, { bigint: true });
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error;
+    assertDirectory(directory);
+    try {
+      fs.lstatSync(filePath, { bigint: true });
+      fail("storage_changed", "backup storage changed during access");
+    } catch (secondError) {
+      if (secondError instanceof BackupStorageError) throw secondError;
+      if (errorCode(secondError) !== "ENOENT") throw secondError;
+    }
+    assertDirectory(directory);
+    return undefined;
+  }
+  const currentUid = process.getuid?.();
+  if (
+    beforeStats.isSymbolicLink() ||
+    !beforeStats.isFile() ||
+    beforeStats.nlink !== 1n ||
+    beforeStats.size < 0n ||
+    beforeStats.size > BigInt(BACKUP_SAFETY.maxFileBytes) ||
+    beforeStats.size > BigInt(Number.MAX_SAFE_INTEGER) ||
+    (POSIX_MODES &&
+      ((beforeStats.mode & 0o7777n) !== BACKUP_FILE_MODE ||
+        (currentUid !== undefined && beforeStats.uid !== BigInt(currentUid))))
+  )
+    fail("invalid_storage", "backup file is invalid");
+  const before = fileIdentity(beforeStats);
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(
+      filePath,
+      fs.constants.O_RDONLY | requireNoFollow(),
+    );
+    const openedStats = fs.fstatSync(descriptor, { bigint: true });
+    if (
+      !openedStats.isFile() ||
+      openedStats.nlink !== 1n ||
+      !sameFile(before, fileIdentity(openedStats)) ||
+      (POSIX_MODES &&
+        ((openedStats.mode & 0o7777n) !== BACKUP_FILE_MODE ||
+          (currentUid !== undefined && openedStats.uid !== BigInt(currentUid))))
+    )
+      fail("storage_changed", "backup file changed during access");
+    const bytes = readExact(descriptor, Number(before.size));
+    const finalDescriptor = fs.fstatSync(descriptor, { bigint: true });
+    const finalPath = fs.lstatSync(filePath, { bigint: true });
+    if (
+      !finalDescriptor.isFile() ||
+      finalDescriptor.nlink !== 1n ||
+      finalPath.isSymbolicLink() ||
+      !finalPath.isFile() ||
+      finalPath.nlink !== 1n ||
+      !sameFile(before, fileIdentity(finalDescriptor)) ||
+      !sameFile(before, fileIdentity(finalPath))
+    )
+      fail("storage_changed", "backup file changed during access");
+    assertDirectory(directory);
+    let bundle: BackupBundleV1;
+    try {
+      bundle = parseBackupFile(bytes);
+      if (!Buffer.from(serializeBackupFile(bundle)).equals(bytes))
+        fail("invalid_backup", "backup file is invalid");
+    } catch (error) {
+      if (error instanceof BackupStorageError) throw error;
+      fail("invalid_backup", "backup file is invalid");
+    }
+    const completed = descriptor;
+    descriptor = undefined;
+    closeChecked(completed);
+    return publicationForBytes(filename, bytes, bundle);
+  } finally {
+    if (descriptor !== undefined) closeCleanup(descriptor);
+  }
+}
+
+/** Inspect one immutable canonical backup under the live vault backup area. */
+export function inspectLocalBackup(
+  root: string,
+  filenameValue: string,
+): BackupPublicationV1 | undefined {
+  return boundary(() => {
+    const resolvedRoot = validateSourceRoot(root);
+    const filename = validateBackupFilename(filenameValue);
+    const paths = vaultPaths(resolvedRoot);
+    let boundRoot: BoundDirectory | undefined;
+    let boundBackups: BoundDirectory | undefined;
+    try {
+      boundRoot = openDirectory(resolvedRoot);
+      try {
+        boundBackups = openDirectory(paths.backups, true);
+      } catch (error) {
+        if (errorCode(error) !== "ENOENT") throw error;
+        assertDirectory(boundRoot);
+        try {
+          fs.lstatSync(paths.backups, { bigint: true });
+          fail("storage_changed", "backup storage changed during access");
+        } catch (secondError) {
+          if (secondError instanceof BackupStorageError) throw secondError;
+          if (errorCode(secondError) !== "ENOENT") throw secondError;
+        }
+        assertDirectory(boundRoot);
+        const completedRoot = boundRoot;
+        boundRoot = undefined;
+        closeChecked(completedRoot.descriptor);
+        return undefined;
+      }
+      assertDirectory(boundRoot);
+      const result = inspectPublishedBackup(boundBackups, filename);
+      assertDirectory(boundRoot);
+      assertDirectory(boundBackups);
+      const completedBackups = boundBackups;
+      boundBackups = undefined;
+      closeChecked(completedBackups.descriptor);
+      const completedRoot = boundRoot;
+      boundRoot = undefined;
+      closeChecked(completedRoot.descriptor);
+      return result;
+    } finally {
+      if (boundBackups !== undefined) closeCleanup(boundBackups.descriptor);
+      if (boundRoot !== undefined) closeCleanup(boundRoot.descriptor);
+    }
+  });
 }
 
 /** Load a strict live-vault snapshot and publish it in the vault backup area. */

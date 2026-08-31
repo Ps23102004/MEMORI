@@ -104,10 +104,13 @@
   fully contain a malicious same-user process swapping a vault ancestor; the
   implementation performs no-follow and descriptor/inode checks and fails closed
   where those checks detect a change.
-- Public backup/restore workflows, archive extraction, official portable-memory
-  conformance, the Review Inbox, web UI/browser integration, accessibility, and
-  optional model integration are not implemented. Strict local `.mbak`
-  publication and isolated restore are plaintext and require cooperatively
+- Owner-only loopback backup/restore workflows are implemented with leaf-only
+  input, configured private roots, explicit plaintext approval, exact hashes,
+  durable status/recovery, and no assistant MCP expansion. Web workflows,
+  archive extraction, official portable-memory conformance, automatic secret
+  scanning, the Review Inbox, accessibility, and optional model integration are
+  not implemented. Strict local `.mbak` publication and isolated restore are
+  plaintext and require cooperatively
   controlled same-user paths because Node lacks descriptor-relative pathname
   syscalls. A destination-parent replacement after `mkdir` but before open fails
   before data is written yet can leave an empty transaction directory under the

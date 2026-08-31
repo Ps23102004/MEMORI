@@ -7,6 +7,7 @@ import {
   BackupStorageError,
   backupFileHash,
   createLocalBackup,
+  inspectLocalBackup,
   loadVaultBackup,
   openOrCreateVault,
   parseBackupFile,
@@ -966,6 +967,12 @@ describe(
           now: isoNow,
         });
         authority.open();
+        fs.rmdirSync(vaultPaths(root).backups);
+        assert.eq(authority.backupStatus(OWNER, "not-created.mbak"), {
+          status: "unknown",
+        });
+        assert.ok(!fs.existsSync(vaultPaths(root).backups));
+        assert.eq(inspectLocalBackup(root, "not-created.mbak"), undefined);
         const value = record("mem_authority");
         await authority.createDurableRecord(value);
         await assert.rejects(async () => {
@@ -981,6 +988,10 @@ describe(
         const result = await authority.createBackup(OWNER, "owner backup.mbak");
         assert.eq(result.filename, "owner backup.mbak");
         assert.eq(result.vaultId, VAULT_ID);
+        assert.eq(authority.backupStatus(OWNER, "owner backup.mbak"), {
+          status: "published",
+          publication: result,
+        });
         assert.ok(!JSON.stringify(result).includes(root));
         assert.eq(
           parseBackupFile(

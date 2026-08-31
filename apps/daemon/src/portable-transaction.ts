@@ -34,7 +34,11 @@ import {
   validateTombstone,
   type Tombstone,
 } from "@memori/audit";
-import { renderCanonicalRecordMarkdown, vaultPaths } from "@memori/vault";
+import {
+  renderCanonicalRecordMarkdown,
+  validatePreparedIsolatedRestore,
+  vaultPaths,
+} from "@memori/vault";
 
 export const PORTABLE_PLAN_SCHEMA = "memori-portable-plan/1" as const;
 export const MAX_PORTABLE_PLAN_ACTIONS = 512;
@@ -55,6 +59,9 @@ const TRANSACTION_DIRECTORY = ".transactions";
 const JOURNAL_FILE = "journal.jsonl";
 const EXPORT_OUTCOME_FILE = ".portable-export-outcomes.jsonl";
 const EXPORT_OUTCOME_SCHEMA = "memori-portable-export-outcome/1" as const;
+const BACKUP_RESTORE_PLAN_REGISTRY = "backup-restore-plans";
+const MAX_BACKUP_RESTORE_PLANS = 32;
+const MAX_BACKUP_RESTORE_PLAN_BYTES = 8 * 1024;
 const MAX_PORTABLE_EXPORT_OUTCOME_BYTES = 64 * 1024;
 const INCOMING_STAGE_FILE = "incoming.mem";
 const PRIOR_STAGE_FILE = "prior.json";
@@ -4011,10 +4018,55 @@ function cleanupCompletedAndOrphanStages(
   let succeeded = false;
   try {
     assertNoUnownedPublishTemps(bound.path, bound.opened);
+    const restorePlans = openBoundPrivateChild(
+      bound.path,
+      BACKUP_RESTORE_PLAN_REGISTRY,
+      false,
+    );
+    if (restorePlans !== undefined) {
+      let registryValid = false;
+      try {
+        const planNames = fs.readdirSync(restorePlans.path).sort(ordinal);
+        if (
+          planNames.length > MAX_BACKUP_RESTORE_PLANS ||
+          planNames.some((name) => !/^[0-9a-f]{64}\.restore\.json$/.test(name))
+        )
+          return false;
+        for (const name of planNames) {
+          const bytes = requiredBoundFile(
+            restorePlans.path,
+            name,
+            MAX_BACKUP_RESTORE_PLAN_BYTES,
+            TRANSACTION_FILE_MODE,
+          );
+          let value: unknown;
+          try {
+            value = JSON.parse(fatalUtf8(bytes)) as unknown;
+          } catch {
+            return false;
+          }
+          let prepared;
+          try {
+            prepared = validatePreparedIsolatedRestore(value);
+          } catch {
+            return false;
+          }
+          if (
+            name !== `${prepared.planHash}.restore.json` ||
+            !bytes.equals(Buffer.from(`${JSON.stringify(prepared)}\n`, "utf8"))
+          )
+            return false;
+        }
+        registryValid = true;
+      } finally {
+        closeBoundDirectory(restorePlans, registryValid);
+      }
+    }
     const names = fs.readdirSync(bound.path).sort(ordinal);
-    if (names.length > MAX_PORTABLE_IMPORT_JOURNAL_ROWS + 1) return false;
+    if (names.length > MAX_PORTABLE_IMPORT_JOURNAL_ROWS + 2) return false;
     for (const name of names) {
-      if (name === JOURNAL_FILE) continue;
+      if (name === JOURNAL_FILE || name === BACKUP_RESTORE_PLAN_REGISTRY)
+        continue;
       if (!/^ptx_[0-9a-f]{32}$/.test(name)) return false;
       if (journal.pending?.transactionId === name) continue;
       if (!journal.completedTransactionIds.has(name)) return false;

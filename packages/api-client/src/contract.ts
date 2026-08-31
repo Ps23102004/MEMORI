@@ -4,10 +4,18 @@
 
 import type {
   AccessReceiptV1,
+  BackupFileRequest,
+  BackupPublicationResult,
+  BackupStatusResult,
   ContextPreviewRequest,
   ContextPreviewResult,
   HandoffRequest,
   HandoffResult,
+  IsolatedRestoreCommitRequest,
+  IsolatedRestoreOutcomeRequest,
+  IsolatedRestoreOutcomeResult,
+  IsolatedRestorePlanSummary,
+  IsolatedRestorePreviewRequest,
   ProposalResult,
   ProposeRequest,
   PortableCommitRequest,
@@ -25,10 +33,19 @@ import type {
 export type {
   AccessReceiptSummary,
   AccessResult,
+  BackupFileRequest,
+  BackupPublicationResult,
+  BackupStatusResult,
   ContextPreviewRequest,
   ContextPreviewResult,
   HandoffRequest,
   HandoffResult,
+  IsolatedRestoreCommitRequest,
+  IsolatedRestoreOutcomeRequest,
+  IsolatedRestoreOutcomeResult,
+  IsolatedRestorePlanSummary,
+  IsolatedRestorePreviewRequest,
+  IsolatedRestoreResultMetadata,
   PassportPreview,
   ProposalOperation,
   ProposalResult,
@@ -134,6 +151,30 @@ export interface DaemonClient {
     input: CreatePolicyInput,
     options?: RequestOptions,
   ): Promise<{ assistantId: string; tokenPath: string }>;
+  ownerCreateBackup(
+    input: BackupFileRequest,
+    options?: RequestOptions,
+  ): Promise<BackupPublicationResult>;
+  ownerBackupStatus(
+    input: BackupFileRequest,
+    options?: RequestOptions,
+  ): Promise<BackupStatusResult>;
+  ownerPreviewIsolatedRestore(
+    input: IsolatedRestorePreviewRequest,
+    options?: RequestOptions,
+  ): Promise<IsolatedRestorePlanSummary>;
+  ownerCommitIsolatedRestore(
+    input: IsolatedRestoreCommitRequest,
+    options?: RequestOptions,
+  ): Promise<IsolatedRestoreOutcomeResult>;
+  ownerRecoverIsolatedRestore(
+    input: IsolatedRestoreOutcomeRequest,
+    options?: RequestOptions,
+  ): Promise<IsolatedRestoreOutcomeResult>;
+  ownerIsolatedRestoreStatus(
+    input: IsolatedRestoreOutcomeRequest,
+    options?: RequestOptions,
+  ): Promise<IsolatedRestoreOutcomeResult>;
   ownerPreviewPortableExport(
     input: PortableFileRequest,
     options?: RequestOptions,

@@ -1,10 +1,12 @@
 import { describe, it, assert } from "@memori/testkit";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -60,6 +62,8 @@ const CROSS_PROJECT_TEXT = "E2E_CROSS_PROJECT_RECORD_5f046ce9";
 const SHARING_PROJECT_DENIED_TEXT =
   "E2E record context SHARING_PROJECT_DENIED_18f04ac2";
 const PROPOSAL_TEXT = "E2E_PENDING_PROPOSAL_f3bd9e28 remains non-durable";
+const BACKUP_RESTORE_TEXT =
+  "E2E_BACKUP_RESTORE_MEMORY_02c0de66 survives isolated restore";
 
 function capsuleInput(input: {
   id: string;
@@ -1175,6 +1179,185 @@ describe(
       } finally {
         await daemon?.stop();
         rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("backs up through real HTTP, restores into an isolated vault, and requires fresh credentials", async () => {
+      const base = realpathSync(
+        mkdtempSync(join(tmpdir(), "memori-daemon-backup-e2e-")),
+      );
+      const sourceRoot = join(base, "source vault");
+      const restoreParent = join(base, "restore parent");
+      const destinationName = "restored e2e vault";
+      const restoredRoot = join(restoreParent, destinationName);
+      let sourceDaemon: DaemonServer | undefined;
+      let restoredDaemon: DaemonServer | undefined;
+      try {
+        mkdirSync(restoreParent, { mode: 0o700 });
+        if (process.platform !== "win32") chmodSync(restoreParent, 0o700);
+        const sourceAuthority = new Authority({
+          root: sourceRoot,
+          createIfMissing: true,
+          now: () => FIXED_NOW,
+        });
+        sourceAuthority.open();
+        const ownerTokenPath = writeTokenFile(
+          sourceRoot,
+          "owner",
+          generateToken(),
+        );
+        const sourceAssistant = await sourceAuthority.createPolicy({
+          assistantId: "asst_e2e_backup_source",
+          displayName: "E2E Backup Source",
+          sensitivityCeiling: "normal",
+          allowedScopes: [{ kind: "project", id: PROJECT_ID }],
+          allowedPurposes: ["review"],
+          defaultProjectId: PROJECT_ID,
+        });
+        const sourceAssistantToken = readFileSync(
+          sourceAssistant.tokenPath,
+          "utf8",
+        );
+        await sourceAuthority.createDurableRecord(
+          makeMemory({
+            vaultId: "vault_local",
+            title: "E2E backup restore durable record",
+            canonicalText: BACKUP_RESTORE_TEXT,
+            scope: { kind: "project", id: PROJECT_ID },
+            sharing: {
+              defaultDecision: "allow",
+              allowedAssistantIds: [],
+              deniedAssistantIds: [],
+              allowedPurposes: [],
+              deniedPurposes: [],
+              allowedProjectIds: [PROJECT_ID],
+            },
+          }),
+        );
+
+        sourceDaemon = await createDaemonServer(sourceAuthority, {
+          host: "127.0.0.1",
+          port: 0,
+          restoreParentDirectory: restoreParent,
+        });
+        const ownerClient = new LoopbackDaemonClient({
+          baseUrl: sourceDaemon.url,
+          tokenFile: ownerTokenPath,
+        });
+        const publication = await ownerClient.ownerCreateBackup({
+          filename: "e2e backup with spaces.mbak",
+        });
+        assert.eq(publication.filename, "e2e backup with spaces.mbak");
+        assert.ok(publication.byteLength > 0);
+        assert.eq(
+          await ownerClient.ownerBackupStatus({
+            filename: "e2e backup with spaces.mbak",
+          }),
+          { status: "published", publication },
+        );
+        const preview = await ownerClient.ownerPreviewIsolatedRestore({
+          filename: publication.filename,
+          destinationName,
+        });
+        assert.eq(preview.contentIncluded, false);
+        assert.eq(preview.counts.records, 1);
+        const committed = await ownerClient.ownerCommitIsolatedRestore({
+          filename: publication.filename,
+          destinationName,
+          planHash: preview.planHash,
+          backupHash: preview.backupHash,
+          destinationHash: preview.destinationHash,
+          plaintextReviewApproved: true,
+        });
+        assert.eq(committed.status, "committed");
+        if (committed.status === "committed")
+          assert.eq(committed.result.recordCount, 1);
+        const restoredStatus = await ownerClient.ownerIsolatedRestoreStatus({
+          destinationName,
+          planHash: preview.planHash,
+          backupHash: preview.backupHash,
+        });
+        assert.eq(restoredStatus, committed);
+
+        await sourceDaemon.stop();
+        sourceDaemon = undefined;
+        assert.ok(existsSync(restoredRoot), "restore created the destination");
+        assert.ok(
+          !existsSync(join(restoredRoot, "tokens", "owner")),
+          "backup restore does not publish source credentials",
+        );
+
+        const restoredAuthority = new Authority({
+          root: restoredRoot,
+          createIfMissing: false,
+          now: () => FIXED_NOW,
+        });
+        restoredAuthority.open();
+        const restoredOwnerTokenPath = writeTokenFile(
+          restoredRoot,
+          "owner",
+          generateToken(),
+        );
+        const restoredAssistant = await restoredAuthority.createPolicy({
+          assistantId: "asst_e2e_backup_restored",
+          displayName: "E2E Backup Restored",
+          sensitivityCeiling: "normal",
+          allowedScopes: [{ kind: "project", id: PROJECT_ID }],
+          allowedPurposes: ["review"],
+          defaultProjectId: PROJECT_ID,
+        });
+        restoredDaemon = await createDaemonServer(restoredAuthority, {
+          host: "127.0.0.1",
+          port: 0,
+        });
+        const staleOwnerClient = new LoopbackDaemonClient({
+          baseUrl: restoredDaemon.url,
+          testOnlyToken: readFileSync(ownerTokenPath, "utf8"),
+        });
+        const staleAssistantClient = new LoopbackDaemonClient({
+          baseUrl: restoredDaemon.url,
+          testOnlyToken: sourceAssistantToken,
+        });
+        for (const staleClient of [staleOwnerClient, staleAssistantClient]) {
+          let failure: unknown;
+          try {
+            await staleClient.search({
+              query: BACKUP_RESTORE_TEXT,
+              purpose: "review",
+              projectId: PROJECT_ID,
+            });
+          } catch (error) {
+            failure = error;
+          }
+          assert.ok(failure instanceof MemoriClientError);
+          assert.eq((failure as MemoriClientError).code, "http_error");
+          const wire = String(failure);
+          assert.ok(!wire.includes(BACKUP_RESTORE_TEXT));
+          assert.ok(!wire.includes(sourceAssistantToken));
+        }
+
+        const freshOwnerClient = new LoopbackDaemonClient({
+          baseUrl: restoredDaemon.url,
+          tokenFile: restoredOwnerTokenPath,
+        });
+        assert.eq((await freshOwnerClient.ownerStatus()).counts.records, 1);
+        const freshAssistantClient = new LoopbackDaemonClient({
+          baseUrl: restoredDaemon.url,
+          tokenFile: restoredAssistant.tokenPath,
+        });
+        const restoredSearch = await freshAssistantClient.search({
+          query: BACKUP_RESTORE_TEXT,
+          purpose: "review",
+          projectId: PROJECT_ID,
+        });
+        assert.ok(
+          JSON.stringify(restoredSearch).includes(BACKUP_RESTORE_TEXT),
+          "a fresh assistant can read the restored durable memory",
+        );
+      } finally {
+        await restoredDaemon?.stop();
+        await sourceDaemon?.stop();
+        rmSync(base, { recursive: true, force: true });
       }
     });
   },
