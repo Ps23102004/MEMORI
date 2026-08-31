@@ -16,8 +16,10 @@ vault-state/export-plan/export-commit and import-preview foundation and has
 **DUAL INDEPENDENT C2 REVIEW PASS**. `P0-3C1` implements bounded owner-approved
 same-vault transactional import, deterministic roll-forward recovery, startup
 recovery, and import/read/mutation barriers and has **DUAL INDEPENDENT REVIEW
-PASS**. It does not complete public portable routes, cross-vault rewrite,
-backup/restore, durable indexing, Review Inbox, or web work.
+PASS**. `P0-3C2` adds the bounded configured-root owner-only wire, loopback HTTP,
+API-client, CLI, status, and recovery integration and has **DUAL INDEPENDENT
+REVIEW PASS**. It does not add a portable assistant MCP tool or complete
+cross-vault rewrite, backup/restore, durable indexing, Review Inbox, or web work.
 
 ## Current revision and working tree
 
@@ -26,8 +28,44 @@ backup/restore, durable indexing, Review Inbox, or web work.
 - P0-3A base checkpoint: `cea851b`
 - P0-3B base checkpoint: `f2e64dc`
 - P0-3C0 base checkpoint: `33c142d`
-- This document records P0-3C1 dual independent review PASS.
+- P0-3C1 base checkpoint: `2a4830b`
+- This document records the dual-reviewed P0-3C2 implementation and current gates.
   Generated `dist` artifacts remain ignored.
+
+## P0-3C2 implemented / dual independent review PASS
+
+- The shared owner wire accepts only strict `.mem` leaves and bounded hashes,
+  never a directory. Six owner-authenticated loopback POST routes implement
+  export preview/commit, import preview/commit, recovery, and outcome status.
+  They share the existing Host, bearer, Origin/CSRF, fatal-UTF8 JSON, response,
+  and sanitized-error boundaries and reduce portable request bodies to 4 KiB.
+- Public file routes exist only when paired inbox/outbox directories are
+  configured. Both must pre-exist as canonical absolute real directories,
+  cannot be symlinks, require exact POSIX 0700/current UID across all four mode
+  bits, and cannot equal by path or device/inode,
+  contain, or be contained by each other or the vault. Nonzero
+  `O_NOFOLLOW | O_DIRECTORY` opens bind device/inode at startup and every use;
+  configured startup fails closed when these flags are unavailable.
+- Public preview returns only counts, hashes, dates, at most 512 content-free
+  actions, at most 16 structured conflict samples, and explicit
+  `reviewContentIncluded: false`, within 512 KiB. Review bundles, canonical
+  text, extension data, location hashes, and filesystem paths stay in-process.
+  Approval attests an independent out-of-band owner plaintext/secret review;
+  MEMORI does not scan or prove the file secret-free.
+- Export/import commit and recovery make one attempt. If the server request
+  deadline wins after dispatch, HTTP returns fixed `outcome_unknown` while the
+  admitted operation remains under shutdown accounting. The API client also
+  maps post-dispatch timeout, abort, network, redirect, malformed/oversized, or
+  invalid-success ambiguity to `outcome_unknown`; valid daemon rejections remain
+  known `http_error`. Import checkpoints retain 32 recent plan/transaction
+  bindings; a private bounded 0600 export journal retains 32 recent exact
+  plan/output/location/leaf bindings. Status requires those bindings and the
+  exact configured-root/file state, so forged plan hashes do not borrow an
+  output and recent results resolve after restart.
+- CLI commands expose the same leaf-only owner workflow, with exact preview
+  hashes and `--approve-secret-review` required for commit. The official
+  assistant MCP surface remains exactly search, context preview, propose, and
+  handoff read; no portable/path/owner/status/recovery tool was added.
 
 ## P0-3C1 implemented / dual independent review PASS
 
@@ -271,11 +309,13 @@ backup/restore, durable indexing, Review Inbox, or web work.
   paths and passed two independent reviews. Production export/import,
   backup/restore, cache, vector, and durable FTS paths do not exist and are not
   claimed.
-- Portable memory: P0-3A-C1 provides the reviewed object authority. P0-3B-C2 adds a
-  deterministic bounded internal regular `.mem` file and descriptor-checked
-  exclusive filesystem I/O with dual independent review PASS. Archive extraction, streaming
-  parsing, transactional vault import, secrets checks, encryption, backup, and
-  official conformance do not exist.
+- Portable memory: P0-3A-C1 through P0-3C1 provide the reviewed object, regular
+  file, strict planning/export, and same-vault transactional import/recovery
+  authority. P0-3C2 adds a configured-root owner-only HTTP/API-client/CLI seam
+  with content-free preview, explicit out-of-band approval, unknown-outcome
+  resolution, and no assistant MCP expansion. Archive extraction, streaming,
+  automatic secret checks, encryption, backup, cross-vault rewrite, and official
+  conformance do not exist.
 - Benchmark: runs 200 records and 50 queries with four reported zero floors, but several metrics/floors are incomplete or hard-coded and the command rewrites a tracked artifact.
 
 ### FAIL
@@ -291,34 +331,34 @@ backup/restore, durable indexing, Review Inbox, or web work.
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
 
-## Current P0-3C1 command evidence
+## Current P0-3C2 command evidence
 
 - `pnpm typecheck` — **PASS**.
 - `pnpm lint` — exit 0; the narrow custom source-pattern scan remains **PARTIAL** rather than a general lint claim.
-- Authoritative scoped formatting and `git diff --check` — **PASS** for every
-  tracked P0-3C1 file. The global format command is blocked only by unrelated,
-  untracked `apps/mcp/src/bridge.ts`, which this slice does not modify or stage.
+- Authoritative formatting and format-check pass for all 124 maintained files;
+  `git diff --check` passes. Unrelated untracked `apps/mcp/src/bridge.ts` was
+  excluded and restored at unchanged SHA-256
+  `396e44c51adb945d8c4243064e299bcd98e71fc0f3bfeaf50aefa4ddcaf29084`.
 - Test discovery — exactly 18 sorted test files under `tests/`.
 - `pnpm test:unit` — **PASS**, 102/102.
-- `pnpm test:integration` — **PASS**, 108/108.
-- `pnpm test:security` — **PASS**, 159/159; an isolated run left its exact
-  temporary root empty.
-- `pnpm test` — **PASS**, 193/193 unique assertions.
-- P0-3C1 has two fresh independent PASS verdicts after adversarial corrections.
-  `pnpm verify` and the built daemon/CLI/official-MCP/handoff-worker E2E pass,
-  and the two builds within that gate emitted identical artifact hashes.
+- `pnpm test:integration` — **PASS**, 117/117.
+- Isolated `pnpm test:security` — **PASS**, 168/168; its temporary root was empty.
+- `pnpm test` — **PASS**, 202/202 unique assertions.
+- `pnpm verify` and built daemon/CLI/official-MCP/handoff-worker E2E — **PASS**;
+  the two builds within the gate emitted identical artifact hashes. Two final
+  independent reviews returned **PASS** after every correction.
 - `pnpm test:a11y` remains a truthful exit-1 failure at 0/0 because no web
   application or accessibility fixture exists.
 
-The built E2E was rerun for P0-3C1 and passed for the daemon, CLI, official MCP,
-and handoff worker. Its two builds emitted the same deterministic artifacts:
+The P0-3C2 built E2E passed for the daemon, CLI, official MCP, and handoff
+worker. Its two builds emitted the same deterministic artifacts:
 
 - five sorted executable artifacts:
-  - CLI `32,352` bytes — `c60a269966444661c6bb423ac65e3e5fe31049343a5135c3e675dcec883ca749`
+  - CLI `50,378` bytes — `e394407f99d0c9902c7ae4b2648671cd9cfeb5181e1cb160cbef71d2926bb8f4`
   - handoff worker `19,461` bytes — `2b5088c5dfe13c1e49a7b024d7edaa3dde286897784a76f58fed97f8bcbdc0ff`
-  - daemon library `1,002,025` bytes — `337ded65976b343fd0db3fd31d3e44912a0a3e21cb720d29f821ce3e733f7b45`
-  - daemon server `1,000,974` bytes — `d2d10075f53c6cda572e0bc716496c5803b3c46b67b1a78690da5aac9d3656da`
-  - MCP `1,282,937` bytes — `a6c4e7063872cc66987d593955008b59b60109839a943eb6225a766daf3500ea`
+  - daemon library `1,030,688` bytes — `78c910ee32ef12b902fbea036aaf4b97b72285d89eb946ab6da53653695a80e0`
+  - daemon server `1,029,637` bytes — `4b7e0cd5142eae1c96f397194469c5440c57e4d677febb0b96b3dd2e534a2634`
+  - MCP `1,295,668` bytes — `7169e1509e163727c48e397121407e68108bb514ec5a96dbe4c18e053a1b2ccc`
 - The web accessibility gate remains truthfully empty/nonzero at 0/0.
 
 ## Security and privacy caveats
@@ -334,17 +374,18 @@ and handoff worker. Its two builds emitted the same deterministic artifacts:
   portable file operations require a trusted, cooperatively controlled directory.
 - No P0 claim of encrypted backup, physical flash erasure, third-party log deletion, or official Portable Memory conformance is supported.
 
-## Files changed in the current P0-3C1 tree
+## Files changed in the current P0-3C2 tree
 
-P0-3C1 is limited to daemon Authority/transaction/server integration, one focused
-portable transaction test, and the directly relevant portable/truth-state
-documents. The unrelated untracked MCP bridge is explicitly excluded.
+P0-3C2 is limited to shared portable wire/API contract, daemon Authority/
+transaction/server/HTTP integration, API client, CLI, focused API/CLI/HTTP/
+transaction tests, and the directly relevant portable/truth-state documents.
+The unrelated untracked MCP bridge is explicitly excluded.
 
 ## Exact next implementation action
 
-Implement the next bounded public portable integration slice across the shared
-wire contract, loopback HTTP, API client, CLI, and official MCP while preserving
-owner-only commit authority. Do not expand it into archive extraction,
-backup/restore, encryption, automatic secret detection, cross-vault rewrite,
-official conformance, multi-daemon coordination, durable FTS, Review Inbox, or
-web/accessibility work.
+Checkpoint the dual-reviewed P0-3C2 slice. Next, implement the separately
+bounded deterministic local backup and validated
+isolated restore prerequisite with manifest/checksum, vault-identity, conflict,
+rollback, canonical-memory/policy/tombstone/designed-audit, and post-restore
+index-rebuild evidence. Do not call plaintext backup encrypted or fold backup
+semantics into `.mem`.

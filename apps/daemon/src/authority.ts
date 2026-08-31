@@ -81,6 +81,9 @@ import {
   PortableTransactionError,
   preparePortableExport,
   preparePortableImport,
+  portableExportOutcomeStatus,
+  portableImportOutcomeStatus,
+  recordPortableExportAttempt,
   recoverPortableImportTransactions,
   validatePortableCommitInput,
   validatePortableExportInput,
@@ -90,6 +93,7 @@ import {
   type PortableApproval,
   type PortableExportResult,
   type PortableImportResult,
+  type PortableOutcomeStatus,
   type PortableRecoveryResult,
   type PortablePlan,
   type PreparedPortablePlan,
@@ -611,6 +615,35 @@ export class Authority {
     await this.waitForPortableReads();
     return this.serializeMemoryMutation(async () =>
       this.performPortableRecovery(),
+    );
+  }
+
+  portableImportStatus(
+    caller: Caller,
+    planHash: string,
+  ): PortableOutcomeStatus {
+    this.assertOwner(caller);
+    return portableImportOutcomeStatus(this.root, planHash);
+  }
+
+  portableExportStatus(
+    caller: Caller,
+    input: {
+      directory: string;
+      filename: string;
+      planHash: string;
+      outputHash: string;
+    },
+    expectedDirectory?: { dev: number; ino: number },
+  ): PortableOutcomeStatus {
+    this.assertOwner(caller);
+    return portableExportOutcomeStatus(
+      this.root,
+      input.directory,
+      input.filename,
+      input.planHash,
+      input.outputHash,
+      expectedDirectory,
     );
   }
 
@@ -1536,6 +1569,7 @@ export class Authority {
   async previewPortableExport(
     caller: Caller,
     input: PortableExportInput,
+    expectedDirectory?: { dev: number; ino: number },
   ): Promise<PortablePlan> {
     this.assertOwner(caller);
     this.assertPortableAvailable();
@@ -1546,6 +1580,7 @@ export class Authority {
         directory: request.directory,
         filename: request.filename,
         preparedAt: this.clock(),
+        ...(expectedDirectory === undefined ? {} : { expectedDirectory }),
         ...(request.ext === undefined ? {} : { ext: request.ext }),
       });
       return this.cachePortablePlan(prepared);
@@ -1555,6 +1590,7 @@ export class Authority {
   async commitPortableExport(
     caller: Caller,
     approval: PortableCommitInput,
+    expectedDirectory?: { dev: number; ino: number },
   ): Promise<PortableExportResult> {
     this.assertOwner(caller);
     this.assertPortableAvailable();
@@ -1572,11 +1608,14 @@ export class Authority {
         directory: request.directory,
         filename: request.filename,
         preparedAt: prepared.authority.preparedAt,
+        ...(expectedDirectory === undefined ? {} : { expectedDirectory }),
         ...(prepared.exportExt === undefined
           ? {}
           : { ext: prepared.exportExt }),
       });
       verifyPreparedEquivalent(prepared, current);
+      if (expectedDirectory !== undefined)
+        recordPortableExportAttempt(this.root, current);
       const result = commitPortableExportFile(current);
       this.deletePortablePlan(prepared.authority.planHash);
       return result;
@@ -1586,6 +1625,7 @@ export class Authority {
   async previewPortableImport(
     caller: Caller,
     input: PortableFileInput,
+    expectedDirectory?: { dev: number; ino: number },
   ): Promise<PortablePlan> {
     this.assertOwner(caller);
     this.assertPortableAvailable();
@@ -1596,6 +1636,7 @@ export class Authority {
         directory: request.directory,
         filename: request.filename,
         preparedAt: this.clock(),
+        ...(expectedDirectory === undefined ? {} : { expectedDirectory }),
       });
       return this.cachePortablePlan(prepared);
     });
@@ -1604,6 +1645,7 @@ export class Authority {
   async commitPortableImport(
     caller: Caller,
     approval: PortableCommitInput,
+    expectedDirectory?: { dev: number; ino: number },
   ): Promise<PortableImportResult> {
     this.assertOwner(caller);
     const request = validatePortableCommitInput(approval);
@@ -1630,6 +1672,7 @@ export class Authority {
           directory: request.directory,
           filename: request.filename,
           preparedAt: issued.authority.preparedAt,
+          ...(expectedDirectory === undefined ? {} : { expectedDirectory }),
         });
         verifyPreparedEquivalent(issued, current);
         admitted = true;

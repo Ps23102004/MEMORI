@@ -17,6 +17,33 @@ import { clientFromEnv as mcpClientFromEnv } from "@memori/mcp";
 
 const TOKEN = "test-token-00000000-00000000";
 const SERVER_SECRET = "SERVER_SECRET_MEMORY_CONTENT";
+const HASHES = {
+  source: "1".repeat(64),
+  destination: "2".repeat(64),
+  action: "3".repeat(64),
+  output: "4".repeat(64),
+  plan: "5".repeat(64),
+};
+
+function portableSummary(operation: "export" | "import") {
+  return {
+    schema: "memori-portable-plan/1",
+    operation,
+    vaultId: "vault_portable",
+    preparedAt: "2026-01-01T00:00:00.000Z",
+    sourceHash: HASHES.source,
+    destinationHash: HASHES.destination,
+    actionDigest: HASHES.action,
+    outputHash: HASHES.output,
+    counts: { records: 0, tombstones: 0, actions: 0, conflicts: 0 },
+    actions: [],
+    conflicts: [],
+    committable: true,
+    secretReviewRequired: true,
+    planHash: HASHES.plan,
+    reviewContentIncluded: false,
+  };
+}
 
 interface RunningServer {
   baseUrl: string;
@@ -730,6 +757,405 @@ describe(
         assert.eq(requests, 1, "proposal mutation is never retried");
       } finally {
         await server.close();
+      }
+    });
+
+    it("routes the exact portable owner surface and validates content-free results", async () => {
+      const calls: Array<{ route: string; body: unknown }> = [];
+      const server = await startServer("127.0.0.1", async (req, res) => {
+        const body = JSON.parse(await requestBody(req)) as unknown;
+        calls.push({ route: req.url ?? "", body });
+        switch (req.url) {
+          case "/v1/admin/portable/export/preview":
+            sendJson(res, portableSummary("export"));
+            return;
+          case "/v1/admin/portable/export/commit":
+            sendJson(res, {
+              outputHash: HASHES.output,
+              recordCount: 0,
+              tombstoneCount: 0,
+            });
+            return;
+          case "/v1/admin/portable/import/preview":
+            sendJson(res, portableSummary("import"));
+            return;
+          case "/v1/admin/portable/import/commit":
+            sendJson(res, {
+              transactionId: `ptx_${"6".repeat(32)}`,
+              actionsApplied: 0,
+              recordsAdded: 0,
+              recordsUpdated: 0,
+              recordsDeleted: 0,
+              tombstonesAdded: 0,
+              indexRevision: 1,
+              cleanupPending: false,
+            });
+            return;
+          case "/v1/admin/portable/recover":
+            sendJson(res, {
+              recovered: false,
+              committed: false,
+              cleanupPending: false,
+            });
+            return;
+          case "/v1/admin/portable/status":
+            sendJson(res, { status: "committed" });
+            return;
+          default:
+            sendJson(
+              res,
+              { error: { code: "missing", message: "missing" } },
+              404,
+            );
+        }
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        const commit = {
+          filename: "review.mem",
+          planHash: HASHES.plan,
+          sourceHash: HASHES.source,
+          destinationHash: HASHES.destination,
+          secretReviewApproved: true as const,
+        };
+        const exportPlan = await client.ownerPreviewPortableExport({
+          filename: "review.mem",
+        });
+        assert.eq(exportPlan.reviewContentIncluded, false);
+        assert.ok(!("review" in exportPlan));
+        assert.ok(!("bundle" in exportPlan));
+        assert.ok(!("locationHash" in exportPlan));
+        await client.ownerCommitPortableExport(commit);
+        await client.ownerPreviewPortableImport({ filename: "incoming.mem" });
+        await client.ownerCommitPortableImport({
+          ...commit,
+          filename: "incoming.mem",
+        });
+        await client.ownerRecoverPortableTransactions();
+        await client.ownerPortableStatus({
+          operation: "import",
+          planHash: HASHES.plan,
+        });
+        await client.ownerPortableStatus({
+          operation: "export",
+          filename: "review.mem",
+          planHash: HASHES.plan,
+          outputHash: HASHES.output,
+        });
+      } finally {
+        await server.close();
+      }
+      assert.eq(
+        calls.map((call) => call.route),
+        [
+          "/v1/admin/portable/export/preview",
+          "/v1/admin/portable/export/commit",
+          "/v1/admin/portable/import/preview",
+          "/v1/admin/portable/import/commit",
+          "/v1/admin/portable/recover",
+          "/v1/admin/portable/status",
+          "/v1/admin/portable/status",
+        ],
+      );
+      assert.eq(calls[0]?.body, { filename: "review.mem" });
+      assert.eq(calls[5]?.body, {
+        operation: "import",
+        planHash: HASHES.plan,
+      });
+      assert.eq(calls[6]?.body, {
+        operation: "export",
+        filename: "review.mem",
+        planHash: HASHES.plan,
+        outputHash: HASHES.output,
+      });
+    });
+
+    it("accepts bounded portable samples while rejecting unstructured conflict text", async () => {
+      let requests = 0;
+      const sampledActions = Array.from({ length: 512 }, (_, index) => ({
+        kind: "add" as const,
+        id: `memory_${String(index).padStart(3, "0")}`,
+        postHash: HASHES.output,
+        postVersion: 1,
+      }));
+      const server = await startServer("127.0.0.1", async (req, res) => {
+        requests++;
+        await requestBody(req);
+        if (requests === 1) {
+          sendJson(res, {
+            ...portableSummary("import"),
+            counts: {
+              records: 700,
+              tombstones: 0,
+              actions: 700,
+              conflicts: 1,
+            },
+            actions: sampledActions,
+            conflicts: ["action_limit"],
+            committable: false,
+          });
+          return;
+        }
+        sendJson(res, {
+          ...portableSummary("import"),
+          counts: { records: 0, tombstones: 0, actions: 0, conflicts: 1 },
+          conflicts: [SERVER_SECRET],
+          committable: false,
+        });
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        const sampled = await client.ownerPreviewPortableImport({
+          filename: "sampled.mem",
+        });
+        assert.eq(sampled.counts.actions, 700);
+        assert.eq(sampled.actions.length, 512);
+        assert.eq(sampled.conflicts, ["action_limit"]);
+        await asyncClientError(
+          "invalid_response",
+          () => client.ownerPreviewPortableImport({ filename: "hostile.mem" }),
+          [SERVER_SECRET],
+        );
+      } finally {
+        await server.close();
+      }
+      assert.eq(requests, 2);
+    });
+
+    it("enforces method-exact plans, positive versions, and mutation-result invariants", async () => {
+      let requests = 0;
+      const server = await startServer("127.0.0.1", async (req, res) => {
+        requests++;
+        await requestBody(req);
+        if (requests === 1) {
+          sendJson(res, portableSummary("import"));
+          return;
+        }
+        if (requests === 2) {
+          sendJson(res, {
+            ...portableSummary("import"),
+            counts: { records: 1, tombstones: 0, actions: 1, conflicts: 0 },
+            actions: [
+              {
+                kind: "add",
+                id: "memory_invalid_version",
+                postHash: HASHES.output,
+                postVersion: 0,
+              },
+            ],
+          });
+          return;
+        }
+        if (requests === 3) {
+          sendJson(res, {
+            transactionId: `ptx_${"6".repeat(32)}`,
+            actionsApplied: 1,
+            recordsAdded: 0,
+            recordsUpdated: 0,
+            recordsDeleted: 0,
+            tombstonesAdded: 0,
+            indexRevision: 1,
+            cleanupPending: false,
+          });
+          return;
+        }
+        sendJson(res, {
+          recovered: true,
+          committed: false,
+          cleanupPending: false,
+        });
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        await asyncClientError("invalid_response", () =>
+          client.ownerPreviewPortableExport({ filename: "wrong.mem" }),
+        );
+        await asyncClientError("invalid_response", () =>
+          client.ownerPreviewPortableImport({ filename: "version.mem" }),
+        );
+        const commit = {
+          filename: "result.mem",
+          planHash: HASHES.plan,
+          sourceHash: HASHES.source,
+          destinationHash: HASHES.destination,
+          secretReviewApproved: true as const,
+        };
+        await asyncClientError("outcome_unknown", () =>
+          client.ownerCommitPortableImport(commit),
+        );
+        await asyncClientError("outcome_unknown", () =>
+          client.ownerRecoverPortableTransactions(),
+        );
+      } finally {
+        await server.close();
+      }
+      assert.eq(requests, 4);
+    });
+
+    it("rejects hostile portable responses and reports post-dispatch ambiguity without retry", async () => {
+      let requests = 0;
+      const server = await startServer("127.0.0.1", async (req, res) => {
+        requests++;
+        await requestBody(req);
+        if (requests === 1) {
+          sendJson(res, {
+            ...portableSummary("export"),
+            review: { bundle: SERVER_SECRET },
+          });
+          return;
+        }
+        if (requests === 2) {
+          sendJson(res, {
+            outputHash: HASHES.output,
+            recordCount: 0,
+            tombstoneCount: 0,
+            bundle: SERVER_SECRET,
+          });
+          return;
+        }
+        if (requests === 3) {
+          sendJson(
+            res,
+            { error: { code: "portable_conflict", message: SERVER_SECRET } },
+            409,
+          );
+          return;
+        }
+        req.resume();
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+          timeoutMs: 500,
+        });
+        await asyncClientError(
+          "invalid_response",
+          () => client.ownerPreviewPortableExport({ filename: "review.mem" }),
+          [SERVER_SECRET],
+        );
+        const commit = {
+          filename: "review.mem",
+          planHash: HASHES.plan,
+          sourceHash: HASHES.source,
+          destinationHash: HASHES.destination,
+          secretReviewApproved: true as const,
+        };
+        await asyncClientError(
+          "outcome_unknown",
+          () => client.ownerCommitPortableExport(commit),
+          [SERVER_SECRET],
+        );
+        await asyncClientError(
+          "http_error",
+          () => client.ownerCommitPortableExport(commit),
+          [SERVER_SECRET],
+        );
+        await asyncClientError("outcome_unknown", () =>
+          client.ownerCommitPortableExport(commit, { timeoutMs: 20 }),
+        );
+        assert.eq(requests, 4, "portable mutations make exactly one attempt");
+
+        const preAborted = new AbortController();
+        preAborted.abort();
+        await asyncClientError("aborted", () =>
+          client.ownerCommitPortableExport(commit, {
+            signal: preAborted.signal,
+          }),
+        );
+        assert.eq(requests, 4, "pre-dispatch abort sends no request");
+      } finally {
+        await server.close();
+      }
+
+      const commit = {
+        filename: "review.mem",
+        planHash: HASHES.plan,
+        sourceHash: HASHES.source,
+        destinationHash: HASHES.destination,
+        secretReviewApproved: true as const,
+      };
+      let targetRequests = 0;
+      const target = await startServer("127.0.0.1", (_req, res) => {
+        targetRequests++;
+        sendJson(res, { reached: true });
+      });
+      const redirector = await startServer("127.0.0.1", (_req, res) => {
+        res.writeHead(307, {
+          location: `${target.baseUrl}/${SERVER_SECRET}?token=${TOKEN}`,
+        });
+        res.end();
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: redirector.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        await asyncClientError(
+          "outcome_unknown",
+          () => client.ownerCommitPortableExport(commit),
+          [SERVER_SECRET, TOKEN, target.baseUrl],
+        );
+        assert.eq(
+          targetRequests,
+          0,
+          "portable commit redirect is not followed",
+        );
+      } finally {
+        await redirector.close();
+        await target.close();
+      }
+
+      const unavailable = await startServer("127.0.0.1", (_req, res) =>
+        sendJson(res, {}),
+      );
+      const unavailableUrl = unavailable.baseUrl;
+      await unavailable.close();
+      const unavailableClient = new LoopbackDaemonClient({
+        baseUrl: unavailableUrl,
+        testOnlyToken: TOKEN,
+      });
+      await asyncClientError(
+        "outcome_unknown",
+        () => unavailableClient.ownerCommitPortableExport(commit),
+        [unavailableUrl, TOKEN],
+      );
+
+      let daemonUnknownRequests = 0;
+      const daemonUnknown = await startServer("127.0.0.1", async (req, res) => {
+        daemonUnknownRequests++;
+        await requestBody(req);
+        sendJson(
+          res,
+          {
+            error: {
+              code: "outcome_unknown",
+              message: "request rejected",
+            },
+          },
+          504,
+        );
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: daemonUnknown.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        await asyncClientError("outcome_unknown", () =>
+          client.ownerCommitPortableExport(commit),
+        );
+        assert.eq(daemonUnknownRequests, 1);
+      } finally {
+        await daemonUnknown.close();
       }
     });
   },

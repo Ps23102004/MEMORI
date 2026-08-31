@@ -11,6 +11,8 @@ import {
   type CreatePolicyInput,
   type DaemonClient,
   type HandoffRequest,
+  type PortableCommitRequest,
+  type PortableStatusRequest,
   type ProposeRequest,
   type SearchRequest,
 } from "@memori/api-client";
@@ -123,10 +125,19 @@ export const USAGE = [
   "  rebuild            owner index rebuild",
   "  assistant setup <ID> --display-name NAME [policy options]",
   "  assistant config <ID> --token-file ABSOLUTE_PATH [--daemon-url LOOPBACK_URL]",
+  "  portable export preview FILE.mem",
+  "  portable export commit FILE.mem --plan-hash HASH --source-hash HASH --destination-hash HASH --approve-secret-review",
+  "  portable import preview FILE.mem",
+  "  portable import commit FILE.mem --plan-hash HASH --source-hash HASH --destination-hash HASH --approve-secret-review",
+  "  portable recover",
+  "  portable status import --plan-hash HASH",
+  "  portable status export FILE.mem --plan-hash HASH --output-hash HASH",
   "  daemon [--init]    describe daemon start; process entry executes when requested",
   "  help | version",
   "",
   "identity and authority time are credential/daemon controlled, never CLI flags.",
+  "portable previews omit memory content and perform no secret scanning.",
+  "portable commit approval attests an independent out-of-band plaintext/secret review.",
 ].join("\n");
 
 class CliUsageError extends Error {}
@@ -251,6 +262,37 @@ function confidence(value: string): number {
   if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1)
     throw new CliUsageError("confidence is invalid");
   return parsed;
+}
+
+function digest(value: string, field: string): string {
+  if (!/^[0-9a-f]{64}$/.test(value))
+    throw new CliUsageError(`${field} is invalid`);
+  return value;
+}
+
+function portableFilename(value: string): string {
+  if (
+    value.length === 0 ||
+    Buffer.byteLength(value, "utf8") > 255 ||
+    !value.endsWith(".mem") ||
+    value === ".mem" ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    /[\x00-\x1f\x7f:<>"|?*]/.test(value) ||
+    /[. ]\.mem$/.test(value) ||
+    /[\ud800-\udfff]/u.test(value)
+  )
+    throw new CliUsageError("portable filename is invalid");
+  const stem = value.slice(0, -4);
+  const deviceStem = stem.split(".")[0]?.toLowerCase() ?? "";
+  if (
+    stem === "." ||
+    stem === ".." ||
+    ["con", "prn", "aux", "nul", "clock$"].includes(deviceStem) ||
+    /^(?:com|lpt)[1-9]$/.test(deviceStem)
+  )
+    throw new CliUsageError("portable filename is invalid");
+  return value;
 }
 
 function commaList(
@@ -532,6 +574,136 @@ async function assistantCommand(
   throw new CliUsageError("assistant subcommand is required");
 }
 
+function portableApproval(
+  positionals: string[],
+  flags: Record<string, string | true>,
+): PortableCommitRequest {
+  const planHash = valueFlag(flags, "plan-hash");
+  const sourceHash = valueFlag(flags, "source-hash");
+  const destinationHash = valueFlag(flags, "destination-hash");
+  if (
+    planHash === undefined ||
+    sourceHash === undefined ||
+    destinationHash === undefined ||
+    flags["approve-secret-review"] !== true
+  )
+    throw new CliUsageError(
+      "portable commit requires hashes and secret-review approval",
+    );
+  return {
+    filename: portableFilename(positionals[0]!),
+    planHash: digest(planHash, "plan hash"),
+    sourceHash: digest(sourceHash, "source hash"),
+    destinationHash: digest(destinationHash, "destination hash"),
+    secretReviewApproved: true,
+  };
+}
+
+async function portableCommand(
+  tail: string[],
+  client: () => DaemonClient,
+  out: (value: string) => void,
+): Promise<CliResult> {
+  const area = tail[0];
+  const operation = tail[1];
+  if ((area === "export" || area === "import") && operation === "preview") {
+    const parsed = parseArgs(tail.slice(2), {}, 1, 1);
+    const input = { filename: portableFilename(parsed.positionals[0]!) };
+    const result =
+      area === "export"
+        ? await client().ownerPreviewPortableExport(input)
+        : await client().ownerPreviewPortableImport(input);
+    return {
+      code: 0,
+      action: `portable ${area} preview`,
+      out: emitJson(out, result),
+    };
+  }
+  if ((area === "export" || area === "import") && operation === "commit") {
+    const parsed = parseArgs(
+      tail.slice(2),
+      {
+        "plan-hash": "value",
+        "source-hash": "value",
+        "destination-hash": "value",
+        "approve-secret-review": "boolean",
+      },
+      1,
+      1,
+    );
+    const input = portableApproval(parsed.positionals, parsed.flags);
+    const result =
+      area === "export"
+        ? await client().ownerCommitPortableExport(input)
+        : await client().ownerCommitPortableImport(input);
+    return {
+      code: 0,
+      action: `portable ${area} commit`,
+      out: emitJson(out, result),
+    };
+  }
+  if (area === "recover" && operation === undefined) {
+    parseArgs(tail.slice(1), {}, 0, 0);
+    const result = await client().ownerRecoverPortableTransactions();
+    return {
+      code: 0,
+      action: "portable recover",
+      out: emitJson(out, result),
+    };
+  }
+  if (area === "status" && operation === "import") {
+    const parsed = parseArgs(tail.slice(2), { "plan-hash": "value" }, 0, 0);
+    const planHash = valueFlag(parsed.flags, "plan-hash");
+    if (planHash === undefined)
+      throw new CliUsageError("plan-hash is required");
+    const input: PortableStatusRequest = {
+      operation: "import",
+      planHash: digest(planHash, "plan hash"),
+    };
+    const result = await client().ownerPortableStatus(input);
+    return {
+      code: 0,
+      action: "portable status import",
+      out: emitJson(out, result),
+    };
+  }
+  if (area === "status" && operation === "export") {
+    const parsed = parseArgs(
+      tail.slice(2),
+      { "plan-hash": "value", "output-hash": "value" },
+      1,
+      1,
+    );
+    const planHash = valueFlag(parsed.flags, "plan-hash");
+    const outputHash = valueFlag(parsed.flags, "output-hash");
+    if (planHash === undefined || outputHash === undefined)
+      throw new CliUsageError("portable status requires hashes");
+    const input: PortableStatusRequest = {
+      operation: "export",
+      filename: portableFilename(parsed.positionals[0]!),
+      planHash: digest(planHash, "plan hash"),
+      outputHash: digest(outputHash, "output hash"),
+    };
+    const result = await client().ownerPortableStatus(input);
+    return {
+      code: 0,
+      action: "portable status export",
+      out: emitJson(out, result),
+    };
+  }
+  if (
+    tail.some(
+      (value) =>
+        value.startsWith("--") &&
+        isForbiddenFlag(value.slice(2).split("=", 1)[0]!),
+    )
+  )
+    throw new CliUsageError(
+      "identity, credential, and time options are forbidden",
+    );
+  throw new CliUsageError("portable command is invalid");
+}
+
 /** Run one command. Validation completes before any client method dispatch. */
 export async function runCli(
   argv: string[],
@@ -670,6 +842,8 @@ export async function runCli(
       }
       case "assistant":
         return await assistantCommand(tail, client, env, out);
+      case "portable":
+        return await portableCommand(tail, client, out);
       case "daemon":
       case "start": {
         const parsed = parseArgs(tail, { init: "boolean" }, 0, 0);

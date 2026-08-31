@@ -19,6 +19,12 @@ import {
   validateVaultManifest,
   verifyMemoryRecordHash,
   type MemoryRecordV1,
+  type PortableActionSummary,
+  type PortableExportResult as WirePortableExportResult,
+  type PortableImportResult as WirePortableImportResult,
+  type PortableOutcomeStatus as WirePortableOutcomeStatus,
+  type PortablePlanSummary,
+  type PortableRecoveryResult as WirePortableRecoveryResult,
   type VaultManifest,
 } from "@memori/schema";
 import {
@@ -34,6 +40,7 @@ export const PORTABLE_PLAN_SCHEMA = "memori-portable-plan/1" as const;
 export const MAX_PORTABLE_PLAN_ACTIONS = 512;
 export const MAX_PORTABLE_CONFLICT_SAMPLES = 16;
 export const MAX_PORTABLE_PLAN_CACHE_BYTES = 2 * 1024 * 1024;
+export const MAX_PUBLIC_PORTABLE_SUMMARY_BYTES = 512 * 1024;
 export const PORTABLE_IMPORT_JOURNAL_SCHEMA =
   "memori-portable-import-journal/1" as const;
 export const PORTABLE_IMPORT_PRIOR_SCHEMA =
@@ -41,10 +48,14 @@ export const PORTABLE_IMPORT_PRIOR_SCHEMA =
 export const MAX_PORTABLE_IMPORT_INTENT_BYTES = 256 * 1024;
 export const MAX_PORTABLE_IMPORT_JOURNAL_BYTES = 8 * 1024 * 1024;
 export const MAX_PORTABLE_IMPORT_JOURNAL_ROWS = 128;
+export const MAX_PORTABLE_RECENT_OUTCOMES = 32;
 const MAX_RECORDS = 10_000;
 const MAX_MANIFEST_BYTES = 64 * 1024;
 const TRANSACTION_DIRECTORY = ".transactions";
 const JOURNAL_FILE = "journal.jsonl";
+const EXPORT_OUTCOME_FILE = ".portable-export-outcomes.jsonl";
+const EXPORT_OUTCOME_SCHEMA = "memori-portable-export-outcome/1" as const;
+const MAX_PORTABLE_EXPORT_OUTCOME_BYTES = 64 * 1024;
 const INCOMING_STAGE_FILE = "incoming.mem";
 const PRIOR_STAGE_FILE = "prior.json";
 const TRANSACTION_DIRECTORY_MODE = 0o700;
@@ -109,29 +120,10 @@ export interface IssuedPortablePlan {
   logicalBytes: number;
 }
 
-export interface PortableExportResult {
-  outputHash: string;
-  recordCount: number;
-  tombstoneCount: number;
-}
-
-export interface PortableImportResult {
-  transactionId: string;
-  actionsApplied: number;
-  recordsAdded: number;
-  recordsUpdated: number;
-  recordsDeleted: number;
-  tombstonesAdded: number;
-  indexRevision: number;
-  cleanupPending: boolean;
-}
-
-export interface PortableRecoveryResult {
-  recovered: boolean;
-  transactionId?: string;
-  committed: boolean;
-  cleanupPending: boolean;
-}
+export type PortableExportResult = WirePortableExportResult;
+export type PortableImportResult = WirePortableImportResult;
+export type PortableRecoveryResult = WirePortableRecoveryResult;
+export type PortableOutcomeStatus = WirePortableOutcomeStatus;
 
 interface PortableImportPriorStage {
   schema: typeof PORTABLE_IMPORT_PRIOR_SCHEMA;
@@ -199,6 +191,21 @@ interface PortableImportCheckpoint {
   actionDigest: string;
   actionCount: number;
   committedAt: string;
+  recentOutcomes?: PortableImportOutcomeBinding[];
+}
+
+interface PortableImportOutcomeBinding {
+  transactionId: string;
+  planHash: string;
+}
+
+interface PortableExportOutcomeBinding {
+  schema: typeof EXPORT_OUTCOME_SCHEMA;
+  planHash: string;
+  outputHash: string;
+  locationHash: string;
+  filenameHash: string;
+  preparedAt: string;
 }
 
 type PortableImportJournalRow =
@@ -507,6 +514,88 @@ export function immutablePortablePlan(plan: PortablePlan): PortablePlan {
   return deepFreeze(clone(plan));
 }
 
+function publicPortableAction(action: PortableAction): PortableActionSummary {
+  if (
+    action.kind === "add" &&
+    action.postHash !== undefined &&
+    action.postVersion !== undefined
+  )
+    return {
+      kind: "add",
+      id: action.id,
+      postHash: action.postHash,
+      postVersion: action.postVersion,
+    };
+  if (
+    action.kind === "update" &&
+    action.preHash !== undefined &&
+    action.postHash !== undefined &&
+    action.preVersion !== undefined &&
+    action.postVersion !== undefined
+  )
+    return {
+      kind: "update",
+      id: action.id,
+      preHash: action.preHash,
+      postHash: action.postHash,
+      preVersion: action.preVersion,
+      postVersion: action.postVersion,
+    };
+  if (
+    action.kind === "delete" &&
+    action.preHash !== undefined &&
+    action.preVersion !== undefined
+  )
+    return {
+      kind: "delete",
+      id: action.id,
+      preHash: action.preHash,
+      preVersion: action.preVersion,
+    };
+  if (
+    action.kind === "tombstone_add" &&
+    action.targetId !== undefined &&
+    action.postHash !== undefined
+  )
+    return {
+      kind: "tombstone_add",
+      id: action.id,
+      targetId: action.targetId,
+      postHash: action.postHash,
+    };
+  fail("invalid_state", "portable plan is invalid");
+}
+
+/** Project one daemon-only plan into the bounded, content-free public wire DTO. */
+export function toPortablePlanSummary(plan: PortablePlan): PortablePlanSummary {
+  const summary: PortablePlanSummary = {
+    schema: plan.schema,
+    operation: plan.operation,
+    vaultId: plan.vaultId,
+    preparedAt: plan.preparedAt,
+    sourceHash: plan.sourceHash,
+    destinationHash: plan.destinationHash,
+    actionDigest: plan.actionDigest,
+    outputHash: plan.outputHash,
+    counts: clone(plan.counts),
+    actions: plan.actions.map(publicPortableAction),
+    conflicts: clone(plan.conflicts.slice(0, MAX_PORTABLE_CONFLICT_SAMPLES)),
+    committable: plan.committable,
+    secretReviewRequired: true,
+    planHash: plan.planHash,
+    reviewContentIncluded: false,
+  };
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(summary);
+  } catch {
+    fail("invalid_state", "portable plan is invalid");
+  }
+  if (Buffer.byteLength(serialized, "utf8") > MAX_PUBLIC_PORTABLE_SUMMARY_BYTES)
+    fail("plan_too_large", "portable plan is too large");
+  return deepFreeze(clone(summary));
+}
+
 function errorCode(error: unknown): string | undefined {
   return error !== null &&
     typeof error === "object" &&
@@ -654,7 +743,7 @@ function readRegular(
     !before.isFile() ||
     (POSIX_MODES &&
       expectedMode !== undefined &&
-      (before.mode & 0o777) !== expectedMode) ||
+      (before.mode & 0o7777) !== expectedMode) ||
     before.size < 0 ||
     before.size > maxBytes
   )
@@ -667,7 +756,7 @@ function readRegular(
       !sameFile(before, opened) ||
       (POSIX_MODES &&
         expectedMode !== undefined &&
-        (opened.mode & 0o777) !== expectedMode)
+        (opened.mode & 0o7777) !== expectedMode)
     )
       fail("storage_changed", "portable vault storage changed");
     const bytes = readExact(descriptor, opened.size);
@@ -956,6 +1045,7 @@ function externalLocation(
   root: string,
   directory: string,
   filename: string,
+  expectedDirectory?: { dev: number; ino: number },
 ): ExternalLocation {
   if (typeof directory !== "string" || typeof filename !== "string")
     fail("invalid_location", "portable location is invalid");
@@ -999,7 +1089,12 @@ function externalLocation(
       after.isSymbolicLink() ||
       !after.isDirectory() ||
       !sameDirectory(before, after) ||
-      realDirectory !== finalRealDirectory
+      realDirectory !== finalRealDirectory ||
+      (expectedDirectory !== undefined &&
+        (before.dev !== expectedDirectory.dev ||
+          before.ino !== expectedDirectory.ino ||
+          after.dev !== expectedDirectory.dev ||
+          after.ino !== expectedDirectory.ino))
     )
       fail("location_changed", "portable location changed");
     if (isInside(realRoot, realDirectory))
@@ -1237,12 +1332,14 @@ export function preparePortableExport(input: {
   filename: string;
   preparedAt: string;
   ext?: Record<string, unknown>;
+  expectedDirectory?: { dev: number; ino: number };
 }): PreparedPortablePlan {
   try {
     const location = externalLocation(
       input.root,
       input.directory,
       input.filename,
+      input.expectedDirectory,
     );
     const state = readStrictPortableVaultState(input.root);
     const bundle = exportBundle({
@@ -1298,12 +1395,14 @@ export function preparePortableImport(input: {
   directory: string;
   filename: string;
   preparedAt: string;
+  expectedDirectory?: { dev: number; ino: number };
 }): PreparedPortablePlan {
   try {
     const location = externalLocation(
       input.root,
       input.directory,
       input.filename,
+      input.expectedDirectory,
     );
     let bundle: MemBundle;
     try {
@@ -1491,6 +1590,132 @@ export function commitPortableExportFile(
   } catch {
     fail("export_failed", "portable export failed");
   }
+}
+
+function parsePortableExportOutcomes(
+  raw: Buffer,
+): PortableExportOutcomeBinding[] {
+  if (raw.length === 0) return [];
+  if (raw[raw.length - 1] !== 0x0a)
+    fail("recovery_pending", "portable export status is unavailable");
+  const rows: PortableExportOutcomeBinding[] = [];
+  const planHashes = new Set<string>();
+  let start = 0;
+  for (let index = 0; index < raw.length; index++) {
+    if (raw[index] !== 0x0a) continue;
+    const line = raw.subarray(start, index);
+    if (line.length === 0 || line.length > 1024)
+      fail("recovery_pending", "portable export status is unavailable");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fatalUtf8(line)) as unknown;
+    } catch {
+      fail("recovery_pending", "portable export status is unavailable");
+    }
+    const fields = exactOwnData(
+      parsed,
+      [
+        "schema",
+        "planHash",
+        "outputHash",
+        "locationHash",
+        "filenameHash",
+        "preparedAt",
+      ],
+      [],
+      "recovery_pending",
+      "portable export status is unavailable",
+    );
+    if (fields.get("schema") !== EXPORT_OUTCOME_SCHEMA)
+      fail("recovery_pending", "portable export status is unavailable");
+    const row: PortableExportOutcomeBinding = {
+      schema: EXPORT_OUTCOME_SCHEMA,
+      planHash: digest(fields.get("planHash"), "recovery_pending"),
+      outputHash: digest(fields.get("outputHash"), "recovery_pending"),
+      locationHash: digest(fields.get("locationHash"), "recovery_pending"),
+      filenameHash: digest(fields.get("filenameHash"), "recovery_pending"),
+      preparedAt: canonicalIso(fields.get("preparedAt")),
+    };
+    if (
+      planHashes.has(row.planHash) ||
+      !Buffer.from(canonicalJson(row), "utf8").equals(line)
+    )
+      fail("recovery_pending", "portable export status is unavailable");
+    planHashes.add(row.planHash);
+    rows.push(row);
+    if (rows.length > MAX_PORTABLE_RECENT_OUTCOMES)
+      fail("recovery_pending", "portable export status is unavailable");
+    start = index + 1;
+  }
+  return rows;
+}
+
+function portableExportOutcomeState(root: string): {
+  exists: boolean;
+  bytes: Buffer;
+  rows: PortableExportOutcomeBinding[];
+} {
+  const opened = openDirectory(root);
+  let succeeded = false;
+  try {
+    const current = readOptionalRegular(
+      root,
+      opened,
+      EXPORT_OUTCOME_FILE,
+      MAX_PORTABLE_EXPORT_OUTCOME_BYTES,
+      TRANSACTION_FILE_MODE,
+    );
+    const bytes = current ?? Buffer.alloc(0);
+    const rows = parsePortableExportOutcomes(bytes);
+    succeeded = true;
+    return { exists: current !== undefined, bytes, rows };
+  } catch (error) {
+    if (error instanceof PortableTransactionError) throw error;
+    return fail("recovery_pending", "portable export status is unavailable");
+  } finally {
+    if (succeeded) closeChecked(opened.descriptor);
+    else closeCleanup(opened.descriptor);
+  }
+}
+
+/** Durably bind one approved export attempt before exclusive publication. */
+export function recordPortableExportAttempt(
+  root: string,
+  prepared: PreparedPortablePlan,
+): void {
+  if (prepared.plan.operation !== "export")
+    fail("invalid_state", "portable plan is invalid");
+  const row: PortableExportOutcomeBinding = {
+    schema: EXPORT_OUTCOME_SCHEMA,
+    planHash: prepared.plan.planHash,
+    outputHash: prepared.plan.outputHash,
+    locationHash: prepared.plan.locationHash,
+    filenameHash: hash(prepared.filename),
+    preparedAt: prepared.plan.preparedAt,
+  };
+  const state = portableExportOutcomeState(root);
+  const prior = state.rows.find((entry) => entry.planHash === row.planHash);
+  if (prior !== undefined) {
+    if (canonicalJson(prior) !== canonicalJson(row))
+      fail("recovery_pending", "portable export status is unavailable");
+    return;
+  }
+  const retained = [...state.rows, row].slice(-MAX_PORTABLE_RECENT_OUTCOMES);
+  const desired = Buffer.from(
+    retained.map((entry) => `${canonicalJson(entry)}\n`).join(""),
+    "utf8",
+  );
+  if (desired.length > MAX_PORTABLE_EXPORT_OUTCOME_BYTES)
+    fail("journal_full", "portable export outcome journal is full");
+  securePublishFile(
+    root,
+    EXPORT_OUTCOME_FILE,
+    state.exists ? state.bytes : undefined,
+    desired,
+  );
+  const durable = portableExportOutcomeState(root);
+  if (canonicalJson(durable.rows.at(-1)) !== canonicalJson(row))
+    fail("recovery_pending", "portable export status is unavailable");
 }
 
 function canonicalIso(value: unknown): string {
@@ -1769,7 +1994,7 @@ function validateCheckpoint(value: unknown): PortableImportCheckpoint {
       "actionCount",
       "committedAt",
     ],
-    [],
+    ["recentOutcomes"],
     "invalid_journal",
     "portable import journal is invalid",
   );
@@ -1778,6 +2003,34 @@ function validateCheckpoint(value: unknown): PortableImportCheckpoint {
     fields.get("type") !== "checkpoint"
   )
     fail("invalid_journal", "portable import journal is invalid");
+  let recentOutcomes: PortableImportOutcomeBinding[] | undefined;
+  if (fields.has("recentOutcomes")) {
+    const raw = fields.get("recentOutcomes");
+    if (
+      !Array.isArray(raw) ||
+      raw.length === 0 ||
+      raw.length > MAX_PORTABLE_RECENT_OUTCOMES
+    )
+      fail("invalid_journal", "portable import journal is invalid");
+    const transactionIds = new Set<string>();
+    const planHashes = new Set<string>();
+    recentOutcomes = raw.map((entry) => {
+      const outcome = exactOwnData(
+        entry,
+        ["transactionId", "planHash"],
+        [],
+        "invalid_journal",
+        "portable import journal is invalid",
+      );
+      const transactionId = safeTransactionId(outcome.get("transactionId"));
+      const planHash = digest(outcome.get("planHash"));
+      if (transactionIds.has(transactionId) || planHashes.has(planHash))
+        fail("invalid_journal", "portable import journal is invalid");
+      transactionIds.add(transactionId);
+      planHashes.add(planHash);
+      return { transactionId, planHash };
+    });
+  }
   return {
     schema: PORTABLE_IMPORT_JOURNAL_SCHEMA,
     type: "checkpoint",
@@ -1796,6 +2049,7 @@ function validateCheckpoint(value: unknown): PortableImportCheckpoint {
         ? (fields.get("actionCount") as number)
         : fail("invalid_journal", "portable import journal is invalid"),
     committedAt: canonicalIso(fields.get("committedAt")),
+    ...(recentOutcomes === undefined ? {} : { recentOutcomes }),
   };
 }
 
@@ -1856,7 +2110,7 @@ function txWriteAll(descriptor: number, bytes: Buffer, position: number): void {
 function tightenPrivate(descriptor: number, mode: number): void {
   if (!POSIX_MODES) return;
   fs.fchmodSync(descriptor, mode);
-  if ((fs.fstatSync(descriptor).mode & 0o777) !== mode)
+  if ((fs.fstatSync(descriptor).mode & 0o7777) !== mode)
     fail("transaction_io", "portable import storage failed");
 }
 
@@ -3804,6 +4058,32 @@ function compactCompletedJournal(
   if (lastIntent === undefined || dataHash(lastIntent) !== last.intentHash)
     fail("invalid_journal", "portable import journal is invalid");
   const raw = journalBytes(root);
+  const recentOutcomes: PortableImportOutcomeBinding[] = [];
+  const remember = (outcome: PortableImportOutcomeBinding): void => {
+    const previous = recentOutcomes.findIndex(
+      (entry) =>
+        entry.transactionId === outcome.transactionId ||
+        entry.planHash === outcome.planHash,
+    );
+    if (previous >= 0) recentOutcomes.splice(previous, 1);
+    recentOutcomes.push(outcome);
+    if (recentOutcomes.length > MAX_PORTABLE_RECENT_OUTCOMES)
+      recentOutcomes.shift();
+  };
+  for (const row of journal.rows) {
+    if (row.type === "checkpoint") {
+      for (const outcome of row.recentOutcomes ?? [
+        { transactionId: row.transactionId, planHash: row.planHash },
+      ])
+        remember(outcome);
+      continue;
+    }
+    if (
+      row.type === "intent" &&
+      journal.completedTransactionIds.has(row.transactionId)
+    )
+      remember({ transactionId: row.transactionId, planHash: row.planHash });
+  }
   const checkpoint: PortableImportCheckpoint = {
     schema: PORTABLE_IMPORT_JOURNAL_SCHEMA,
     type: "checkpoint",
@@ -3817,6 +4097,7 @@ function compactCompletedJournal(
     actionDigest: lastIntent.actionDigest,
     actionCount: lastIntent.actions.length,
     committedAt: last.committedAt,
+    recentOutcomes,
   };
   const desired = Buffer.from(`${canonicalJson(checkpoint)}\n`, "utf8");
   securePublishFile(transactionRoot(root), JOURNAL_FILE, raw, desired);
@@ -3982,5 +4263,113 @@ export function recoverPortableImportTransactions(
   } catch (error) {
     if (error instanceof PortableTransactionError) throw error;
     fail("recovery_pending", "portable import recovery is pending");
+  }
+}
+
+function publicDigest(value: string): string {
+  if (!/^[0-9a-f]{64}$/.test(value))
+    fail("invalid_input", "portable request is invalid");
+  return value;
+}
+
+function transactionStagePresent(root: string, transactionId: string): boolean {
+  let opened: OpenDirectory | undefined;
+  try {
+    const directory = stageDirectory(root, transactionId);
+    opened = openDirectory(directory);
+    const descriptorStats = fs.fstatSync(opened.descriptor);
+    assertDirectory(directory, opened);
+    if (
+      (POSIX_MODES &&
+        (descriptorStats.mode & 0o7777) !== TRANSACTION_DIRECTORY_MODE) ||
+      (typeof process.getuid === "function" &&
+        descriptorStats.uid !== process.getuid())
+    )
+      fail("recovery_pending", "portable import recovery is pending");
+    closeChecked(opened.descriptor);
+    opened = undefined;
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return false;
+    return fail("recovery_pending", "portable import recovery is pending");
+  } finally {
+    if (opened !== undefined) closeCleanup(opened.descriptor);
+  }
+}
+
+/** Read-only, strict outcome lookup for an import plan. */
+export function portableImportOutcomeStatus(
+  root: string,
+  planHash: string,
+): PortableOutcomeStatus {
+  const expected = publicDigest(planHash);
+  try {
+    const journal = parseImportJournal(root);
+    if (journal.pending?.planHash === expected) return { status: "pending" };
+    let transactionId: string | undefined;
+    for (const row of journal.rows) {
+      if (row.type === "checkpoint") {
+        const outcome = (
+          row.recentOutcomes ?? [
+            { transactionId: row.transactionId, planHash: row.planHash },
+          ]
+        ).find((entry) => entry.planHash === expected);
+        if (outcome !== undefined) transactionId = outcome.transactionId;
+      }
+      if (
+        row.type === "intent" &&
+        row.planHash === expected &&
+        journal.completedTransactionIds.has(row.transactionId)
+      )
+        transactionId = row.transactionId;
+    }
+    if (transactionId === undefined) return { status: "unknown" };
+    return {
+      status: transactionStagePresent(root, transactionId)
+        ? "cleanup_pending"
+        : "committed",
+    };
+  } catch (error) {
+    if (error instanceof PortableTransactionError)
+      fail("recovery_pending", "portable import recovery is pending");
+    fail("recovery_pending", "portable import recovery is pending");
+  }
+}
+
+/** Read-only exact-output lookup for an export plan. */
+export function portableExportOutcomeStatus(
+  root: string,
+  directory: string,
+  filename: string,
+  planHash: string,
+  outputHash: string,
+  expectedDirectory?: { dev: number; ino: number },
+): PortableOutcomeStatus {
+  const expectedPlan = publicDigest(planHash);
+  const expectedOutput = publicDigest(outputHash);
+  const location = externalLocation(
+    root,
+    directory,
+    filename,
+    expectedDirectory,
+  );
+  const outcome = portableExportOutcomeState(root).rows.find(
+    (row) =>
+      row.planHash === expectedPlan &&
+      row.outputHash === expectedOutput &&
+      row.locationHash === location.locationHash &&
+      row.filenameHash === hash(filename),
+  );
+  if (outcome === undefined) return { status: "unknown" };
+  try {
+    const bundle = readMemFile(directory, filename);
+    return {
+      status:
+        hash(serializeMemFile(bundle)) === expectedOutput
+          ? "committed"
+          : "unknown",
+    };
+  } catch {
+    return { status: "unknown" };
   }
 }

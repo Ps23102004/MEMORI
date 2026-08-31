@@ -107,3 +107,109 @@ export interface ProposeRequest {
   sourceExcerpt?: string;
   sessionId?: string;
 }
+
+// Owner-only portable file wire contract. Filesystem roots are daemon startup
+// configuration; requests carry one safe leaf only and never carry identity,
+// credentials, authority time, or a local path.
+export interface PortableFileRequest {
+  filename: string;
+}
+
+export interface PortableCommitRequest extends PortableFileRequest {
+  planHash: string;
+  sourceHash: string;
+  destinationHash: string;
+  secretReviewApproved: true;
+}
+
+export type PortableActionSummary =
+  | {
+      kind: "add";
+      id: string;
+      postHash: string;
+      postVersion: number;
+    }
+  | {
+      kind: "update";
+      id: string;
+      preHash: string;
+      postHash: string;
+      preVersion: number;
+      postVersion: number;
+    }
+  | {
+      kind: "delete";
+      id: string;
+      preHash: string;
+      preVersion: number;
+    }
+  | {
+      kind: "tombstone_add";
+      id: string;
+      targetId: string;
+      postHash: string;
+    };
+
+/** Content-free owner review metadata. The canonical bundle never crosses HTTP. */
+export interface PortablePlanSummary {
+  schema: "memori-portable-plan/1";
+  operation: "export" | "import";
+  vaultId: string;
+  preparedAt: string;
+  sourceHash: string;
+  destinationHash: string;
+  actionDigest: string;
+  outputHash: string;
+  counts: {
+    records: number;
+    tombstones: number;
+    actions: number;
+    conflicts: number;
+  };
+  actions: PortableActionSummary[];
+  conflicts: string[];
+  committable: boolean;
+  secretReviewRequired: true;
+  planHash: string;
+  reviewContentIncluded: false;
+}
+
+export interface PortableExportResult {
+  outputHash: string;
+  recordCount: number;
+  tombstoneCount: number;
+}
+
+export interface PortableImportResult {
+  transactionId: string;
+  actionsApplied: number;
+  recordsAdded: number;
+  recordsUpdated: number;
+  recordsDeleted: number;
+  tombstonesAdded: number;
+  indexRevision: number;
+  cleanupPending: boolean;
+}
+
+export interface PortableRecoveryResult {
+  recovered: boolean;
+  transactionId?: string;
+  committed: boolean;
+  cleanupPending: boolean;
+}
+
+export type PortableOutcomeStatusValue =
+  "unknown" | "pending" | "committed" | "cleanup_pending";
+
+export type PortableStatusRequest =
+  | { operation: "import"; planHash: string }
+  | {
+      operation: "export";
+      filename: string;
+      planHash: string;
+      outputHash: string;
+    };
+
+export interface PortableOutcomeStatus {
+  status: PortableOutcomeStatusValue;
+}

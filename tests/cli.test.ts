@@ -26,6 +26,10 @@ import {
   type HandoffResult,
   type Health,
   type PassportPreview,
+  type PortableCommitRequest,
+  type PortableFileRequest,
+  type PortablePlanSummary,
+  type PortableStatusRequest,
   type ProposalResult,
   type ProposeRequest,
   type SearchRequest,
@@ -112,6 +116,26 @@ function passport(): PassportPreview {
     budgetExceeded: false,
     payloadHash: "0".repeat(64),
     structure: {},
+  };
+}
+
+function portablePlan(operation: "export" | "import"): PortablePlanSummary {
+  return {
+    schema: "memori-portable-plan/1",
+    operation,
+    vaultId: "vault_fake",
+    preparedAt: "2026-01-01T00:00:00.000Z",
+    sourceHash: "1".repeat(64),
+    destinationHash: "2".repeat(64),
+    actionDigest: "3".repeat(64),
+    outputHash: "4".repeat(64),
+    counts: { records: 0, tombstones: 0, actions: 0, conflicts: 0 },
+    actions: [],
+    conflicts: [],
+    committable: true,
+    secretReviewRequired: true,
+    planHash: "5".repeat(64),
+    reviewContentIncluded: false,
   };
 }
 
@@ -219,6 +243,47 @@ function makeFakeClient(tokenPath = "/unavailable/token"): {
     }> {
       calls.push({ tool: "ownerCreateAssistantProfile", args: input });
       return { assistantId: input.assistantId, tokenPath };
+    },
+    async ownerPreviewPortableExport(
+      input: PortableFileRequest,
+    ): Promise<PortablePlanSummary> {
+      calls.push({ tool: "ownerPreviewPortableExport", args: input });
+      return portablePlan("export");
+    },
+    async ownerCommitPortableExport(input: PortableCommitRequest) {
+      calls.push({ tool: "ownerCommitPortableExport", args: input });
+      return {
+        outputHash: "4".repeat(64),
+        recordCount: 0,
+        tombstoneCount: 0,
+      };
+    },
+    async ownerPreviewPortableImport(
+      input: PortableFileRequest,
+    ): Promise<PortablePlanSummary> {
+      calls.push({ tool: "ownerPreviewPortableImport", args: input });
+      return portablePlan("import");
+    },
+    async ownerCommitPortableImport(input: PortableCommitRequest) {
+      calls.push({ tool: "ownerCommitPortableImport", args: input });
+      return {
+        transactionId: `ptx_${"6".repeat(32)}`,
+        actionsApplied: 0,
+        recordsAdded: 0,
+        recordsUpdated: 0,
+        recordsDeleted: 0,
+        tombstonesAdded: 0,
+        indexRevision: 1,
+        cleanupPending: false,
+      };
+    },
+    async ownerRecoverPortableTransactions() {
+      calls.push({ tool: "ownerRecoverPortableTransactions" });
+      return { recovered: false, committed: false, cleanupPending: false };
+    },
+    async ownerPortableStatus(input: PortableStatusRequest) {
+      calls.push({ tool: "ownerPortableStatus", args: input });
+      return { status: "committed" as const };
     },
   };
   return { client, calls };
@@ -351,6 +416,114 @@ describe(
       assert.eq((await invoke(["verify"], client)).result.action, "verify");
       assert.eq((await invoke(["rebuild"], client)).result.action, "rebuild");
       assert.ok(calls.some((call) => call.tool === "ownerRebuild"));
+
+      const hashes = {
+        plan: "5".repeat(64),
+        source: "1".repeat(64),
+        destination: "2".repeat(64),
+        output: "4".repeat(64),
+      };
+      const exportPreview = await invoke(
+        ["portable", "export", "preview", "review copy.mem"],
+        client,
+      );
+      assert.eq(exportPreview.result.action, "portable export preview");
+      assert.eq(calls.at(-1), {
+        tool: "ownerPreviewPortableExport",
+        args: { filename: "review copy.mem" },
+      });
+      assert.ok(!exportPreview.stdout.includes("bundle"));
+      assert.ok(!exportPreview.stdout.includes("locationHash"));
+
+      const exportCommit = await invoke(
+        [
+          "portable",
+          "export",
+          "commit",
+          "review copy.mem",
+          "--plan-hash",
+          hashes.plan,
+          "--source-hash",
+          hashes.source,
+          "--destination-hash",
+          hashes.destination,
+          "--approve-secret-review",
+        ],
+        client,
+      );
+      assert.eq(exportCommit.result.action, "portable export commit");
+      assert.eq(calls.at(-1), {
+        tool: "ownerCommitPortableExport",
+        args: {
+          filename: "review copy.mem",
+          planHash: hashes.plan,
+          sourceHash: hashes.source,
+          destinationHash: hashes.destination,
+          secretReviewApproved: true,
+        },
+      });
+
+      assert.eq(
+        (
+          await invoke(
+            ["portable", "import", "preview", "incoming.mem"],
+            client,
+          )
+        ).result.action,
+        "portable import preview",
+      );
+      assert.eq(
+        (
+          await invoke(
+            [
+              "portable",
+              "import",
+              "commit",
+              "incoming.mem",
+              "--plan-hash",
+              hashes.plan,
+              "--source-hash",
+              hashes.source,
+              "--destination-hash",
+              hashes.destination,
+              "--approve-secret-review",
+            ],
+            client,
+          )
+        ).result.action,
+        "portable import commit",
+      );
+      assert.eq(
+        (await invoke(["portable", "recover"], client)).result.action,
+        "portable recover",
+      );
+      assert.eq(
+        (
+          await invoke(
+            ["portable", "status", "import", "--plan-hash", hashes.plan],
+            client,
+          )
+        ).result.action,
+        "portable status import",
+      );
+      assert.eq(
+        (
+          await invoke(
+            [
+              "portable",
+              "status",
+              "export",
+              "review copy.mem",
+              "--plan-hash",
+              hashes.plan,
+              "--output-hash",
+              hashes.output,
+            ],
+            client,
+          )
+        ).result.action,
+        "portable status export",
+      );
     });
 
     it("rejects forbidden, unknown, duplicate, missing, empty, and invalid input pre-dispatch", async () => {
@@ -386,6 +559,35 @@ describe(
         ],
         ["assistant", "--role", "owner"],
         ["assistant", "config", "asst_safe", "--token-file", "relative/token"],
+        ["portable"],
+        ["portable", "export", "preview", "../outside.mem"],
+        ["portable", "export", "preview", "C:outside.mem"],
+        ["portable", "export", "preview", "CON.mem"],
+        ["portable", "export", "preview", "valid.mem", "--directory", "/tmp"],
+        ["portable", "export", "commit", "valid.mem"],
+        [
+          "portable",
+          "export",
+          "commit",
+          "valid.mem",
+          "--plan-hash",
+          "x".repeat(64),
+          "--source-hash",
+          "1".repeat(64),
+          "--destination-hash",
+          "2".repeat(64),
+          "--approve-secret-review",
+        ],
+        ["portable", "recover", "extra"],
+        ["portable", "status", "import"],
+        [
+          "portable",
+          "status",
+          "export",
+          "valid.mem",
+          "--plan-hash",
+          "1".repeat(64),
+        ],
       ];
       const forbidden = [
         "--role",

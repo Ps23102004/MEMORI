@@ -1434,6 +1434,27 @@ describe(
         });
         assert.ok(injected);
         assert.ok(firstResult.cleanupPending);
+        assert.eq(
+          f.authority.portableImportStatus(OWNER, firstPlan.planHash).status,
+          "cleanup_pending",
+        );
+        if (process.platform !== "win32") {
+          const stage = fs
+            .readdirSync(path.join(f.vault, ".transactions"))
+            .find((name) => /^ptx_[0-9a-f]{32}$/.test(name));
+          assert.ok(stage !== undefined);
+          const stagePath = path.join(f.vault, ".transactions", stage!);
+          fs.chmodSync(stagePath, 0o755);
+          const insecureStatus = rejectedSync(() =>
+            f.authority.portableImportStatus(OWNER, firstPlan.planHash),
+          );
+          assert.ok(insecureStatus instanceof PortableTransactionError);
+          assert.eq(
+            (insecureStatus as PortableTransactionError).code,
+            "recovery_pending",
+          );
+          fs.chmodSync(stagePath, 0o700);
+        }
         assert.ok(f.authority.status().counts.records >= 1);
         await f.authority.search(OWNER, { purpose: "review", query: "" });
 
@@ -1515,6 +1536,10 @@ describe(
         assert.ok(error instanceof AuthorityError);
         assert.eq((error as AuthorityError).code, "recovery_pending");
         assertSanitized(error, f.base);
+        assert.eq(
+          f.authority.portableImportStatus(OWNER, plan.planHash).status,
+          "pending",
+        );
         assert.throws(() => {
           f.authority.status();
         });
@@ -1550,6 +1575,10 @@ describe(
         });
         restarted.open();
         assert.eq(restarted.status().vault.indexRevision, beforeRevision + 1);
+        assert.eq(
+          restarted.portableImportStatus(OWNER, plan.planHash).status,
+          "committed",
+        );
         const raw = fs.readFileSync(
           path.join(vaultPaths(f.vault).memories, `${addition.id}.md`),
           "utf8",
@@ -1569,6 +1598,55 @@ describe(
       } finally {
         mutableFs.linkSync = originalLink;
         syncBuiltinESMExports();
+        fs.rmSync(f.base, { recursive: true, force: true });
+      }
+    });
+
+    it("retains bounded committed import outcomes across later compaction and restart", async () => {
+      const f = fixture("memori-portable-transaction-outcome-retention-");
+      try {
+        const first = record({ id: "mem_outcome_first" });
+        first.contentHash = contentHashOf(first);
+        writeSource(f.transfer, "outcome-first.mem", sourceBundle([first]));
+        const firstPlan = await f.authority.previewPortableImport(OWNER, {
+          directory: f.transfer,
+          filename: "outcome-first.mem",
+        });
+        await f.authority.commitPortableImport(OWNER, {
+          directory: f.transfer,
+          filename: "outcome-first.mem",
+          ...approval(firstPlan),
+        });
+
+        const second = record({ id: "mem_outcome_second" });
+        second.contentHash = contentHashOf(second);
+        writeSource(f.transfer, "outcome-second.mem", sourceBundle([second]));
+        const secondPlan = await f.authority.previewPortableImport(OWNER, {
+          directory: f.transfer,
+          filename: "outcome-second.mem",
+        });
+        await f.authority.commitPortableImport(OWNER, {
+          directory: f.transfer,
+          filename: "outcome-second.mem",
+          ...approval(secondPlan),
+        });
+
+        const restarted = new Authority({
+          root: f.vault,
+          createIfMissing: false,
+          now: isoNow,
+        });
+        restarted.open();
+        restarted.recoverPortableTransactionsForStartup();
+        assert.eq(
+          restarted.portableImportStatus(OWNER, firstPlan.planHash).status,
+          "committed",
+        );
+        assert.eq(
+          restarted.portableImportStatus(OWNER, secondPlan.planHash).status,
+          "committed",
+        );
+      } finally {
         fs.rmSync(f.base, { recursive: true, force: true });
       }
     });

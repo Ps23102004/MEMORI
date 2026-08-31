@@ -12,6 +12,15 @@ import {
   type Health,
   type ProposalResult,
   type ProposeRequest,
+  type PortableActionSummary,
+  type PortableCommitRequest,
+  type PortableExportResult,
+  type PortableFileRequest,
+  type PortableImportResult,
+  type PortableOutcomeStatus,
+  type PortablePlanSummary,
+  type PortableRecoveryResult,
+  type PortableStatusRequest,
   type RequestOptions,
   type SearchRequest,
   type SearchResult,
@@ -46,7 +55,8 @@ export type ClientErrorCode =
   | "invalid_response"
   | "response_too_large"
   | "timeout"
-  | "aborted";
+  | "aborted"
+  | "outcome_unknown";
 
 /** A typed, sanitized client error. Messages contain no remote or local data. */
 export class MemoriClientError extends Error {
@@ -56,6 +66,15 @@ export class MemoriClientError extends Error {
     super(`client[${code}]: ${message}`);
     this.name = "MemoriClientError";
     this.code = code;
+  }
+}
+
+class ExplicitDaemonRejection extends MemoriClientError {
+  readonly outcomeUnknown: boolean;
+
+  constructor(outcomeUnknown: boolean) {
+    super("http_error", "daemon rejected the request");
+    this.outcomeUnknown = outcomeUnknown;
   }
 }
 
@@ -279,6 +298,359 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function exactRecord(
+  value: unknown,
+  required: readonly string[],
+  optional: readonly string[] = [],
+): Record<string, unknown> {
+  if (!isRecord(value)) fail("invalid_response", "daemon response is invalid");
+  const allowed = new Set([...required, ...optional]);
+  if (
+    Object.keys(value).some((key) => !allowed.has(key)) ||
+    required.some((key) => !Object.hasOwn(value, key))
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return value;
+}
+
+function responseString(value: unknown, maximum = 512): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > maximum)
+    fail("invalid_response", "daemon response is invalid");
+  return value;
+}
+
+function responseDigest(value: unknown): string {
+  const result = responseString(value, 64);
+  if (!/^[0-9a-f]{64}$/.test(result))
+    fail("invalid_response", "daemon response is invalid");
+  return result;
+}
+
+function responseInteger(value: unknown, maximum = 10_000): number {
+  if (
+    !Number.isSafeInteger(value) ||
+    (value as number) < 0 ||
+    (value as number) > maximum
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return value as number;
+}
+
+const PORTABLE_RESERVED_IDS = new Set([
+  "con",
+  "prn",
+  "aux",
+  "nul",
+  "clock$",
+  "owner",
+  "root",
+  "admin",
+  "administrator",
+  "system",
+]);
+
+function responsePortableId(value: unknown): string {
+  const id = responseString(value, 128);
+  const lower = id.toLowerCase();
+  if (
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(id) ||
+    PORTABLE_RESERVED_IDS.has(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower) ||
+    lower.startsWith("tmp") ||
+    lower.startsWith("temp") ||
+    lower.endsWith("tmp") ||
+    lower.endsWith("temp")
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return id;
+}
+
+function responsePortableConflict(value: unknown): string {
+  const conflict = responseString(value, 256);
+  if (
+    conflict === "action_limit" ||
+    conflict === "stage_limit" ||
+    conflict === "projection_limit" ||
+    conflict === "output_limit"
+  )
+    return conflict;
+  const separator = conflict.indexOf(":");
+  if (separator < 1) fail("invalid_response", "daemon response is invalid");
+  const kind = conflict.slice(0, separator);
+  if (
+    kind !== "tombstone_id" &&
+    kind !== "non_active" &&
+    kind !== "equal_version" &&
+    kind !== "sensitivity"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  responsePortableId(conflict.slice(separator + 1));
+  return conflict;
+}
+
+function portableAction(value: unknown): PortableActionSummary {
+  const base = exactRecord(
+    value,
+    ["kind", "id"],
+    ["targetId", "preHash", "postHash", "preVersion", "postVersion"],
+  );
+  const kind = base.kind;
+  const id = responsePortableId(base.id);
+  if (kind === "add") {
+    exactRecord(value, ["kind", "id", "postHash", "postVersion"]);
+    const postVersion = responseInteger(
+      base.postVersion,
+      Number.MAX_SAFE_INTEGER,
+    );
+    if (postVersion < 1) fail("invalid_response", "daemon response is invalid");
+    return {
+      kind,
+      id,
+      postHash: responseDigest(base.postHash),
+      postVersion,
+    };
+  }
+  if (kind === "update") {
+    exactRecord(value, [
+      "kind",
+      "id",
+      "preHash",
+      "postHash",
+      "preVersion",
+      "postVersion",
+    ]);
+    const preVersion = responseInteger(
+      base.preVersion,
+      Number.MAX_SAFE_INTEGER,
+    );
+    const postVersion = responseInteger(
+      base.postVersion,
+      Number.MAX_SAFE_INTEGER,
+    );
+    if (preVersion < 1 || postVersion <= preVersion)
+      fail("invalid_response", "daemon response is invalid");
+    return {
+      kind,
+      id,
+      preHash: responseDigest(base.preHash),
+      postHash: responseDigest(base.postHash),
+      preVersion,
+      postVersion,
+    };
+  }
+  if (kind === "delete") {
+    exactRecord(value, ["kind", "id", "preHash", "preVersion"]);
+    const preVersion = responseInteger(
+      base.preVersion,
+      Number.MAX_SAFE_INTEGER,
+    );
+    if (preVersion < 1) fail("invalid_response", "daemon response is invalid");
+    return {
+      kind,
+      id,
+      preHash: responseDigest(base.preHash),
+      preVersion,
+    };
+  }
+  if (kind === "tombstone_add") {
+    exactRecord(value, ["kind", "id", "targetId", "postHash"]);
+    return {
+      kind,
+      id,
+      targetId: responsePortableId(base.targetId),
+      postHash: responseDigest(base.postHash),
+    };
+  }
+  return fail("invalid_response", "daemon response is invalid");
+}
+
+function portablePlanSummary(
+  value: unknown,
+  expectedOperation: "export" | "import",
+): PortablePlanSummary {
+  const row = exactRecord(value, [
+    "schema",
+    "operation",
+    "vaultId",
+    "preparedAt",
+    "sourceHash",
+    "destinationHash",
+    "actionDigest",
+    "outputHash",
+    "counts",
+    "actions",
+    "conflicts",
+    "committable",
+    "secretReviewRequired",
+    "planHash",
+    "reviewContentIncluded",
+  ]);
+  if (
+    row.schema !== "memori-portable-plan/1" ||
+    row.operation !== expectedOperation ||
+    row.secretReviewRequired !== true ||
+    row.reviewContentIncluded !== false ||
+    typeof row.committable !== "boolean"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const counts = exactRecord(row.counts, [
+    "records",
+    "tombstones",
+    "actions",
+    "conflicts",
+  ]);
+  if (!Array.isArray(row.actions) || row.actions.length > 512)
+    fail("invalid_response", "daemon response is invalid");
+  if (!Array.isArray(row.conflicts) || row.conflicts.length > 16)
+    fail("invalid_response", "daemon response is invalid");
+  const conflicts = row.conflicts.map(responsePortableConflict);
+  const actions = row.actions.map(portableAction);
+  const preparedAt = responseString(row.preparedAt, 32);
+  const preparedMilliseconds = Date.parse(preparedAt);
+  if (
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(preparedAt) ||
+    !Number.isFinite(preparedMilliseconds) ||
+    new Date(preparedMilliseconds).toISOString() !== preparedAt
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const actionCount = responseInteger(counts.actions, 20_000);
+  const conflictCount = responseInteger(counts.conflicts, 20_003);
+  if (
+    actions.length !== Math.min(actionCount, 512) ||
+    (conflictCount === 0 && conflicts.length !== 0) ||
+    (conflictCount > 0 &&
+      (conflicts.length === 0 ||
+        conflicts.length > Math.min(conflictCount, 16))) ||
+    (row.committable && (actionCount > 512 || conflictCount !== 0))
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const normalized: PortablePlanSummary = {
+    schema: "memori-portable-plan/1",
+    operation: expectedOperation,
+    vaultId: responsePortableId(row.vaultId),
+    preparedAt,
+    sourceHash: responseDigest(row.sourceHash),
+    destinationHash: responseDigest(row.destinationHash),
+    actionDigest: responseDigest(row.actionDigest),
+    outputHash: responseDigest(row.outputHash),
+    counts: {
+      records: responseInteger(counts.records),
+      tombstones: responseInteger(counts.tombstones),
+      actions: actionCount,
+      conflicts: conflictCount,
+    },
+    actions,
+    conflicts,
+    committable: row.committable,
+    secretReviewRequired: true,
+    planHash: responseDigest(row.planHash),
+    reviewContentIncluded: false,
+  };
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(normalized);
+  } catch {
+    return fail("invalid_response", "daemon response is invalid");
+  }
+  if (Buffer.byteLength(serialized, "utf8") > 512 * 1024)
+    return fail("invalid_response", "daemon response is invalid");
+  return normalized;
+}
+
+function portableExportResult(value: unknown): PortableExportResult {
+  const row = exactRecord(value, [
+    "outputHash",
+    "recordCount",
+    "tombstoneCount",
+  ]);
+  return {
+    outputHash: responseDigest(row.outputHash),
+    recordCount: responseInteger(row.recordCount),
+    tombstoneCount: responseInteger(row.tombstoneCount),
+  };
+}
+
+function portableImportResult(value: unknown): PortableImportResult {
+  const row = exactRecord(value, [
+    "transactionId",
+    "actionsApplied",
+    "recordsAdded",
+    "recordsUpdated",
+    "recordsDeleted",
+    "tombstonesAdded",
+    "indexRevision",
+    "cleanupPending",
+  ]);
+  if (
+    !/^ptx_[0-9a-f]{32}$/.test(responseString(row.transactionId, 36)) ||
+    typeof row.cleanupPending !== "boolean"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const actionsApplied = responseInteger(row.actionsApplied, 512);
+  const recordsAdded = responseInteger(row.recordsAdded, 512);
+  const recordsUpdated = responseInteger(row.recordsUpdated, 512);
+  const recordsDeleted = responseInteger(row.recordsDeleted, 512);
+  const tombstonesAdded = responseInteger(row.tombstonesAdded, 512);
+  if (
+    actionsApplied !==
+    recordsAdded + recordsUpdated + recordsDeleted + tombstonesAdded
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return {
+    transactionId: row.transactionId as string,
+    actionsApplied,
+    recordsAdded,
+    recordsUpdated,
+    recordsDeleted,
+    tombstonesAdded,
+    indexRevision: responseInteger(row.indexRevision, Number.MAX_SAFE_INTEGER),
+    cleanupPending: row.cleanupPending,
+  };
+}
+
+function portableRecoveryResult(value: unknown): PortableRecoveryResult {
+  const row = exactRecord(
+    value,
+    ["recovered", "committed", "cleanupPending"],
+    ["transactionId"],
+  );
+  if (
+    typeof row.recovered !== "boolean" ||
+    typeof row.committed !== "boolean" ||
+    typeof row.cleanupPending !== "boolean"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  let transactionId: string | undefined;
+  if (Object.hasOwn(row, "transactionId")) {
+    transactionId = responseString(row.transactionId, 36);
+    if (!/^ptx_[0-9a-f]{32}$/.test(transactionId))
+      fail("invalid_response", "daemon response is invalid");
+  }
+  if (
+    (row.recovered && (!row.committed || transactionId === undefined)) ||
+    (!row.recovered && transactionId !== undefined)
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return {
+    recovered: row.recovered,
+    committed: row.committed,
+    cleanupPending: row.cleanupPending,
+    ...(transactionId === undefined ? {} : { transactionId }),
+  };
+}
+
+function portableOutcomeStatus(value: unknown): PortableOutcomeStatus {
+  const row = exactRecord(value, ["status"]);
+  if (
+    row.status !== "unknown" &&
+    row.status !== "pending" &&
+    row.status !== "committed" &&
+    row.status !== "cleanup_pending"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return { status: row.status };
+}
+
 async function cancelBody(response: Response): Promise<void> {
   try {
     await response.body?.cancel();
@@ -327,6 +699,7 @@ export class LoopbackDaemonClient implements DaemonClient {
     body: unknown,
     options: RequestOptions | undefined,
     expected: ExpectedEnvelope = "record",
+    outcomeSensitive = false,
   ): Promise<T> {
     const timeoutMs = validatePositiveInteger(
       options?.timeoutMs ?? this.timeoutMs,
@@ -336,6 +709,17 @@ export class LoopbackDaemonClient implements DaemonClient {
     if (callerSignal?.aborted) return failAbort(abortKindFor(callerSignal));
     if (this.lifetimeSignal?.aborted)
       return failAbort(abortKindFor(this.lifetimeSignal));
+
+    let serializedBody: string | undefined;
+    if (body !== undefined) {
+      try {
+        serializedBody = JSON.stringify(body);
+      } catch {
+        return fail("invalid_client_options", "daemon request is invalid");
+      }
+      if (serializedBody === undefined)
+        return fail("invalid_client_options", "daemon request is invalid");
+    }
 
     const controller = new AbortController();
     let abortKind: AbortKind | undefined;
@@ -359,8 +743,10 @@ export class LoopbackDaemonClient implements DaemonClient {
     if (this.lifetimeSignal?.aborted) abort(abortKindFor(this.lifetimeSignal));
     const timer = setTimeout(() => abort("timeout"), timeoutMs);
     timer.unref?.();
+    let dispatched = false;
 
     try {
+      dispatched = true;
       const response = await fetch(new URL(route, this.base), {
         method,
         // Never allow fetch to move credentials or private request bodies
@@ -370,11 +756,18 @@ export class LoopbackDaemonClient implements DaemonClient {
           "content-type": "application/json",
           authorization: `Bearer ${this.token}`,
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: serializedBody,
         signal: controller.signal,
       });
       return await this.readJson<T>(response, expected);
     } catch (error) {
+      if (error instanceof ExplicitDaemonRejection) {
+        if (outcomeSensitive && error.outcomeUnknown)
+          return fail("outcome_unknown", "daemon mutation outcome is unknown");
+        throw error;
+      }
+      if (outcomeSensitive && dispatched)
+        return fail("outcome_unknown", "daemon mutation outcome is unknown");
       if (abortKind === "timeout")
         return fail("timeout", "daemon request timed out");
       if (abortKind === "aborted")
@@ -474,9 +867,13 @@ export class LoopbackDaemonClient implements DaemonClient {
     }
 
     if (!response.ok) {
-      if (!isRecord(payload) || !isRecord(payload.error))
+      if (!isRecord(payload))
         return fail("invalid_response", "daemon error envelope is invalid");
-      return fail("http_error", "daemon rejected the request");
+      const envelope = exactRecord(payload, ["error"]);
+      const detail = exactRecord(envelope.error, ["code", "message"]);
+      const code = responseString(detail.code, 128);
+      responseString(detail.message, 256);
+      throw new ExplicitDaemonRejection(code === "outcome_unknown");
     }
     if (expected === "array") {
       if (!Array.isArray(payload))
@@ -485,6 +882,32 @@ export class LoopbackDaemonClient implements DaemonClient {
       return fail("invalid_response", "daemon success envelope is invalid");
     }
     return payload as T;
+  }
+
+  private async portableMutation<T>(
+    route: string,
+    body: unknown,
+    options: RequestOptions | undefined,
+    validate: (value: unknown) => T,
+  ): Promise<T> {
+    const payload = await this.request<unknown>(
+      "POST",
+      route,
+      body,
+      options,
+      "record",
+      true,
+    );
+    try {
+      return validate(payload);
+    } catch (error) {
+      if (
+        error instanceof MemoriClientError &&
+        error.code === "invalid_response"
+      )
+        return fail("outcome_unknown", "daemon mutation outcome is unknown");
+      throw error;
+    }
   }
 
   health(options?: RequestOptions): Promise<Health> {
@@ -558,5 +981,79 @@ export class LoopbackDaemonClient implements DaemonClient {
     options?: RequestOptions,
   ): Promise<{ assistantId: string; tokenPath: string }> {
     return this.request("POST", "/v1/admin/policy", input, options);
+  }
+
+  async ownerPreviewPortableExport(
+    input: PortableFileRequest,
+    options?: RequestOptions,
+  ): Promise<PortablePlanSummary> {
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/admin/portable/export/preview",
+      input,
+      options,
+    );
+    return portablePlanSummary(payload, "export");
+  }
+
+  ownerCommitPortableExport(
+    input: PortableCommitRequest,
+    options?: RequestOptions,
+  ): Promise<PortableExportResult> {
+    return this.portableMutation(
+      "/v1/admin/portable/export/commit",
+      input,
+      options,
+      portableExportResult,
+    );
+  }
+
+  async ownerPreviewPortableImport(
+    input: PortableFileRequest,
+    options?: RequestOptions,
+  ): Promise<PortablePlanSummary> {
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/admin/portable/import/preview",
+      input,
+      options,
+    );
+    return portablePlanSummary(payload, "import");
+  }
+
+  ownerCommitPortableImport(
+    input: PortableCommitRequest,
+    options?: RequestOptions,
+  ): Promise<PortableImportResult> {
+    return this.portableMutation(
+      "/v1/admin/portable/import/commit",
+      input,
+      options,
+      portableImportResult,
+    );
+  }
+
+  ownerRecoverPortableTransactions(
+    options?: RequestOptions,
+  ): Promise<PortableRecoveryResult> {
+    return this.portableMutation(
+      "/v1/admin/portable/recover",
+      {},
+      options,
+      portableRecoveryResult,
+    );
+  }
+
+  async ownerPortableStatus(
+    input: PortableStatusRequest,
+    options?: RequestOptions,
+  ): Promise<PortableOutcomeStatus> {
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/admin/portable/status",
+      input,
+      options,
+    );
+    return portableOutcomeStatus(payload);
   }
 }

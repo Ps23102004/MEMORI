@@ -1,14 +1,16 @@
 # MEMORI — Portable Memory Status
 
-## P0-3C1 implemented / dual independent review PASS
+## P0-3C2 implemented / dual independent review PASS
 
 P0-3A-C1 remains the reviewed canonical in-memory object contract
 `memori-portable/0.2`. P0-3B-C2 adds and integrity-hardens one deterministic
 internal regular-file container. P0-3C0-C2 adds and hardens the owner-only strict
 vault-state, review-plan, and external export foundation plus import preview.
 P0-3C1 adds owner-approved same-vault transactional import, deterministic
-tombstone-first roll-forward, startup recovery, and read/mutation barriers. The
-format is not an archive and is not official Portable Memory conformance.
+tombstone-first roll-forward, startup recovery, and read/mutation barriers.
+P0-3C2 adds the bounded owner-only loopback HTTP, API-client, and CLI seam while
+deliberately leaving the assistant MCP surface unchanged. The format is not an
+archive and is not official Portable Memory conformance.
 
 ### Object authority
 
@@ -76,7 +78,7 @@ format is not an archive and is not official Portable Memory conformance.
   and tombstone log before later entries are considered.
 - Owner-only Authority methods provide export preview, reviewed export commit,
   and import preview. They share the existing in-process memory-mutation queue;
-  no HTTP, wire, API-client, CLI, MCP, or web route exists.
+  P0-3C2 exposes a separately bounded owner-only adapter around them.
 - The three Authority inputs require exact enumerable own data fields before any
   property value is read. Inherited, accessor, symbol, non-enumerable, missing,
   and unknown fields fail with fixed errors without invoking getters.
@@ -135,6 +137,55 @@ format is not an archive and is not official Portable Memory conformance.
   transaction and prior journal hash. It is recovery metadata, not a complete
   reconstructable semantic import audit.
 
+### P0-3C2 configured-root owner integration
+
+- The daemon accepts portable file operations only when both
+  `MEMORI_PORTABLE_INBOX_DIR` and `MEMORI_PORTABLE_OUTBOX_DIR` are configured.
+  Each directory must already exist as one canonical absolute real path, must
+  not be a symlink, must be owned by the current UID when available, and must
+  have exact POSIX mode 0700 across all four permission/special bits. The roots must be distinct by path and device/inode and neither equal to,
+  inside, nor an ancestor of one another or the vault. Startup opens each with
+  nonzero `O_NOFOLLOW | O_DIRECTORY`, binds its device/inode, and every public
+  file operation repeats the descriptor, realpath, owner, mode, and inode check.
+  Unsupported no-follow/directory platforms fail configured startup closed.
+- Six strict owner POST routes provide export preview/commit, import
+  preview/commit, recovery, and outcome status. Requests carry only a safe
+  `.mem` leaf plus operation-specific hashes/approval; arbitrary filesystem
+  paths never cross the wire. The routes use the existing bearer-owner and
+  browser Origin/CSRF boundaries, accept at most 4 KiB of request JSON, reject
+  unknown fields, and return only fixed sanitized error categories.
+- Public previews are content-free metadata. They exclude the canonical review
+  bundle, extension data, location hash, paths, and canonical memory text; set
+  `reviewContentIncluded: false`; retain total counts; sample at most 512
+  content-free actions and 16 structured conflicts; and are capped at 512 KiB.
+  `secretReviewApproved: true` attests that the owner independently reviewed the
+  plaintext and secret risk out of band. MEMORI does not display, scan, or prove
+  that the file is secret-free.
+- The API client exactly validates response keys, identifiers, digests, dates,
+  structured conflicts, sampled-count relationships, bounds, and operation
+  shapes. Preview and status failures keep ordinary sanitized classifications.
+  Commit and recovery make one attempt: a valid daemon rejection is a known
+  `http_error`, while any timeout, abort, network error, redirect, malformed or
+  oversized response, or invalid success after dispatch becomes
+  `outcome_unknown`. A pre-dispatch abort remains `aborted` and sends no request.
+- Import status is reconstructed from the strict bounded journal/checkpoint as
+  `unknown`, `pending`, `committed`, or `cleanup_pending`; it remains available
+  when ordinary vault reads are closed for recovery. Checkpoint compaction
+  retains the 32 most recent exact import plan/transaction outcome bindings.
+  Before public export publication, a bounded private 0600 journal retains the
+  32 most recent exact plan/output/location/leaf bindings; export status requires
+  that binding plus the current configured-root inode and exact deterministic
+  file hash. A forged plan cannot borrow a real output hash, and recent committed
+  outcomes remain resolvable after daemon restart. This private status metadata
+  does not alter canonical memories, policies, tombstones, or the `.mem` bytes.
+  Recovery uses the existing staged journal authority and is also available
+  while reads fail closed.
+- The CLI exposes the same owner workflow with leaf-only commands and requires
+  `--approve-secret-review` plus the preview hashes for every commit. It never
+  accepts inbox/outbox paths. The production assistant MCP server remains
+  exactly four tools: search, context preview, propose, and handoff read. No
+  portable, owner, path, status, or recovery operation was added to MCP.
+
 ## Explicitly not implemented or claimed
 
 - No ZIP/TAR/archive, extraction, compression, streaming parser, multiple-entry
@@ -148,8 +199,9 @@ format is not an archive and is not official Portable Memory conformance.
   after return. MEMORI is not an OS sandbox; every later read revalidates the
   container and rejects changed or invalid bytes.
 - No cross-vault identity rewrite/remap exists.
-- No public HTTP/wire/API-client/CLI/MCP/web portable route exists. P0-3C1 remains
-  an Authority-only seam.
+- No assistant MCP or web portable route exists. The public seam is an
+  owner-authenticated loopback HTTP/API-client/CLI workflow over configured
+  private roots; it is not assistant-facing and accepts no directory path.
 - Automatic memory-record secret detection is not implemented. User-authored
   canonical memory text is not claimed secret-free; the current export gate is
   explicit owner confirmation only.

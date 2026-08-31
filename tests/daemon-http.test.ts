@@ -4,6 +4,7 @@ import * as http from "node:http";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 
 import {
   Authority,
@@ -30,6 +31,11 @@ interface Fixture {
   ownerToken: string;
   assistantToken: string;
   close(): Promise<void>;
+}
+
+interface PortableFixture extends Fixture {
+  inbox: string;
+  outbox: string;
 }
 
 interface Response {
@@ -64,6 +70,64 @@ async function fixture(options: CreateDaemonOptions = {}): Promise<Fixture> {
     return {
       base,
       root,
+      authority,
+      daemon,
+      ownerToken,
+      assistantToken: policy.token,
+      async close(): Promise<void> {
+        try {
+          await daemon!.stop();
+        } finally {
+          fs.rmSync(base, { recursive: true, force: true });
+        }
+      },
+    };
+  } catch (error) {
+    if (daemon !== undefined) await daemon.stop().catch(() => {});
+    fs.rmSync(base, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function portableFixture(
+  options: CreateDaemonOptions = {},
+): Promise<PortableFixture> {
+  const base = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "memori-http-portable-")),
+  );
+  const root = path.join(base, "vault");
+  const inbox = path.join(base, "portable inbox");
+  const outbox = path.join(base, "portable outbox");
+  fs.mkdirSync(inbox, { mode: 0o700 });
+  fs.mkdirSync(outbox, { mode: 0o700 });
+  if (process.platform !== "win32") {
+    fs.chmodSync(inbox, 0o700);
+    fs.chmodSync(outbox, 0o700);
+  }
+  let daemon: DaemonServer | undefined;
+  try {
+    const authority = new Authority({ root, createIfMissing: true });
+    authority.open();
+    const ownerToken = generateToken();
+    writeTokenFile(root, "owner", ownerToken);
+    const policy = await authority.createPolicy({
+      assistantId: "assistant_http",
+      displayName: "HTTP test assistant",
+      sensitivityCeiling: "private",
+      allowedPurposes: ["review"],
+    });
+    daemon = await createDaemonServer(authority, {
+      host: "127.0.0.1",
+      port: 0,
+      ...options,
+      portableInboxDirectory: inbox,
+      portableOutboxDirectory: outbox,
+    });
+    return {
+      base,
+      root,
+      inbox,
+      outbox,
       authority,
       daemon,
       ownerToken,
@@ -1337,6 +1401,547 @@ describe(
             String(capped.body.length),
           );
           assert.eq(capped.headers["x-content-type-options"], "nosniff");
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "serves the strict owner-only portable surface without exposing review content",
+      async () => {
+        const f = await portableFixture();
+        try {
+          const record = makeMemory({
+            vaultId: f.authority.manifest.vaultId,
+            canonicalText: `${SECRET} portable plaintext`,
+          });
+          await f.authority.createDurableRecord(record);
+
+          const unavailable = await fixture();
+          try {
+            const response = await request(
+              unavailable.daemon,
+              "POST",
+              "/v1/admin/portable/export/preview",
+              auth(unavailable.ownerToken),
+              JSON.stringify({ filename: "review.mem" }),
+            );
+            assert.eq(response.status, 503);
+            assert.eq(jsonBody(response), {
+              error: {
+                code: "portable_unavailable",
+                message: "request rejected",
+              },
+            });
+          } finally {
+            await unavailable.close();
+          }
+
+          const assistant = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/preview",
+            auth(f.assistantToken),
+            JSON.stringify({ filename: "review.mem" }),
+          );
+          assert.eq(assistant.status, 403);
+          const unknown = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/preview",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "review.mem", directory: f.outbox }),
+          );
+          assert.eq(unknown.status, 400);
+          const oversized = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/preview",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "oversized.mem",
+              padding: "x".repeat(4096),
+            }),
+          );
+          assert.eq(oversized.status, 413);
+          assert.eq(jsonBody(oversized), {
+            error: { code: "payload_too_large", message: "request rejected" },
+          });
+          assert.ok(!fs.existsSync(path.join(f.outbox, "oversized.mem")));
+          const csrfDenied = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/preview",
+            { ...auth(f.ownerToken), origin: LOCAL_ORIGIN },
+            JSON.stringify({ filename: "csrf.mem" }),
+          );
+          assert.eq(csrfDenied.status, 403);
+          assert.eq(jsonBody(csrfDenied), {
+            error: { code: "csrf_rejected", message: "request rejected" },
+          });
+          assert.ok(!fs.existsSync(path.join(f.outbox, "csrf.mem")));
+
+          const preview = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/preview",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "review.mem" }),
+          );
+          assert.eq(preview.status, 200);
+          assert.ok(preview.body.length <= 512 * 1024);
+          const plan = jsonBody(preview);
+          assert.eq(plan.reviewContentIncluded, false);
+          assert.ok(!("review" in plan));
+          assert.ok(!("bundle" in plan));
+          assert.ok(!("ext" in plan));
+          assert.ok(!("locationHash" in plan));
+          assert.ok(!preview.body.toString("utf8").includes(SECRET));
+          assert.ok(!preview.body.toString("utf8").includes(f.base));
+
+          const approval = {
+            filename: "review.mem",
+            planHash: plan.planHash,
+            sourceHash: plan.sourceHash,
+            destinationHash: plan.destinationHash,
+            secretReviewApproved: true,
+          };
+          const committed = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/commit",
+            auth(f.ownerToken),
+            JSON.stringify(approval),
+          );
+          assert.eq(committed.status, 200);
+          const exportResult = jsonBody(committed);
+          assert.eq(exportResult.outputHash, plan.outputHash);
+
+          const exportStatus = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/status",
+            auth(f.ownerToken),
+            JSON.stringify({
+              operation: "export",
+              filename: "review.mem",
+              planHash: plan.planHash,
+              outputHash: plan.outputHash,
+            }),
+          );
+          assert.eq(exportStatus.status, 200);
+          assert.eq(jsonBody(exportStatus), { status: "committed" });
+          const forgedExportStatus = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/status",
+            auth(f.ownerToken),
+            JSON.stringify({
+              operation: "export",
+              filename: "review.mem",
+              planHash: "f".repeat(64),
+              outputHash: plan.outputHash,
+            }),
+          );
+          assert.eq(forgedExportStatus.status, 200);
+          assert.eq(jsonBody(forgedExportStatus), { status: "unknown" });
+
+          fs.copyFileSync(
+            path.join(f.outbox, "review.mem"),
+            path.join(f.inbox, "incoming.mem"),
+          );
+          const importPreview = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/import/preview",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "incoming.mem" }),
+          );
+          assert.eq(importPreview.status, 200);
+          const importPlan = jsonBody(importPreview);
+          const importCommit = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/import/commit",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "incoming.mem",
+              planHash: importPlan.planHash,
+              sourceHash: importPlan.sourceHash,
+              destinationHash: importPlan.destinationHash,
+              secretReviewApproved: true,
+            }),
+          );
+          assert.eq(importCommit.status, 200);
+          const importStatus = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/status",
+            auth(f.ownerToken),
+            JSON.stringify({
+              operation: "import",
+              planHash: importPlan.planHash,
+            }),
+          );
+          assert.eq(importStatus.status, 200);
+          assert.eq(jsonBody(importStatus), { status: "committed" });
+
+          const recovered = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/recover",
+            auth(f.ownerToken),
+            "{}",
+          );
+          assert.eq(recovered.status, 200);
+          assert.ok(!recovered.body.toString("utf8").includes(SECRET));
+          assert.ok(!recovered.body.toString("utf8").includes(f.base));
+
+          await f.daemon.stop();
+          const restartedAuthority = new Authority({
+            root: f.root,
+            createIfMissing: false,
+          });
+          restartedAuthority.open();
+          restartedAuthority.recoverPortableTransactionsForStartup();
+          const restarted = await createDaemonServer(restartedAuthority, {
+            host: "127.0.0.1",
+            port: 0,
+            portableInboxDirectory: f.inbox,
+            portableOutboxDirectory: f.outbox,
+          });
+          try {
+            const restartedExport = await request(
+              restarted,
+              "POST",
+              "/v1/admin/portable/status",
+              auth(f.ownerToken),
+              JSON.stringify({
+                operation: "export",
+                filename: "review.mem",
+                planHash: plan.planHash,
+                outputHash: plan.outputHash,
+              }),
+            );
+            assert.eq(restartedExport.status, 200);
+            assert.eq(jsonBody(restartedExport), { status: "committed" });
+            const restartedImport = await request(
+              restarted,
+              "POST",
+              "/v1/admin/portable/status",
+              auth(f.ownerToken),
+              JSON.stringify({
+                operation: "import",
+                planHash: importPlan.planHash,
+              }),
+            );
+            assert.eq(restartedImport.status, 200);
+            assert.eq(jsonBody(restartedImport), { status: "committed" });
+          } finally {
+            await restarted.stop();
+          }
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "returns unknown outcome at the portable mutation deadline and resolves it through status",
+      async () => {
+        const f = await portableFixture({
+          requestTimeoutMs: 50,
+          shutdownGraceMs: 1_000,
+        });
+        const original = f.authority.commitPortableExport.bind(f.authority);
+        let operationSettled = false;
+        try {
+          const preview = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/preview",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "delayed.mem" }),
+          );
+          assert.eq(preview.status, 200);
+          const plan = jsonBody(preview);
+          f.authority.commitPortableExport = async (...args) => {
+            await new Promise<void>((resolve) => setTimeout(resolve, 150));
+            try {
+              return await original(...args);
+            } finally {
+              operationSettled = true;
+            }
+          };
+          const commit = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/commit",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "delayed.mem",
+              planHash: plan.planHash,
+              sourceHash: plan.sourceHash,
+              destinationHash: plan.destinationHash,
+              secretReviewApproved: true,
+            }),
+          );
+          assert.eq(commit.status, 504);
+          assert.eq(jsonBody(commit), {
+            error: { code: "outcome_unknown", message: "request rejected" },
+          });
+          assert.ok(!operationSettled);
+
+          let resolved = false;
+          const resolveDeadline = Date.now() + 1_000;
+          while (!resolved && Date.now() < resolveDeadline) {
+            const status = await request(
+              f.daemon,
+              "POST",
+              "/v1/admin/portable/status",
+              auth(f.ownerToken),
+              JSON.stringify({
+                operation: "export",
+                filename: "delayed.mem",
+                planHash: plan.planHash,
+                outputHash: plan.outputHash,
+              }),
+            );
+            assert.eq(status.status, 200);
+            resolved = jsonBody(status).status === "committed";
+            if (!resolved)
+              await new Promise<void>((resolve) => setTimeout(resolve, 20));
+          }
+          assert.ok(resolved);
+
+          const shutdownPreview = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/preview",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "shutdown-delayed.mem" }),
+          );
+          assert.eq(shutdownPreview.status, 200);
+          const shutdownPlan = jsonBody(shutdownPreview);
+          operationSettled = false;
+          const shutdownCommit = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/commit",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "shutdown-delayed.mem",
+              planHash: shutdownPlan.planHash,
+              sourceHash: shutdownPlan.sourceHash,
+              destinationHash: shutdownPlan.destinationHash,
+              secretReviewApproved: true,
+            }),
+          );
+          assert.eq(shutdownCommit.status, 504);
+          assert.ok(!operationSettled);
+          await f.daemon.stop();
+          assert.ok(operationSettled);
+          assert.ok(fs.existsSync(path.join(f.outbox, "shutdown-delayed.mem")));
+        } finally {
+          f.authority.commitPortableExport = original;
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "carries the configured inbox inode through the transaction location check",
+      async () => {
+        const f = await portableFixture();
+        const mutableFs = createRequire(import.meta.url)("node:fs") as {
+          closeSync: typeof fs.closeSync;
+        };
+        const originalClose = mutableFs.closeSync;
+        try {
+          const exportPreview = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/preview",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "replacement.mem" }),
+          );
+          const exportPlan = jsonBody(exportPreview);
+          const exportCommit = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/commit",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "replacement.mem",
+              planHash: exportPlan.planHash,
+              sourceHash: exportPlan.sourceHash,
+              destinationHash: exportPlan.destinationHash,
+              secretReviewApproved: true,
+            }),
+          );
+          assert.eq(exportCommit.status, 200);
+
+          const originalInbox = fs.lstatSync(f.inbox);
+          const replacement = `${f.inbox}-replacement`;
+          fs.mkdirSync(replacement, { mode: 0o700 });
+          if (process.platform !== "win32") fs.chmodSync(replacement, 0o700);
+          fs.copyFileSync(
+            path.join(f.outbox, "replacement.mem"),
+            path.join(replacement, "replacement.mem"),
+          );
+          let injected = false;
+          mutableFs.closeSync = ((descriptor: number) => {
+            const stats = fs.fstatSync(descriptor);
+            originalClose(descriptor);
+            if (
+              !injected &&
+              stats.dev === originalInbox.dev &&
+              stats.ino === originalInbox.ino
+            ) {
+              injected = true;
+              fs.renameSync(f.inbox, `${f.inbox}-original`);
+              fs.renameSync(replacement, f.inbox);
+            }
+          }) as typeof fs.closeSync;
+          syncBuiltinESMExports();
+          const preview = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/import/preview",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "replacement.mem" }),
+          );
+          assert.ok(injected);
+          assert.ok(preview.status === 400 || preview.status === 409);
+          assert.ok(!preview.body.toString("utf8").includes(f.base));
+        } finally {
+          mutableFs.closeSync = originalClose;
+          syncBuiltinESMExports();
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "validates portable roots at startup and rechecks their bound inode before use",
+      async () => {
+        const base = fs.realpathSync(
+          fs.mkdtempSync(
+            path.join(os.tmpdir(), "memori-http-portable-config-"),
+          ),
+        );
+        const root = path.join(base, "vault");
+        const inbox = path.join(base, "inbox");
+        const outbox = path.join(base, "outbox");
+        fs.mkdirSync(inbox, { mode: 0o700 });
+        fs.mkdirSync(outbox, { mode: 0o700 });
+        if (process.platform !== "win32") {
+          fs.chmodSync(inbox, 0o700);
+          fs.chmodSync(outbox, 0o700);
+        }
+        const authority = new Authority({ root, createIfMissing: true });
+        authority.open();
+        const reject = async (options: CreateDaemonOptions): Promise<void> => {
+          let message = "";
+          let started: DaemonServer | undefined;
+          try {
+            started = await createDaemonServer(authority, options);
+          } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+          } finally {
+            await started?.stop();
+          }
+          assert.eq(message, "daemon configuration is invalid");
+          assert.ok(!message.includes(base));
+        };
+        try {
+          await reject({ portableInboxDirectory: inbox });
+          await reject({
+            portableInboxDirectory: path.join(base, "missing"),
+            portableOutboxDirectory: outbox,
+          });
+          await reject({
+            portableInboxDirectory: inbox,
+            portableOutboxDirectory: inbox,
+          });
+          const nestedOutbox = path.join(inbox, "nested-outbox");
+          fs.mkdirSync(nestedOutbox, { mode: 0o700 });
+          if (process.platform !== "win32") fs.chmodSync(nestedOutbox, 0o700);
+          await reject({
+            portableInboxDirectory: inbox,
+            portableOutboxDirectory: nestedOutbox,
+          });
+          await reject({
+            portableInboxDirectory: path.join(root, "memories"),
+            portableOutboxDirectory: outbox,
+          });
+
+          const linked = path.join(base, "linked-inbox");
+          fs.symlinkSync(inbox, linked);
+          await reject({
+            portableInboxDirectory: linked,
+            portableOutboxDirectory: outbox,
+          });
+          if (process.platform !== "win32") {
+            fs.chmodSync(inbox, 0o755);
+            await reject({
+              portableInboxDirectory: inbox,
+              portableOutboxDirectory: outbox,
+            });
+            fs.chmodSync(inbox, 0o700);
+            fs.chmodSync(inbox, 0o1700);
+            await reject({
+              portableInboxDirectory: inbox,
+              portableOutboxDirectory: outbox,
+            });
+            fs.chmodSync(inbox, 0o700);
+          }
+        } finally {
+          fs.rmSync(base, { recursive: true, force: true });
+        }
+
+        const f = await portableFixture();
+        try {
+          const preview = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/preview",
+            auth(f.ownerToken),
+            JSON.stringify({ filename: "bound.mem" }),
+          );
+          assert.eq(preview.status, 200);
+          const plan = jsonBody(preview);
+          const original = `${f.outbox}-original`;
+          fs.renameSync(f.outbox, original);
+          fs.mkdirSync(f.outbox, { mode: 0o700 });
+          if (process.platform !== "win32") fs.chmodSync(f.outbox, 0o700);
+          const commit = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/portable/export/commit",
+            auth(f.ownerToken),
+            JSON.stringify({
+              filename: "bound.mem",
+              planHash: plan.planHash,
+              sourceHash: plan.sourceHash,
+              destinationHash: plan.destinationHash,
+              secretReviewApproved: true,
+            }),
+          );
+          assert.eq(commit.status, 400);
+          assert.eq(jsonBody(commit), {
+            error: {
+              code: "portable_invalid_request",
+              message: "request rejected",
+            },
+          });
+          assert.ok(!fs.existsSync(path.join(original, "bound.mem")));
+          assert.ok(!fs.existsSync(path.join(f.outbox, "bound.mem")));
         } finally {
           await f.close();
         }

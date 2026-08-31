@@ -25,6 +25,8 @@ export interface DaemonEnv {
   createVault: boolean;
   createOwnerToken: boolean;
   allowedOrigins: string[];
+  portableInboxDirectory?: string;
+  portableOutboxDirectory?: string;
 }
 
 /** Read the daemon configuration from the (immutable) environment. */
@@ -41,6 +43,8 @@ export function readDaemonEnv(): DaemonEnv {
     process.env.MEMORI_ALLOWED_ORIGINS === ""
       ? []
       : process.env.MEMORI_ALLOWED_ORIGINS.split(",");
+  const portableInboxDirectory = process.env.MEMORI_PORTABLE_INBOX_DIR;
+  const portableOutboxDirectory = process.env.MEMORI_PORTABLE_OUTBOX_DIR;
   return {
     vaultDir,
     host,
@@ -48,6 +52,12 @@ export function readDaemonEnv(): DaemonEnv {
     createVault,
     createOwnerToken,
     allowedOrigins,
+    ...(portableInboxDirectory === undefined || portableInboxDirectory === ""
+      ? {}
+      : { portableInboxDirectory }),
+    ...(portableOutboxDirectory === undefined || portableOutboxDirectory === ""
+      ? {}
+      : { portableOutboxDirectory }),
   };
 }
 
@@ -62,6 +72,10 @@ function daemonConfig(
   const createOwnerToken =
     override.createOwnerToken ?? defaults.createOwnerToken;
   const configuredOrigins = override.allowedOrigins ?? defaults.allowedOrigins;
+  const portableInboxDirectory =
+    override.portableInboxDirectory ?? defaults.portableInboxDirectory;
+  const portableOutboxDirectory =
+    override.portableOutboxDirectory ?? defaults.portableOutboxDirectory;
   if (
     typeof vaultDir !== "string" ||
     vaultDir.trim() === "" ||
@@ -79,7 +93,19 @@ function daemonConfig(
     configuredOrigins.length > 32 ||
     !configuredOrigins.every(
       (origin) => typeof origin === "string" && isLoopbackOrigin(origin),
-    )
+    ) ||
+    (portableInboxDirectory === undefined) !==
+      (portableOutboxDirectory === undefined) ||
+    (portableInboxDirectory !== undefined &&
+      (typeof portableInboxDirectory !== "string" ||
+        portableInboxDirectory.length === 0 ||
+        portableInboxDirectory.length > 4096 ||
+        /[\x00-\x1f\x7f]/.test(portableInboxDirectory))) ||
+    (portableOutboxDirectory !== undefined &&
+      (typeof portableOutboxDirectory !== "string" ||
+        portableOutboxDirectory.length === 0 ||
+        portableOutboxDirectory.length > 4096 ||
+        /[\x00-\x1f\x7f]/.test(portableOutboxDirectory)))
   )
     throw new Error("daemon configuration is invalid");
   return {
@@ -89,6 +115,10 @@ function daemonConfig(
     createVault,
     createOwnerToken,
     allowedOrigins: configuredOrigins.slice(),
+    ...(portableInboxDirectory === undefined ? {} : { portableInboxDirectory }),
+    ...(portableOutboxDirectory === undefined
+      ? {}
+      : { portableOutboxDirectory }),
   };
 }
 
@@ -154,6 +184,12 @@ export async function runDaemon(
       host: cfg.host,
       port: cfg.port,
       allowedOrigins: cfg.allowedOrigins,
+      ...(cfg.portableInboxDirectory === undefined
+        ? {}
+        : { portableInboxDirectory: cfg.portableInboxDirectory }),
+      ...(cfg.portableOutboxDirectory === undefined
+        ? {}
+        : { portableOutboxDirectory: cfg.portableOutboxDirectory }),
     });
   } catch {
     log("daemon startup failed");

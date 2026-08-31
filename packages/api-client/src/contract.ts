@@ -10,6 +10,14 @@ import type {
   HandoffResult,
   ProposalResult,
   ProposeRequest,
+  PortableCommitRequest,
+  PortableExportResult,
+  PortableFileRequest,
+  PortableImportResult,
+  PortableOutcomeStatus,
+  PortablePlanSummary,
+  PortableRecoveryResult,
+  PortableStatusRequest,
   SearchRequest,
   SearchResult,
 } from "@memori/schema";
@@ -25,6 +33,16 @@ export type {
   ProposalOperation,
   ProposalResult,
   ProposeRequest,
+  PortableActionSummary,
+  PortableCommitRequest,
+  PortableExportResult,
+  PortableFileRequest,
+  PortableImportResult,
+  PortableOutcomeStatus,
+  PortableOutcomeStatusValue,
+  PortablePlanSummary,
+  PortableRecoveryResult,
+  PortableStatusRequest,
   SearchRequest,
   SearchResult,
 } from "@memori/schema";
@@ -116,4 +134,27 @@ export interface DaemonClient {
     input: CreatePolicyInput,
     options?: RequestOptions,
   ): Promise<{ assistantId: string; tokenPath: string }>;
+  ownerPreviewPortableExport(
+    input: PortableFileRequest,
+    options?: RequestOptions,
+  ): Promise<PortablePlanSummary>;
+  ownerCommitPortableExport(
+    input: PortableCommitRequest,
+    options?: RequestOptions,
+  ): Promise<PortableExportResult>;
+  ownerPreviewPortableImport(
+    input: PortableFileRequest,
+    options?: RequestOptions,
+  ): Promise<PortablePlanSummary>;
+  ownerCommitPortableImport(
+    input: PortableCommitRequest,
+    options?: RequestOptions,
+  ): Promise<PortableImportResult>;
+  ownerRecoverPortableTransactions(
+    options?: RequestOptions,
+  ): Promise<PortableRecoveryResult>;
+  ownerPortableStatus(
+    input: PortableStatusRequest,
+    options?: RequestOptions,
+  ): Promise<PortableOutcomeStatus>;
 }

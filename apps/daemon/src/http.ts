@@ -1,5 +1,7 @@
 import * as http from "node:http";
 import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type * as net from "node:net";
 import { TextDecoder } from "node:util";
 import { z } from "zod";
@@ -16,6 +18,11 @@ import {
   type Health,
 } from "./response.ts";
 import type { MemoryRecordV1, HandoffCapsuleV1 } from "@memori/schema";
+import {
+  MAX_PUBLIC_PORTABLE_SUMMARY_BYTES,
+  PortableTransactionError,
+  toPortablePlanSummary,
+} from "./portable-transaction.ts";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const MAX_RESOURCE_ID_LENGTH = 128;
@@ -60,6 +67,65 @@ function isSafeResourceId(value: string): boolean {
 }
 
 const resourceIdSchema = z.string().refine(isSafeResourceId);
+const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+function hasUnpairedSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) return true;
+  }
+  return false;
+}
+
+function isPortableFilename(value: string): boolean {
+  if (
+    value.length === 0 ||
+    Buffer.byteLength(value, "utf8") > 255 ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    /[:<>"|?*\u0000-\u001f\u007f]/.test(value) ||
+    hasUnpairedSurrogate(value) ||
+    !value.endsWith(".mem")
+  )
+    return false;
+  const stem = value.slice(0, -4);
+  const deviceStem = stem.split(".")[0]?.toLowerCase() ?? "";
+  return (
+    stem.length > 0 &&
+    !/[. ]$/.test(stem) &&
+    !["con", "prn", "aux", "nul", "clock$"].includes(deviceStem) &&
+    !/^(?:com|lpt)[1-9]$/.test(deviceStem)
+  );
+}
+
+const portableFilenameSchema = z.string().refine(isPortableFilename);
+const portableFileBody = z
+  .object({ filename: portableFilenameSchema })
+  .strict();
+const portableCommitBody = z
+  .object({
+    filename: portableFilenameSchema,
+    planHash: digestSchema,
+    sourceHash: digestSchema,
+    destinationHash: digestSchema,
+    secretReviewApproved: z.literal(true),
+  })
+  .strict();
+const portableStatusBody = z.discriminatedUnion("operation", [
+  z.object({ operation: z.literal("import"), planHash: digestSchema }).strict(),
+  z
+    .object({
+      operation: z.literal("export"),
+      filename: portableFilenameSchema,
+      planHash: digestSchema,
+      outputHash: digestSchema,
+    })
+    .strict(),
+]);
 
 /** Exact bind-host validation; ports belong in the separate port option. */
 export function isLoopbackHost(host: string | undefined): boolean {
@@ -782,6 +848,67 @@ async function beforeDeadline<T>(
   });
 }
 
+function releaseDispatch(runtime: RequestRuntime): void {
+  runtime.activeDispatches--;
+  if (runtime.activeDispatches !== 0) return;
+  const waiters = [...runtime.dispatchWaiters];
+  runtime.dispatchWaiters.clear();
+  for (const resolve of waiters) resolve();
+}
+
+function waitForDispatches(
+  runtime: RequestRuntime,
+  deadlineAt: number,
+): Promise<void> {
+  if (runtime.activeDispatches === 0 || Date.now() >= deadlineAt)
+    return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      runtime.dispatchWaiters.delete(finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, Math.max(0, deadlineAt - Date.now()));
+    timer.unref?.();
+    runtime.dispatchWaiters.add(finish);
+    if (runtime.activeDispatches === 0) finish();
+  });
+}
+
+async function outcomeSensitiveDispatch<T>(
+  runtime: RequestRuntime,
+  deadlineAt: number,
+  operation: () => Promise<T>,
+): Promise<{ known: true; value: T } | { known: false }> {
+  runtime.activeDispatches++;
+  const tracked = Promise.resolve()
+    .then(operation)
+    .then(
+      (value) => ({ settled: true as const, ok: true as const, value }),
+      (error: unknown) => ({
+        settled: true as const,
+        ok: false as const,
+        error,
+      }),
+    )
+    .finally(() => releaseDispatch(runtime));
+  const remaining = deadlineAt - Date.now();
+  if (remaining <= 0) return { known: false };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<{ settled: false }>((resolve) => {
+    timer = setTimeout(() => resolve({ settled: false }), remaining);
+    timer.unref?.();
+  });
+  const result = await Promise.race([tracked, timeout]);
+  if (timer !== undefined) clearTimeout(timer);
+  if (!result.settled) return { known: false };
+  if (!result.ok) throw result.error;
+  return { known: true, value: result.value };
+}
+
 export interface DaemonServer {
   server: http.Server;
   authority: Authority;
@@ -801,6 +928,8 @@ export interface CreateDaemonOptions {
   shutdownGraceMs?: number;
   csrfTtlMs?: number;
   maxCsrfTokens?: number;
+  portableInboxDirectory?: string;
+  portableOutboxDirectory?: string;
 }
 
 interface NormalizedOptions {
@@ -825,7 +954,155 @@ interface RequestRuntime {
   requestTimeoutMs: number;
   csrf: CsrfStore;
   activeDispatches: number;
+  dispatchWaiters: Set<() => void>;
   stopping: boolean;
+  portableDirectories?: {
+    inbox: PortableDirectoryBinding;
+    outbox: PortableDirectoryBinding;
+  };
+}
+
+interface PortableDirectoryBinding {
+  path: string;
+  dev: number;
+  ino: number;
+}
+
+function portableDirectoryFlags(): number {
+  const noFollow = fs.constants.O_NOFOLLOW;
+  const directory = fs.constants.O_DIRECTORY;
+  if (
+    typeof noFollow !== "number" ||
+    noFollow === 0 ||
+    typeof directory !== "number" ||
+    directory === 0
+  )
+    throw new Error("secure directory descriptors are unavailable");
+  return fs.constants.O_RDONLY | noFollow | directory;
+}
+
+function inspectPortableDirectory(value: string): PortableDirectoryBinding {
+  const before = fs.lstatSync(value);
+  if (before.isSymbolicLink() || !before.isDirectory())
+    throw new Error("invalid directory");
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(value, portableDirectoryFlags());
+    const opened = fs.fstatSync(descriptor);
+    const resolved = fs.realpathSync(value);
+    const after = fs.lstatSync(resolved);
+    const final = fs.realpathSync(value);
+    const currentUid =
+      typeof process.getuid === "function" ? process.getuid() : undefined;
+    if (
+      resolved !== value ||
+      final !== resolved ||
+      opened.isSymbolicLink() ||
+      !opened.isDirectory() ||
+      after.isSymbolicLink() ||
+      !after.isDirectory() ||
+      before.dev !== opened.dev ||
+      before.ino !== opened.ino ||
+      after.dev !== opened.dev ||
+      after.ino !== opened.ino ||
+      (process.platform !== "win32" &&
+        ((before.mode & 0o7777) !== 0o700 ||
+          (opened.mode & 0o7777) !== 0o700 ||
+          (after.mode & 0o7777) !== 0o700)) ||
+      (currentUid !== undefined &&
+        (before.uid !== currentUid ||
+          opened.uid !== currentUid ||
+          after.uid !== currentUid))
+    )
+      throw new Error("invalid directory");
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    return { path: resolved, dev: opened.dev, ino: opened.ino };
+  } finally {
+    if (descriptor !== undefined) {
+      try {
+        fs.closeSync(descriptor);
+      } catch {
+        // The caller converts every inspection failure to one fixed category.
+      }
+    }
+  }
+}
+
+function relatedPath(left: string, right: string): boolean {
+  const relative = path.relative(left, right);
+  return (
+    relative === "" ||
+    (relative !== ".." && !relative.startsWith(`..${path.sep}`))
+  );
+}
+
+function bindPortableDirectory(value: string): PortableDirectoryBinding {
+  if (
+    !path.isAbsolute(value) ||
+    path.normalize(value) !== value ||
+    value.length === 0 ||
+    value.length > 4096 ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    hasUnpairedSurrogate(value)
+  )
+    throw new Error("daemon configuration is invalid");
+  try {
+    return inspectPortableDirectory(value);
+  } catch {
+    throw new Error("daemon configuration is invalid");
+  }
+}
+
+function portableDirectoryBindings(
+  vaultRoot: string,
+  inboxValue: string | undefined,
+  outboxValue: string | undefined,
+): RequestRuntime["portableDirectories"] {
+  if (inboxValue === undefined && outboxValue === undefined) return undefined;
+  if (inboxValue === undefined || outboxValue === undefined)
+    throw new Error("daemon configuration is invalid");
+  const inbox = bindPortableDirectory(inboxValue);
+  const outbox = bindPortableDirectory(outboxValue);
+  let vault: string;
+  let vaultStats: fs.Stats;
+  try {
+    vault = fs.realpathSync(vaultRoot);
+    vaultStats = fs.lstatSync(vault);
+    if (vaultStats.isSymbolicLink() || !vaultStats.isDirectory())
+      throw new Error("invalid vault");
+  } catch {
+    throw new Error("daemon configuration is invalid");
+  }
+  if (
+    (inbox.dev === outbox.dev && inbox.ino === outbox.ino) ||
+    (inbox.dev === vaultStats.dev && inbox.ino === vaultStats.ino) ||
+    (outbox.dev === vaultStats.dev && outbox.ino === vaultStats.ino) ||
+    relatedPath(inbox.path, outbox.path) ||
+    relatedPath(outbox.path, inbox.path) ||
+    relatedPath(vault, inbox.path) ||
+    relatedPath(inbox.path, vault) ||
+    relatedPath(vault, outbox.path) ||
+    relatedPath(outbox.path, vault)
+  )
+    throw new Error("daemon configuration is invalid");
+  return { inbox, outbox };
+}
+
+function assertPortableDirectoryBinding(
+  binding: PortableDirectoryBinding,
+): string {
+  try {
+    const current = inspectPortableDirectory(binding.path);
+    if (current.dev !== binding.dev || current.ino !== binding.ino)
+      throw new Error("changed");
+    return binding.path;
+  } catch {
+    throw new PortableTransactionError(
+      "invalid_location",
+      "portable location is invalid",
+    );
+  }
 }
 
 function boundedInteger(
@@ -945,6 +1222,11 @@ export async function createDaemonServer(
   opts: CreateDaemonOptions = {},
 ): Promise<DaemonServer> {
   const config = normalizeOptions(opts);
+  const configuredPortableDirectories = portableDirectoryBindings(
+    authority.root,
+    opts.portableInboxDirectory,
+    opts.portableOutboxDirectory,
+  );
   const server = http.createServer();
   const sockets = new Set<net.Socket>();
   const runtime: RequestRuntime = {
@@ -957,7 +1239,11 @@ export async function createDaemonServer(
     requestTimeoutMs: config.requestTimeoutMs,
     csrf: new CsrfStore(config.maxCsrfTokens, config.csrfTtlMs),
     activeDispatches: 0,
+    dispatchWaiters: new Set(),
     stopping: false,
+    ...(configuredPortableDirectories === undefined
+      ? {}
+      : { portableDirectories: configuredPortableDirectories }),
   };
 
   server.requestTimeout = 0;
@@ -1005,6 +1291,7 @@ export async function createDaemonServer(
     if (stopPromise !== undefined) return stopPromise;
     runtime.stopping = true;
     stopPromise = (async () => {
+      const shutdownDeadline = Date.now() + config.shutdownGraceMs;
       const closed = new Promise<void>((resolve) => {
         if (!server.listening) return resolve();
         server.close(() => resolve());
@@ -1017,8 +1304,10 @@ export async function createDaemonServer(
       force.unref?.();
       await closed;
       clearTimeout(force);
-      if (runtime.activeDispatches === 0)
-        await markCleanShutdownWithin(authority, config.shutdownGraceMs);
+      await waitForDispatches(runtime, shutdownDeadline);
+      const remaining = shutdownDeadline - Date.now();
+      if (runtime.activeDispatches === 0 && remaining > 0)
+        await markCleanShutdownWithin(authority, remaining);
     })();
     return stopPromise;
   };
@@ -1050,9 +1339,53 @@ function authorityFailure(error: unknown): { status: number; code: string } {
       return { status: 409, code: "propose_only_violation" };
     case "upstream_timeout":
       return { status: 504, code: "upstream_timeout" };
+    case "recovery_pending":
+      return { status: 409, code: "portable_recovery_pending" };
     default:
       return { status: 500, code: "internal" };
   }
+}
+
+function requestFailure(error: unknown): { status: number; code: string } {
+  if (!(error instanceof PortableTransactionError))
+    return authorityFailure(error);
+  if (
+    error.code === "invalid_input" ||
+    error.code === "invalid_location" ||
+    error.code === "invalid_source" ||
+    error.code === "invalid_manifest" ||
+    error.code === "invalid_record" ||
+    error.code === "invalid_tombstones" ||
+    error.code === "import_preview_failed"
+  )
+    return { status: 400, code: "portable_invalid_request" };
+  if (
+    error.code === "approval_required" ||
+    error.code === "destination_exists" ||
+    error.code === "location_changed" ||
+    error.code === "not_committable" ||
+    error.code === "stale_plan" ||
+    error.code === "storage_changed" ||
+    error.code === "vault_mismatch"
+  )
+    return { status: 409, code: "portable_conflict" };
+  if (error.code === "recovery_pending" || error.code === "cleanup_pending")
+    return { status: 409, code: "portable_recovery_pending" };
+  if (
+    error.code === "intent_too_large" ||
+    error.code === "journal_full" ||
+    error.code === "output_limit" ||
+    error.code === "plan_too_large" ||
+    error.code === "projection_limit" ||
+    error.code === "record_limit" ||
+    error.code === "stage_too_large" ||
+    error.code === "tombstone_limit" ||
+    error.code === "vault_too_large"
+  )
+    return { status: 413, code: "portable_limit" };
+  if (error.code === "unsupported_platform")
+    return { status: 503, code: "portable_unavailable" };
+  return { status: 500, code: "portable_unavailable" };
 }
 
 function ownerRoute(pathname: string): boolean {
@@ -1064,7 +1397,8 @@ function ownerRoute(pathname: string): boolean {
     pathname === "/v1/admin/policy" ||
     pathname === "/v1/admin/record" ||
     pathname === "/v1/admin/handoff" ||
-    pathname === "/v1/admin/delete"
+    pathname === "/v1/admin/delete" ||
+    pathname.startsWith("/v1/admin/portable/")
   );
 }
 
@@ -1145,7 +1479,10 @@ async function handleRequest(
 
   let body: unknown;
   if (MUTATING.has(method)) {
-    const read = await readBody(req, runtime.maxRequestBodyBytes, deadlineAt);
+    const requestBodyCap = pathname.startsWith("/v1/admin/portable/")
+      ? Math.min(runtime.maxRequestBodyBytes, 4 * 1024)
+      : runtime.maxRequestBodyBytes;
+    const read = await readBody(req, requestBodyCap, deadlineAt);
     if (!read.ok) {
       if (read.reason === "too_large")
         return failAndClose(req, res, 413, "payload_too_large", responseConfig);
@@ -1171,7 +1508,7 @@ async function handleRequest(
     } catch {
       return fail(res, 500, "internal", responseConfig);
     } finally {
-      runtime.activeDispatches--;
+      releaseDispatch(runtime);
     }
   }
 
@@ -1225,6 +1562,148 @@ async function handleRequest(
       if (!emptyBody.safeParse(body).success)
         return fail(res, 400, "invalid_request", responseConfig);
       return send(res, 200, await runtime.authority.rebuild(), responseConfig);
+    }
+
+    if (pathname === "/v1/admin/portable/export/preview" && method === "POST") {
+      const parsed = portableFileBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "portable_invalid_request", responseConfig);
+      const binding = runtime.portableDirectories?.outbox;
+      if (binding === undefined)
+        return fail(res, 503, "portable_unavailable", responseConfig);
+      const directory = assertPortableDirectoryBinding(binding);
+      const plan = await runtime.authority.previewPortableExport(
+        caller,
+        {
+          directory,
+          filename: parsed.data.filename,
+        },
+        binding,
+      );
+      const summary = toPortablePlanSummary(plan);
+      if (
+        Buffer.byteLength(JSON.stringify(summary), "utf8") >
+        MAX_PUBLIC_PORTABLE_SUMMARY_BYTES
+      )
+        return fail(res, 413, "portable_limit", responseConfig);
+      return send(res, 200, summary, responseConfig);
+    }
+    if (pathname === "/v1/admin/portable/export/commit" && method === "POST") {
+      const parsed = portableCommitBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "portable_invalid_request", responseConfig);
+      const binding = runtime.portableDirectories?.outbox;
+      if (binding === undefined)
+        return fail(res, 503, "portable_unavailable", responseConfig);
+      const directory = assertPortableDirectoryBinding(binding);
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () =>
+          runtime.authority.commitPortableExport(
+            caller,
+            {
+              directory,
+              ...parsed.data,
+            },
+            binding,
+          ),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      return send(res, 200, dispatched.value, responseConfig);
+    }
+    if (pathname === "/v1/admin/portable/import/preview" && method === "POST") {
+      const parsed = portableFileBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "portable_invalid_request", responseConfig);
+      const binding = runtime.portableDirectories?.inbox;
+      if (binding === undefined)
+        return fail(res, 503, "portable_unavailable", responseConfig);
+      const directory = assertPortableDirectoryBinding(binding);
+      const plan = await runtime.authority.previewPortableImport(
+        caller,
+        {
+          directory,
+          filename: parsed.data.filename,
+        },
+        binding,
+      );
+      const summary = toPortablePlanSummary(plan);
+      if (
+        Buffer.byteLength(JSON.stringify(summary), "utf8") >
+        MAX_PUBLIC_PORTABLE_SUMMARY_BYTES
+      )
+        return fail(res, 413, "portable_limit", responseConfig);
+      return send(res, 200, summary, responseConfig);
+    }
+    if (pathname === "/v1/admin/portable/import/commit" && method === "POST") {
+      const parsed = portableCommitBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "portable_invalid_request", responseConfig);
+      const binding = runtime.portableDirectories?.inbox;
+      if (binding === undefined)
+        return fail(res, 503, "portable_unavailable", responseConfig);
+      const directory = assertPortableDirectoryBinding(binding);
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () =>
+          runtime.authority.commitPortableImport(
+            caller,
+            {
+              directory,
+              ...parsed.data,
+            },
+            binding,
+          ),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      return send(res, 200, dispatched.value, responseConfig);
+    }
+    if (pathname === "/v1/admin/portable/recover" && method === "POST") {
+      if (!emptyBody.safeParse(body).success)
+        return fail(res, 400, "portable_invalid_request", responseConfig);
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () => runtime.authority.recoverPortableTransactions(caller),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      return send(res, 200, dispatched.value, responseConfig);
+    }
+    if (pathname === "/v1/admin/portable/status" && method === "POST") {
+      const parsed = portableStatusBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "portable_invalid_request", responseConfig);
+      if (parsed.data.operation === "import")
+        return send(
+          res,
+          200,
+          runtime.authority.portableImportStatus(caller, parsed.data.planHash),
+          responseConfig,
+        );
+      const binding = runtime.portableDirectories?.outbox;
+      if (binding === undefined)
+        return fail(res, 503, "portable_unavailable", responseConfig);
+      const directory = assertPortableDirectoryBinding(binding);
+      return send(
+        res,
+        200,
+        runtime.authority.portableExportStatus(
+          caller,
+          {
+            directory,
+            filename: parsed.data.filename,
+            planHash: parsed.data.planHash,
+            outputHash: parsed.data.outputHash,
+          },
+          binding,
+        ),
+        responseConfig,
+      );
     }
 
     if (pathname === "/v1/search" && method === "POST") {
@@ -1327,9 +1806,9 @@ async function handleRequest(
     }
     return fail(res, 404, "not_found", responseConfig);
   } catch (error) {
-    const mapped = authorityFailure(error);
+    const mapped = requestFailure(error);
     return fail(res, mapped.status, mapped.code, responseConfig);
   } finally {
-    runtime.activeDispatches--;
+    releaseDispatch(runtime);
   }
 }
