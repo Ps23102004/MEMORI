@@ -37,6 +37,8 @@ const HOSTILE_ARGUMENT = "MCP_HOSTILE_ARGUMENT_79f1c38e";
 const WRONG_TARGET_HANDOFF = "MCP_WRONG_TARGET_HANDOFF_77a28db1";
 const DRAFT_HANDOFF = "MCP_DRAFT_HANDOFF_a83a9d0e";
 const EXPIRED_HANDOFF = "MCP_EXPIRED_HANDOFF_258cf063";
+const DELETED_MEMORY = "MCP_DELETED_MEMORY_04f6d893 official sdk loopback";
+const DELETED_HANDOFF = "MCP_DELETED_HANDOFF_93bd68e1";
 const EXPECTED_TOOLS = [
   "memori_search",
   "memori_context_preview",
@@ -238,9 +240,23 @@ async function seedVault(root: string): Promise<SeededVault> {
       allowedProjectIds: ["project_other"],
     },
   });
+  const deleted = makeMemory({
+    vaultId: "vault_local",
+    title: "Deleted MCP record",
+    canonicalText: DELETED_MEMORY,
+    sharing: {
+      defaultDecision: "allow",
+      allowedAssistantIds: [],
+      deniedAssistantIds: [],
+      allowedPurposes: [],
+      deniedPurposes: [],
+      allowedProjectIds: [],
+    },
+  });
   await authority.createDurableRecord(visible);
   await authority.createDurableRecord(secret);
   await authority.createDurableRecord(projectRestricted);
+  await authority.createDurableRecord(deleted);
   await authority.createHandoff({
     schemaVersion: 1,
     id: "handoff_mcp_sdk",
@@ -337,6 +353,36 @@ async function seedVault(root: string): Promise<SeededVault> {
     createdAt: isoNow(),
     updatedAt: isoNow(),
   });
+  await authority.createHandoff({
+    schemaVersion: 1,
+    id: "handoff_mcp_deleted_reference",
+    version: 1,
+    projectId: "project_mcp_sdk",
+    title: `${DELETED_HANDOFF} title`,
+    targetAssistantId: ASSISTANT_ID,
+    goal: `${DELETED_HANDOFF} goal`,
+    currentState: DELETED_HANDOFF,
+    completed: [],
+    decisions: [],
+    openTasks: [],
+    blockers: [],
+    constraints: [],
+    failedApproaches: [],
+    relevantFiles: [],
+    nextRecommendedAction: DELETED_HANDOFF,
+    memoryIds: [deleted.id],
+    tokenBudget: 400,
+    status: "approved",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    createdAt: isoNow(),
+    updatedAt: "2026-01-01T00:00:01.000Z",
+  });
+  const deletion = await authority.deleteMemory(
+    deleted.id,
+    "MCP deletion propagation fixture",
+  );
+  assert.ok(deletion.tombstoned);
+  assert.ok(!deletion.cleanupPending);
   return {
     authority,
     assistantToken: policy.token,
@@ -731,6 +777,10 @@ describe(
           !firstText(search).includes(PROJECT_RESTRICTED_MEMORY),
           "a record restricted to another project is absent from MCP output",
         );
+        assert.ok(
+          !firstText(search).includes(DELETED_MEMORY),
+          "a tombstoned record is absent from the official MCP search path",
+        );
 
         const preview = await fixture.client.callTool({
           name: "memori_context_preview",
@@ -761,6 +811,8 @@ describe(
           "active preview never exposes referenced denied record content",
         );
         assert.ok(!firstText(preview).includes(PROJECT_RESTRICTED_MEMORY));
+        assert.ok(!firstText(preview).includes(DELETED_MEMORY));
+        assert.ok(!firstText(preview).includes(DELETED_HANDOFF));
 
         const budgetedPreview = await fixture.client.callTool({
           name: "memori_context_preview",
@@ -838,6 +890,10 @@ describe(
             name: "memori_read_handoff",
             arguments: { handoffId: "handoff_mcp_expired" },
           }),
+          fixture.client.callTool({
+            name: "memori_read_handoff",
+            arguments: { handoffId: "handoff_mcp_deleted_reference" },
+          }),
         ]);
         const unavailablePayloads = unavailableHandoffs.map(parsedText);
         const unavailableBaseline = withoutVolatileToolReceipt(
@@ -859,9 +915,12 @@ describe(
           "handoff_mcp_wrong_target",
           "handoff_mcp_draft",
           "handoff_mcp_expired",
+          "handoff_mcp_deleted_reference",
           WRONG_TARGET_HANDOFF,
           DRAFT_HANDOFF,
           EXPIRED_HANDOFF,
+          DELETED_HANDOFF,
+          DELETED_MEMORY,
           SECRET_MEMORY,
           fixture.secretMemoryId,
         ])

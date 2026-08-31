@@ -1319,16 +1319,11 @@ async function handleRequest(
       const parsed = deleteBody.safeParse(body);
       if (!parsed.success)
         return fail(res, 400, "invalid_request", responseConfig);
-      await runtime.authority.deleteMemory(
+      const deletion = await runtime.authority.deleteMemory(
         parsed.data.memoryId,
         parsed.data.reason,
       );
-      return send(
-        res,
-        200,
-        { ok: true, memoryId: parsed.data.memoryId },
-        responseConfig,
-      );
+      return send(res, 200, deletion, responseConfig);
     }
     return fail(res, 404, "not_found", responseConfig);
   } catch (error) {

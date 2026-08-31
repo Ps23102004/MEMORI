@@ -13,8 +13,22 @@
   collision-safe non-overwriting names with fixed audit metadata; other special
   entries remain ignored and fail-closed. Broken-link targets are not followed
   or changed. These controls passed two independent C2 reviews.
-- A core fixture proves tombstone-first non-resurrection at the object/projection
-  seam.
+- P0-2-C2 implements a tombstone-first, idempotent daemon deletion transaction.
+  Once the durable memory tombstone is appended, direct search, preview, explicit
+  and latest handoff selection, and official MCP access treat the memory as
+  deleted even if canonical or projection cleanup is still pending. Retries
+  finish cleanup without appending a duplicate tombstone, and rebuild consumes
+  the complete persisted memory-tombstone set so independent older deletions do
+  not resurrect. P0-2-C2 additionally validates every authoritative tombstone,
+  bounds and fatally decodes the audit journals, recovers only an uncommitted
+  final fragment, rejects duplicate tombstone identities, and serializes record,
+  handoff, and deletion mutations so a tombstoned memory cannot be rewritten or
+  newly referenced. Projection replacement uses a no-follow same-directory
+  fsynced temporary file and replaces a projection symlink as a link object
+  without changing its target. Authority rebuild publication shares the same
+  in-process mutation serialization as record, handoff, and deletion writes, so
+  a rebuild cannot publish a pre-deletion snapshot after a committed tombstone.
+  This implementation passed two independent C2 reviews.
 
 ## Not implemented or not proven
 
@@ -23,8 +37,13 @@
 - External-drive unavailable/reconnect behavior is not proven by a shipped UI or
   process workflow.
 - Migration rollback is a design requirement, not current production behavior.
-- Complete deletion across daemon retrieval, handoffs, exports, caches, and stale
-  imports remains unproven.
+- Deletion propagation into future export/import, backup/restore, caches, and
+  vector or durable FTS projections is not implemented or proven because those
+  production surfaces do not yet exist.
+- Audit journals are deliberately bounded and do not yet rotate. Independent
+  daemon processes are not coordinated by an inter-process mutation lock, and
+  Node cannot contain a malicious same-user process that swaps a vault ancestor
+  between pathname operations.
 
 Legacy records created with the earlier partial content-hash contract are
 rejected by P0-1. They require explicit owner repair or a future bounded

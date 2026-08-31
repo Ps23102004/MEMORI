@@ -3,6 +3,7 @@ export * from "./response.ts";
 export {
   Authority,
   AuthorityError,
+  type DeleteMemoryResult,
   type AuthorityOptions,
 } from "./authority.ts";
 export {

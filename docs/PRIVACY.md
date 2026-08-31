@@ -33,13 +33,23 @@ attacker URLs, absolute vault/token paths, raw selectors, stacks, or server erro
 bodies. Owner-only receipts may retain bounded denied identifiers and hashed query or
 selector evidence; assistant summaries do not.
 
+Audit JSONL is bounded by row, entry count, and total bytes, uses fatal UTF-8 and
+strict tombstone validation, and tightens controlled POSIX storage to private
+directory/file modes. Rotation is not implemented, so reaching a bound is a
+fail-closed owner maintenance condition.
+
 ## Revocation, deletion, and backups
 
 Credential rotation and policy revocation prevent future successful access through a
 freshly authenticated MEMORI request. They cannot erase information already copied by
 an authorized recipient or another local process.
 
-Tombstone non-resurrection is tested at the core seam, but complete deletion through
-all daemon, retrieval, handoff, export, cache, and future backup paths is not yet
-proven. Backup/restore is not implemented. Physical flash erasure, user-managed copies,
-and deletion from third-party logs are outside MEMORI's control.
+Dual-reviewed P0-2-C2 makes a strictly validated durable memory tombstone immediately
+authoritative for current daemon search, preview, handoff selection, projection
+rebuild, and official MCP reads. Physical canonical/projection cleanup is resumable,
+and a truthful owner result reports pending cleanup. Export/import, cache, vector/FTS,
+and backup deletion propagation is not claimed because those production surfaces
+are not implemented. Record, handoff, deletion, and rebuild publication
+serialization is in-process only; multiple daemons are not a supported
+concurrent-writer configuration. Physical flash erasure,
+user-managed copies, and deletion from third-party logs are outside MEMORI's control.

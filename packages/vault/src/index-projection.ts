@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import { TextDecoder } from "node:util";
 import {
   MAX_MEMORY_RECORD_BYTES,
@@ -34,6 +35,148 @@ function isUnlinkedDirectory(directory: string): boolean {
     return stats.isDirectory() && !stats.isSymbolicLink();
   } catch {
     return false;
+  }
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (error === null || typeof error !== "object" || !("code" in error))
+    return undefined;
+  return typeof error.code === "string" ? error.code : undefined;
+}
+
+function sameInode(left: fs.Stats, right: fs.Stats): boolean {
+  return left.dev === right.dev && left.ino === right.ino;
+}
+
+function openIndexDirectory(directory: string): {
+  descriptor: number;
+  stats: fs.Stats;
+} {
+  try {
+    fs.mkdirSync(directory, { mode: 0o700 });
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") throw error;
+  }
+  const noFollow = fs.constants.O_NOFOLLOW;
+  if (typeof noFollow !== "number" || noFollow === 0)
+    throw new Error("index projection requires no-follow support");
+  const before = fs.lstatSync(directory);
+  if (before.isSymbolicLink() || !before.isDirectory())
+    throw new Error("index projection directory is invalid");
+  const descriptor = fs.openSync(
+    directory,
+    fs.constants.O_RDONLY | noFollow | (fs.constants.O_DIRECTORY ?? 0),
+  );
+  try {
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isDirectory() || !sameInode(before, opened))
+      throw new Error("index projection directory changed");
+    return { descriptor, stats: opened };
+  } catch (error) {
+    fs.closeSync(descriptor);
+    throw error;
+  }
+}
+
+function assertIndexDirectory(directory: string, expected: fs.Stats): void {
+  const current = fs.lstatSync(directory);
+  if (
+    current.isSymbolicLink() ||
+    !current.isDirectory() ||
+    !sameInode(current, expected)
+  )
+    throw new Error("index projection directory changed");
+}
+
+function writeAll(descriptor: number, bytes: Buffer): void {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const written = fs.writeSync(
+      descriptor,
+      bytes,
+      offset,
+      bytes.length - offset,
+      offset,
+    );
+    if (written <= 0) throw new Error("index projection write failed");
+    offset += written;
+  }
+}
+
+function cleanupProjectionTemp(tempPath: string, expected?: fs.Stats): void {
+  if (expected === undefined) return;
+  try {
+    const current = fs.lstatSync(tempPath);
+    if (
+      !current.isSymbolicLink() &&
+      current.isFile() &&
+      sameInode(current, expected)
+    )
+      fs.unlinkSync(tempPath);
+  } catch {
+    // Exact best-effort cleanup; never follow or remove a replacement.
+  }
+}
+
+function writeProjectionFile(
+  directory: string,
+  entries: ProjectionEntry[],
+): void {
+  const openedDirectory = openIndexDirectory(directory);
+  const target = path.join(directory, "projection.json");
+  const temp = path.join(
+    directory,
+    `.projection.${process.pid}.${randomUUID()}.tmp`,
+  );
+  let descriptor: number | undefined;
+  let tempStats: fs.Stats | undefined;
+  try {
+    assertIndexDirectory(directory, openedDirectory.stats);
+    descriptor = fs.openSync(
+      temp,
+      fs.constants.O_WRONLY |
+        fs.constants.O_CREAT |
+        fs.constants.O_EXCL |
+        fs.constants.O_NOFOLLOW,
+      0o600,
+    );
+    tempStats = fs.fstatSync(descriptor);
+    if (!tempStats.isFile())
+      throw new Error("index projection temporary file is invalid");
+    if (process.platform !== "win32") fs.fchmodSync(descriptor, 0o600);
+    const bytes = Buffer.from(JSON.stringify(entries), "utf8");
+    assertIndexDirectory(directory, openedDirectory.stats);
+    writeAll(descriptor, bytes);
+    const final = fs.fstatSync(descriptor);
+    if (!sameInode(final, tempStats) || final.size !== bytes.length)
+      throw new Error("index projection write changed");
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    assertIndexDirectory(directory, openedDirectory.stats);
+    const currentTemp = fs.lstatSync(temp);
+    if (
+      currentTemp.isSymbolicLink() ||
+      !currentTemp.isFile() ||
+      !sameInode(currentTemp, tempStats)
+    )
+      throw new Error("index projection temporary file changed");
+    // rename replaces a destination symlink directory entry; it never opens or
+    // writes through that link to its target.
+    fs.renameSync(temp, target);
+    tempStats = undefined;
+    assertIndexDirectory(directory, openedDirectory.stats);
+    fs.fsyncSync(openedDirectory.descriptor);
+  } finally {
+    if (descriptor !== undefined) {
+      try {
+        fs.closeSync(descriptor);
+      } catch {
+        // Already closed on an exceptional platform path.
+      }
+    }
+    cleanupProjectionTemp(temp, tempStats);
+    fs.closeSync(openedDirectory.descriptor);
   }
 }
 
@@ -107,7 +250,7 @@ export function recordBody(rec: MemoryRecordV1): string {
   return JSON.stringify(rec, null, 2);
 }
 export function parseRecordBody(blob: string): MemoryRecordV1 {
-  const value: unknown = JSON.parse(blob.trim());
+  const value: unknown = JSON.parse(rawAfterFrontmatter(blob));
   validateMemoryRecord(value);
   verifyMemoryRecordHash(value);
   return value;
@@ -123,7 +266,6 @@ export function rebuildIndex(
   tombstones: { targetId: string; kind: string }[],
 ): ProjectionEntry[] {
   const dirs = vaultPaths(root);
-  fs.mkdirSync(dirs.index, { recursive: true });
   const tomb = new Set(
     tombstones.filter((t) => t.kind === "memory").map((t) => t.targetId),
   );
@@ -138,10 +280,7 @@ export function rebuildIndex(
     );
     validateVaultManifest(manifest);
   } catch {
-    fs.writeFileSync(
-      path.join(dirs.index, "projection.json"),
-      JSON.stringify(entries),
-    );
+    writeProjectionFile(dirs.index, entries);
     return entries;
   }
   const expectedVaultId = manifest.vaultId;
@@ -162,49 +301,119 @@ export function rebuildIndex(
       });
     }
   }
-  fs.writeFileSync(
-    path.join(dirs.index, "projection.json"),
-    JSON.stringify(entries),
-  );
+  writeProjectionFile(dirs.index, entries);
   return entries;
 }
 
+export interface MemoryDeletionCleanupResult {
+  removedCanonical: boolean;
+  indexPurged: boolean;
+  cleanupPending: boolean;
+}
+
+function isSafeMemoryId(value: string): boolean {
+  if (
+    value.length === 0 ||
+    value.length > 128 ||
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(value)
+  )
+    return false;
+  const lower = value.toLowerCase();
+  if (
+    [
+      "con",
+      "prn",
+      "aux",
+      "nul",
+      "clock$",
+      "owner",
+      "root",
+      "admin",
+      "administrator",
+      "system",
+    ].includes(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower)
+  )
+    return false;
+  return (
+    !lower.startsWith("tmp") &&
+    !lower.startsWith("temp") &&
+    !lower.endsWith("tmp") &&
+    !lower.endsWith("temp")
+  );
+}
+
+function sameEntry(left: fs.Stats, right: fs.Stats): boolean {
+  return (
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.size === right.size &&
+    left.mtimeMs === right.mtimeMs
+  );
+}
+
+function removeCanonicalRecord(
+  canonicalPath: string,
+  memoryId: string,
+): { removed: boolean; pending: boolean } {
+  let before: fs.Stats;
+  try {
+    before = fs.lstatSync(canonicalPath);
+  } catch (error) {
+    if (
+      error !== null &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT"
+    )
+      return { removed: false, pending: false };
+    return { removed: false, pending: true };
+  }
+  if (before.isSymbolicLink() || !before.isFile())
+    return { removed: false, pending: true };
+
+  try {
+    const record = parseRecordBody(
+      readBoundedFile(canonicalPath, MAX_MEMORY_RECORD_BYTES),
+    );
+    if (record.id !== memoryId) return { removed: false, pending: true };
+    const final = fs.lstatSync(canonicalPath);
+    if (final.isSymbolicLink() || !final.isFile() || !sameEntry(before, final))
+      return { removed: false, pending: true };
+    // unlink removes the exact directory entry and never follows a final
+    // symbolic link. The identity checks above reject observed replacements.
+    fs.unlinkSync(canonicalPath);
+    return { removed: true, pending: false };
+  } catch {
+    return { removed: false, pending: true };
+  }
+}
+
 /**
- * Deletion propagation (spec §9/§17): remove from canonical active records,
- * index projection, cache, and handoff snapshots; emit a tombstone FIRST.
+ * Post-tombstone physical cleanup. The caller must supply the complete durable
+ * tombstone set; this function never creates logical deletion evidence itself.
  */
 export async function deleteMemory(
   root: string,
   memoryId: string,
-  reason: string,
-  tombstoneSink: (t: {
-    targetId: string;
-    contentHashAtDelete?: string;
-  }) => void,
-): Promise<{
-  removedCanonical: boolean;
-  tombstoned: boolean;
-  indexPurged: boolean;
-}> {
+  tombstones: { targetId: string; kind: string }[],
+): Promise<MemoryDeletionCleanupResult> {
+  if (!isSafeMemoryId(memoryId)) throw new Error("invalid memory identifier");
   const dirs = vaultPaths(root);
-  let removedCanonical = false;
-  let tombstoned = false;
-
-  // 1. Tombstone first so a subsequent rebuild cannot resurrect the record.
-  tombstoneSink({ targetId: memoryId });
-  tombstoned = true;
-
-  // 2. Remove or tombstone the canonical file.
-  const cf = path.join(dirs.memories, `${memoryId}.md`);
-  if (fs.existsSync(cf)) {
-    parseRecordBody(fs.readFileSync(cf, "utf8"));
-    fs.unlinkSync(cf);
-    removedCanonical = true;
-    // move any prior version history to quarantine, not delete, for auditability
+  const canonical = removeCanonicalRecord(
+    path.join(dirs.memories, `${memoryId}.md`),
+    memoryId,
+  );
+  let indexPurged = false;
+  try {
+    const entries = rebuildIndex(root, tombstones);
+    indexPurged = !entries.some((entry) => entry.id === memoryId);
+  } catch {
+    indexPurged = false;
   }
-  // 3. Purge index projection.
-  rebuildIndex(root, [{ targetId: memoryId, kind: "memory" }]);
-  const indexPurged = true;
-  void reason;
-  return { removedCanonical, tombstoned, indexPurged };
+  return {
+    removedCanonical: canonical.removed,
+    indexPurged,
+    cleanupPending: canonical.pending || !indexPurged,
+  };
 }

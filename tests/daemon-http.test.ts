@@ -18,6 +18,7 @@ import {
   type DaemonServer,
 } from "@memori/daemon";
 import { MAX_MEMORY_RECORD_BYTES } from "@memori/schema";
+import { tombstoneLog } from "@memori/audit";
 import { vaultPaths } from "@memori/vault";
 import { makeMemory, isoNow } from "./helpers.ts";
 
@@ -989,6 +990,170 @@ describe(
             );
             assert.eq(result.status, 400, pathname);
           }
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "returns truthful owner deletion state and keeps deleted content out of live reads",
+      async () => {
+        const f = await fixture();
+        try {
+          const marker = "http owner deletion marker";
+          const record = makeMemory({
+            vaultId: "vault_local",
+            canonicalText: marker,
+            sharing: {
+              defaultDecision: "allow",
+              allowedAssistantIds: ["assistant_http"],
+              deniedAssistantIds: [],
+              allowedPurposes: ["review"],
+              deniedPurposes: [],
+              allowedProjectIds: [],
+            },
+          });
+          await f.authority.createDurableRecord(record);
+          await f.authority.rebuild();
+          const before = await request(
+            f.daemon,
+            "POST",
+            "/v1/search",
+            auth(f.assistantToken),
+            JSON.stringify({ query: marker, purpose: "review" }),
+          );
+          assert.eq(before.status, 200);
+          assert.ok(before.body.toString("utf8").includes(marker));
+
+          const assistantDelete = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/delete",
+            auth(f.assistantToken),
+            JSON.stringify({
+              memoryId: record.id,
+              reason: "assistant cannot delete",
+            }),
+          );
+          assert.eq(assistantDelete.status, 403);
+
+          const deleted = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/delete",
+            auth(f.ownerToken),
+            JSON.stringify({
+              memoryId: record.id,
+              reason: "owner requested deletion",
+            }),
+          );
+          assert.eq(deleted.status, 200);
+          assert.eq(jsonBody(deleted), {
+            tombstoned: true,
+            alreadyTombstoned: false,
+            removedCanonical: true,
+            indexPurged: true,
+            cleanupPending: false,
+          });
+
+          const statusBeforeRejectedWrites = f.authority.status();
+          const manifestBeforeRejectedWrites = fs.readFileSync(
+            path.join(f.root, "manifest.json"),
+            "utf8",
+          );
+          const eventsPath = path.join(f.root, "audit", "events.jsonl");
+          const eventsBeforeRejectedWrites = fs.readFileSync(
+            eventsPath,
+            "utf8",
+          );
+          const rejectedRecord = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/record",
+            auth(f.ownerToken),
+            JSON.stringify(record),
+          );
+          assert.eq(rejectedRecord.status, 409);
+          const rejectedTopHandoff = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/handoff",
+            auth(f.ownerToken),
+            JSON.stringify(handoffBody("handoff_http_zombie_top", [record.id])),
+          );
+          assert.eq(rejectedTopHandoff.status, 409);
+          const nestedHandoff = handoffBody("handoff_http_zombie_nested");
+          nestedHandoff.decisions = [
+            {
+              decision: "must remain rejected",
+              memoryIds: [record.id],
+            },
+          ];
+          const rejectedNestedHandoff = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/handoff",
+            auth(f.ownerToken),
+            JSON.stringify(nestedHandoff),
+          );
+          assert.eq(rejectedNestedHandoff.status, 409);
+          for (const response of [
+            rejectedRecord,
+            rejectedTopHandoff,
+            rejectedNestedHandoff,
+          ]) {
+            assert.ok(!response.body.toString("utf8").includes(record.id));
+          }
+          assert.eq(f.authority.status(), statusBeforeRejectedWrites);
+          assert.eq(
+            fs.readFileSync(path.join(f.root, "manifest.json"), "utf8"),
+            manifestBeforeRejectedWrites,
+          );
+          assert.eq(
+            fs.readFileSync(eventsPath, "utf8"),
+            eventsBeforeRejectedWrites,
+          );
+
+          for (const pathname of ["/v1/search", "/v1/preview"]) {
+            const response = await request(
+              f.daemon,
+              "POST",
+              pathname,
+              auth(f.assistantToken),
+              JSON.stringify({ query: marker, purpose: "review" }),
+            );
+            assert.eq(response.status, 200);
+            const visible = response.body.toString("utf8");
+            assert.ok(!visible.includes(marker));
+            assert.ok(!visible.includes(record.id));
+          }
+
+          const retried = await request(
+            f.daemon,
+            "POST",
+            "/v1/admin/delete",
+            auth(f.ownerToken),
+            JSON.stringify({
+              memoryId: record.id,
+              reason: "owner retry",
+            }),
+          );
+          assert.eq(retried.status, 200);
+          assert.eq(jsonBody(retried), {
+            tombstoned: false,
+            alreadyTombstoned: true,
+            removedCanonical: false,
+            indexPurged: true,
+            cleanupPending: false,
+          });
+          assert.eq(
+            (await tombstoneLog(f.root).readAll()).filter(
+              (entry) => entry.targetId === record.id,
+            ).length,
+            1,
+          );
         } finally {
           await f.close();
         }

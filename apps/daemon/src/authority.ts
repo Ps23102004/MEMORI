@@ -72,6 +72,65 @@ import { loadHandoffCapsules } from "./handoff-files.ts";
 import { selectHandoff } from "./handoff-selection.ts";
 
 const OWNER_POLICY_ID = "__owner__";
+
+function isSafeMemoryId(value: string): boolean {
+  if (
+    value.length === 0 ||
+    value.length > 128 ||
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(value)
+  )
+    return false;
+  const lower = value.toLowerCase();
+  if (
+    [
+      "con",
+      "prn",
+      "aux",
+      "nul",
+      "clock$",
+      "owner",
+      "root",
+      "admin",
+      "administrator",
+      "system",
+    ].includes(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower)
+  )
+    return false;
+  return (
+    !lower.startsWith("tmp") &&
+    !lower.startsWith("temp") &&
+    !lower.endsWith("tmp") &&
+    !lower.endsWith("temp")
+  );
+}
+
+function hasUnpairedSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function handoffReferencesTombstone(
+  capsule: Pick<HandoffCapsuleV1, "memoryIds" | "decisions">,
+  tombstonedMemoryIds: ReadonlySet<string>,
+): boolean {
+  return (
+    capsule.memoryIds.some((id) => tombstonedMemoryIds.has(id)) ||
+    capsule.decisions.some((decision) =>
+      decision.memoryIds.some((id) => tombstonedMemoryIds.has(id)),
+    )
+  );
+}
+
 function isUnlinkedDirectory(directory: string): boolean {
   try {
     const stats = fs.lstatSync(directory);
@@ -147,12 +206,6 @@ function parseVersion(ref: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-function countLines(file: string): number {
-  if (!fs.existsSync(file)) return 0;
-  const raw = fs.readFileSync(file, "utf8");
-  return raw.split("\n").filter((l) => l.trim().length > 0).length;
-}
-
 function tokenize(text: string): string[] {
   return text
     .toLowerCase()
@@ -192,6 +245,14 @@ export interface AuthorityOptions {
   now?: () => string;
 }
 
+export interface DeleteMemoryResult {
+  tombstoned: boolean;
+  alreadyTombstoned: boolean;
+  removedCanonical: boolean;
+  indexPurged: boolean;
+  cleanupPending: boolean;
+}
+
 /**
  * The single memory authority: storage + firewall + audit. Every read path
  * funnels through the deterministic policy engine and writes an audit receipt.
@@ -205,6 +266,7 @@ export class Authority {
   manifest: VaultManifest;
   private clock: () => string;
   private createIfMissing: boolean;
+  private memoryMutationTail: Promise<void> = Promise.resolve();
 
   constructor(opts: AuthorityOptions) {
     this.root = path.resolve(opts.root);
@@ -297,7 +359,15 @@ export class Authority {
       }
     }
     const policies = this.readPolicies();
-    const handoffs = loadHandoffCapsules(this.root);
+    const tombstones = (await tombstoneLog(this.root).readAll()).slice();
+    const tombstonedMemoryIds = new Set(
+      tombstones
+        .filter((tombstone) => tombstone.kind === "memory")
+        .map((tombstone) => tombstone.targetId),
+    );
+    const handoffs = loadHandoffCapsules(this.root).filter(
+      (capsule) => !handoffReferencesTombstone(capsule, tombstonedMemoryIds),
+    );
     const proposals: MemoryProposalV1[] = [];
     if (fs.existsSync(dirs.proposals)) {
       for (const f of fs.readdirSync(dirs.proposals)) {
@@ -313,7 +383,6 @@ export class Authority {
         }
       }
     }
-    const tombstones = (await tombstoneLog(this.root).readAll()).slice();
     const receipts = (await receiptLog(this.root).readAll()).slice();
     this.manifest = readVault(this.root) ?? this.manifest;
     return {
@@ -342,11 +411,50 @@ export class Authority {
     );
   }
 
+  private serializeMemoryMutation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.memoryMutationTail.then(operation);
+    this.memoryMutationTail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  private async strictTombstones(): Promise<Tombstone[]> {
+    return (await tombstoneLog(this.root).readAll()).slice();
+  }
+
+  private assertRecordNotTombstoned(
+    memoryId: string,
+    tombstones: readonly Tombstone[],
+  ): void {
+    if (
+      tombstones.some(
+        (tombstone) =>
+          tombstone.kind === "memory" && tombstone.targetId === memoryId,
+      )
+    )
+      throw new AuthorityError("conflict", "memory is deleted");
+  }
+
+  private assertHandoffReferencesActive(
+    capsule: Pick<HandoffCapsuleV1, "memoryIds" | "decisions">,
+    tombstones: readonly Tombstone[],
+  ): void {
+    const tombstonedMemoryIds = new Set(
+      tombstones
+        .filter((tombstone) => tombstone.kind === "memory")
+        .map((tombstone) => tombstone.targetId),
+    );
+    if (handoffReferencesTombstone(capsule, tombstonedMemoryIds))
+      throw new AuthorityError("conflict", "handoff reference is deleted");
+  }
+
   private async appendTombstone(
     targetId: string,
     reason: string,
     contentHashAtDelete?: string,
-  ): Promise<void> {
+  ): Promise<Tombstone> {
     const t: Tombstone = {
       schemaVersion: 1,
       id: newId("tomb"),
@@ -358,6 +466,23 @@ export class Authority {
     if (contentHashAtDelete !== undefined)
       t.contentHashAtDelete = contentHashAtDelete;
     await tombstoneLog(this.root).append(t);
+    return t;
+  }
+
+  private canonicalHashForDeletion(memoryId: string): string | undefined {
+    const file = path.join(vaultPaths(this.root).memories, `${memoryId}.md`);
+    try {
+      const record: unknown = JSON.parse(
+        bodyOf(readBoundedRegularUtf8(file, MAX_MEMORY_RECORD_BYTES)),
+      );
+      validateMemoryRecord(record);
+      verifyMemoryRecordHash(record);
+      if (record.id !== memoryId || record.vaultId !== this.vaultId)
+        return undefined;
+      return record.contentHash;
+    } catch {
+      return undefined;
+    }
   }
 
   private quarantine(src: string, reason: string): void {
@@ -970,6 +1095,14 @@ export class Authority {
   async createDurableRecord(
     rec: MemoryRecordV1,
   ): Promise<{ id: string; version: number; contentHash: string }> {
+    return this.serializeMemoryMutation(() =>
+      this.performCreateDurableRecord(rec),
+    );
+  }
+
+  private async performCreateDurableRecord(
+    rec: MemoryRecordV1,
+  ): Promise<{ id: string; version: number; contentHash: string }> {
     try {
       validateMemoryRecord(rec);
       if (rec.vaultId !== this.vaultId)
@@ -977,6 +1110,7 @@ export class Authority {
     } catch {
       throw new AuthorityError("invalid_request", "record is invalid");
     }
+    this.assertRecordNotTombstoned(rec.id, await this.strictTombstones());
     const dirs = vaultPaths(this.root);
     const target = path.join(dirs.memories, `${rec.id}.md`);
     let prior: MemoryRecordV1 | null = null;
@@ -1035,15 +1169,100 @@ export class Authority {
     };
   }
 
-  async deleteMemory(memoryId: string, reason: string): Promise<void> {
-    await this.appendTombstone(memoryId, reason);
-    await deleteMemory(this.root, memoryId, reason, (t) => {
-      // Tombstone was persisted first; this sink is a no-op guard.
-      void t;
-    });
-    this.manifest = readVault(this.root) ?? this.manifest;
-    this.manifest.indexRevision += 1;
-    await this.persistManifest();
+  async deleteMemory(
+    memoryId: string,
+    reason: string,
+  ): Promise<DeleteMemoryResult> {
+    return this.serializeMemoryMutation(() =>
+      this.performDeleteMemory(memoryId, reason),
+    );
+  }
+
+  private async performDeleteMemory(
+    memoryId: string,
+    reason: string,
+  ): Promise<DeleteMemoryResult> {
+    if (
+      !isSafeMemoryId(memoryId) ||
+      typeof reason !== "string" ||
+      reason.length === 0 ||
+      reason.includes("\0") ||
+      hasUnpairedSurrogate(reason) ||
+      Buffer.byteLength(reason, "utf8") > 8000
+    )
+      throw new AuthorityError("invalid_request", "deletion is invalid");
+
+    const log = tombstoneLog(this.root);
+    const persistedTombstones = (await log.readAll()).slice();
+    const prior = persistedTombstones.find(
+      (tombstone) =>
+        tombstone.kind === "memory" && tombstone.targetId === memoryId,
+    );
+    let created: Tombstone | undefined;
+    if (prior === undefined) {
+      created = await this.appendTombstone(
+        memoryId,
+        reason,
+        this.canonicalHashForDeletion(memoryId),
+      );
+    }
+    const completeTombstones =
+      created === undefined
+        ? persistedTombstones
+        : [...persistedTombstones, created];
+
+    let removedCanonical = false;
+    let indexPurged = false;
+    let cleanupPending = true;
+    try {
+      const cleanup = await deleteMemory(
+        this.root,
+        memoryId,
+        completeTombstones,
+      );
+      removedCanonical = cleanup.removedCanonical;
+      indexPurged = cleanup.indexPurged;
+      cleanupPending = cleanup.cleanupPending;
+    } catch {
+      cleanupPending = true;
+    }
+
+    try {
+      const persistedManifest = readVault(this.root);
+      if (persistedManifest === null)
+        throw new Error("vault manifest unavailable");
+      const nextManifest: VaultManifest = {
+        ...persistedManifest,
+        indexRevision: persistedManifest.indexRevision + 1,
+        updatedAt: this.clock(),
+      };
+      await atomicWrite(
+        path.join(this.root, "manifest.json"),
+        JSON.stringify(nextManifest, null, 2),
+      );
+      this.manifest = nextManifest;
+    } catch {
+      cleanupPending = true;
+    }
+
+    const result: DeleteMemoryResult = {
+      tombstoned: created !== undefined,
+      alreadyTombstoned: prior !== undefined,
+      removedCanonical,
+      indexPurged,
+      cleanupPending,
+    };
+    try {
+      await eventLog(this.root).append({
+        event: "delete_memory",
+        at: this.clock(),
+        memoryId,
+        ...result,
+      });
+    } catch {
+      // The durable tombstone remains the authoritative deletion audit row.
+    }
+    return result;
   }
 
   // ---- owner-only admin ---------------------------------------------------
@@ -1141,6 +1360,12 @@ export class Authority {
   async createHandoff(
     input: Omit<HandoffCapsuleV1, "contentHash">,
   ): Promise<HandoffCapsuleV1> {
+    return this.serializeMemoryMutation(() => this.performCreateHandoff(input));
+  }
+
+  private async performCreateHandoff(
+    input: Omit<HandoffCapsuleV1, "contentHash">,
+  ): Promise<HandoffCapsuleV1> {
     let base: Omit<HandoffCapsuleV1, "contentHash">;
     try {
       base = validateHandoffCapsulePayload({
@@ -1156,6 +1381,7 @@ export class Authority {
       ...base,
       contentHash: capsuleContentHash(base),
     };
+    this.assertHandoffReferencesActive(cap, await this.strictTombstones());
     const dirs = vaultPaths(this.root);
     await atomicWrite(
       path.join(dirs.handoffs, `${cap.id}.json`),
@@ -1191,9 +1417,9 @@ export class Authority {
         records: count(dirs.memories, ".md"),
         policies: count(dirs.assistants, ".json"),
         handoffs: count(dirs.handoffs, ".json"),
-        tombstones: countLines(path.join(dirs.audit, "tombstones.jsonl")),
+        tombstones: tombstoneLog(this.root).count(),
         proposals: count(dirs.proposals, ".json"),
-        receipts: countLines(path.join(dirs.audit, "receipts.jsonl")),
+        receipts: receiptLog(this.root).count(),
       },
       provider: { id: noneProvider.id, ok: true },
       loopback: true,
@@ -1305,6 +1531,13 @@ export class Authority {
   }
 
   async rebuild(): Promise<{ indexRevision: number; entries: number }> {
+    return this.serializeMemoryMutation(() => this.performRebuild());
+  }
+
+  private async performRebuild(): Promise<{
+    indexRevision: number;
+    entries: number;
+  }> {
     const s = await this.snapshot();
     const entries = rebuildIndex(this.root, s.tombstones);
     this.manifest = readVault(this.root) ?? this.manifest;
