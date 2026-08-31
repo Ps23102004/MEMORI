@@ -1,10 +1,13 @@
 # MEMORI — Portable Memory Status
 
-## P0-3B-C2 implemented / dual independent review PASS
+## P0-3C0-C2 implemented / dual independent review PASS
 
 P0-3A-C1 remains the reviewed canonical in-memory object contract
-`memori-portable/0.2`. P0-3B-C2 adds and integrity-hardens one deterministic internal regular-file
-container; it is not an archive and is not official Portable Memory conformance.
+`memori-portable/0.2`. P0-3B-C2 adds and integrity-hardens one deterministic
+internal regular-file container. P0-3C0-C2 adds and hardens the owner-only strict
+vault-state, review-plan, and external export foundation plus import preview. It does not
+implement transactional import or recovery, is not an archive, and is not
+official Portable Memory conformance.
 
 ### Object authority
 
@@ -58,6 +61,48 @@ container; it is not an archive and is not official Portable Memory conformance.
 - Errors use fixed codes/messages and do not include a path, OS error, content,
   token, or credential.
 
+### P0-3C0-C2 vault planning and export foundation
+
+- A strict read-only daemon loader uses bounded no-follow descriptor reads,
+  fatal UTF-8, stable root/directory/file identity, the exact manifest validator,
+  every canonical record including non-active records, and the complete strict
+  tombstone rows. Malformed, linked, nonregular, or changed state fails with a
+  fixed error and is never quarantined or repaired by preview. Both canonical
+  `memories/` and `audit/` directories are required; only the tombstone file may
+  be absent. Optional tombstone-file absence is accepted only after the exact
+  opened audit directory is revalidated around a repeated missing-leaf check;
+  disappearance after a prior leaf observation fails closed. A running 64 MiB raw UTF-8 budget covers the manifest, record files,
+  and tombstone log before later entries are considered.
+- Owner-only Authority methods provide export preview, reviewed export commit,
+  and import preview. They share the existing in-process memory-mutation queue;
+  no HTTP, wire, API-client, CLI, MCP, or web route exists.
+- The three Authority inputs require exact enumerable own data fields before any
+  property value is read. Inherited, accessor, symbol, non-enumerable, missing,
+  and unknown fields fail with fixed errors without invoking getters.
+- Plans are deterministic, fresh, deeply frozen copies. Their `planHash` covers
+  every other returned plan field, including the review bundle. External
+  location authority binds the real directory path, directory device/inode, and
+  leaf name and is rechecked around use. Exact vault state includes raw
+  tombstone-log order plus the sorted first-row authority set.
+- The per-Authority issued-plan cache retains authority metadata and required
+  normalized owner-supplied export extension data. That reviewed extension may
+  contain arbitrary owner strings, including path-like strings. The cache does
+  not internally add source/destination paths and does not retain a review or
+  full memory bundle. It evicts oldest entries at either 16 plans or 2 MiB of
+  canonical logical bytes.
+- Export commit requires exact repeated plan/source/destination hashes and an
+  explicit owner `secretReviewApproved: true`, revalidates the vault and absent
+  destination under serialization, and consumes the issued plan only after the
+  reviewed exclusive `.mem` publication succeeds. Export includes only active,
+  non-tombstoned records and memory tombstones; it does not mutate the vault.
+- Import preview is same-vault only and computes tombstone-first, stable
+  record-version actions without modifying or staging anything. Conflicts cover
+  equal-version hash ambiguity, sensitivity downgrade, local non-active ID
+  collision, cross-key tombstone ID collision, and the 512-action ceiling.
+- Secret review is an explicit owner confirmation of the returned review bundle.
+  It is not automatic scanning and is not evidence that canonical text is
+  secret-free.
+
 ## Explicitly not implemented or claimed
 
 - No ZIP/TAR/archive, extraction, compression, streaming parser, multiple-entry
@@ -70,11 +115,13 @@ container; it is not an archive and is not official Portable Memory conformance.
   can mutate or replace the target after the last verification or immediately
   after return. MEMORI is not an OS sandbox; every later read revalidates the
   container and rejects changed or invalid bytes.
-- No transactional vault mutation/import, cross-vault identity rewrite/remap,
-  daemon/CLI integration, rollback workflow, or backup/restore exists.
-- Memory-record secret detection/review is not implemented. User-authored
-  canonical memory text is not claimed secret-free; a later export review gate
-  remains required.
+- No transactional vault import commit, staging journal, crash recovery,
+  rollback/roll-forward workflow, or cross-vault identity rewrite/remap exists.
+- No public HTTP/wire/API-client/CLI/MCP/web portable route exists. P0-3C0-C2 is an
+  Authority-only seam.
+- Automatic memory-record secret detection is not implemented. User-authored
+  canonical memory text is not claimed secret-free; the current export gate is
+  explicit owner confirmation only.
 - Authentication credentials, policies, token paths, logs, and audit journals
   are outside the file schema and are never container sections.
 - Encryption/key management are not implemented; `plaintext` is the only object

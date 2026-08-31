@@ -63,6 +63,9 @@ importers:
       '@memori/policy':
         specifier: workspace:*
         version: link:../../packages/policy
+      '@memori/portable-memory':
+        specifier: workspace:*
+        version: link:../../packages/portable-memory
       '@memori/retrieval':
         specifier: workspace:*
         version: link:../../packages/retrieval

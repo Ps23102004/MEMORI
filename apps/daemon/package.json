@@ -33,6 +33,7 @@
     "@memori/brand": "workspace:*",
     "@memori/inference": "workspace:*",
     "@memori/schema": "workspace:*",
+    "@memori/portable-memory": "workspace:*",
     "zod": "^4.4.3"
   }
 }

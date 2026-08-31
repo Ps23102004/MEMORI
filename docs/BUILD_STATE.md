@@ -11,8 +11,10 @@ implements the next bounded deletion-propagation correction and also has
 **DUAL INDEPENDENT C2 REVIEW PASS**. `P0-3A-C1` now implements the bounded canonical
 portable-memory `0.2` object contract and has **DUAL INDEPENDENT C1 REVIEW PASS**.
 `P0-3B-C2` implements the bounded internal regular-file container corrections and
-has **DUAL INDEPENDENT C2 REVIEW PASS**. It does not complete transactional import,
-backup/restore, durable indexing, Review Inbox, or web work.
+has **DUAL INDEPENDENT C2 REVIEW PASS**. `P0-3C0-C2` implements the strict owner-only
+vault-state/export-plan/export-commit and import-preview foundation and has
+**DUAL INDEPENDENT C2 REVIEW PASS**. It does not complete transactional import,
+recovery, backup/restore, durable indexing, Review Inbox, or web work.
 
 ## Current revision and working tree
 
@@ -20,8 +22,41 @@ backup/restore, durable indexing, Review Inbox, or web work.
 - P0-2 base checkpoint: `aef244b`
 - P0-3A base checkpoint: `cea851b`
 - P0-3B base checkpoint: `f2e64dc`
-- This document records P0-3B-C2 after dual independent review PASS.
+- This document records P0-3C0-C2 dual independent review PASS.
   Generated `dist` artifacts remain ignored.
+
+## P0-3C0-C2 implemented / dual independent review PASS
+
+- The daemon has one strict read-only portable vault-state loader. It validates
+  the manifest, every canonical record including non-active records, and the
+  complete strict tombstone rows through bounded fatal-UTF8 no-follow reads with
+  stable root/directory/file identities. Preview never quarantines or repairs.
+  Canonical `memories/` and `audit/` directories are mandatory, the manifest,
+  records, and tombstone log share a running 64 MiB raw-byte budget, and raw
+  tombstone row order plus sorted first-row authority are integrity-bound.
+  Missing tombstone-file authority is accepted only after repeated leaf absence
+  and exact opened-audit-directory revalidation; leaf disappearance fails closed.
+- Owner-only Authority methods implement export preview, approval-bound external
+  export commit, and import preview under the existing in-process memory mutation
+  queue. Exact own-data input validation rejects inherited/accessor/symbol/
+  non-enumerable/unknown forms before property reads. Issued-plan authority binds
+  exact source/destination/output, a realpath/device/inode/leaf location, and the
+  complete returned review bundle hash; export plans are consumed only after success.
+- The issued-plan cache retains bounded authority metadata and normalized
+  owner-supplied export extension data. That reviewed extension can contain
+  arbitrary owner strings, including path-like strings. The cache does not
+  internally add source/destination paths or retain review/full memory bundles;
+  it evicts oldest entries at 16 plans or 2 MiB canonical logical bytes.
+- Export includes active non-tombstoned records and memory tombstones only,
+  returns the exact review bundle, requires explicit owner secret-review
+  confirmation, revalidates before publication, and leaves the vault byte-for-byte
+  unchanged. Confirmation is not secret scanning or a secret-free claim.
+- Same-vault import preview computes deterministic tombstone-first create/update/
+  delete/tombstone actions, retains lower versions, deduplicates equal hash/version,
+  and reports bounded conflicts for equal-version ambiguity, sensitivity downgrade,
+  non-active local collisions, cross-key tombstone IDs, and more than 512 actions.
+- There is deliberately no import commit, transaction staging/journal, recovery,
+  or public HTTP/wire/API-client/CLI/MCP/web portable route in P0-3C0-C2.
 
 ## P0-3B-C2 implemented / dual independent review PASS
 
@@ -218,32 +253,31 @@ backup/restore, durable indexing, Review Inbox, or web work.
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
 
-## Current P0-3B-C2 command evidence
+## Current P0-3C0-C2 command evidence
 
 - `pnpm typecheck` — **PASS**.
 - `pnpm lint` — exit 0; the narrow custom source-pattern scan remains **PARTIAL** rather than a general lint claim.
-- `pnpm format:check` — **PASS** over 122 explicitly selected files.
-- Test discovery — exactly 17 sorted test files under `tests/`.
-- `pnpm test:unit` — **PASS**, 87/87.
-- `pnpm test:integration` — **PASS**, 75/75.
-- `pnpm test:security` — **PASS**, 120/120; an isolated run left its exact
+- `pnpm format:check` — **PASS** over 124 explicitly selected files.
+- Test discovery — exactly 18 sorted test files under `tests/`.
+- `pnpm test:unit` — **PASS**, 102/102.
+- `pnpm test:integration` — **PASS**, 90/90.
+- `pnpm test:security` — **PASS**, 136/136; an isolated run left its exact
   temporary root empty.
-- `pnpm test` — **PASS**, 154/154 unique assertions.
-- Two fresh independent P0-3B-C2 reviews — **PASS** after one reproduced
-  documentation correction requiring a trusted, cooperatively controlled directory.
-- `pnpm verify` — **PASS**, including two consecutive deterministic builds and
-  the nonempty built daemon/CLI/official-MCP/handoff-worker E2E.
+- `pnpm test` — **PASS**, 170/170 unique assertions.
+- P0-3C0-C2 has two fresh independent PASS verdicts. `pnpm verify` and the built
+  daemon/CLI/official-MCP/handoff-worker E2E pass, and two consecutive builds
+  emitted identical artifact hashes.
 - `pnpm test:a11y` remains a truthful exit-1 failure at 0/0 because no web
   application or accessibility fixture exists.
 
-The built E2E was rerun for P0-3B-C2 and passed for the daemon, CLI, official MCP,
+The built E2E was rerun for P0-3C0-C2 and passed for the daemon, CLI, official MCP,
 and handoff worker. Its two consecutive builds emitted the same deterministic artifacts:
 
 - five sorted executable artifacts:
   - CLI `32,352` bytes — `c60a269966444661c6bb423ac65e3e5fe31049343a5135c3e675dcec883ca749`
   - handoff worker `19,461` bytes — `2b5088c5dfe13c1e49a7b024d7edaa3dde286897784a76f58fed97f8bcbdc0ff`
-  - daemon library `835,083` bytes — `4ebe863c5210bef006f69ced6e0882e082f220ac51e9d3c8bec826a0029deb16`
-  - daemon server `834,179` bytes — `f92666082b106970507a9a7d1e0ed1109058750ca067f985e7898fbca86cb3c8`
+  - daemon library `913,744` bytes — `f6b53dae9429e31e9efc0f69b853d1b113ac956fa55f09f0a0c148f703706829`
+  - daemon server `912,693` bytes — `2fdd5aecc12e0b233ca95e6fc3c4cde37648d6dfc6d7c8936f11c30b4711e4d8`
   - MCP `1,282,937` bytes — `a6c4e7063872cc66987d593955008b59b60109839a943eb6225a766daf3500ea`
 - The web accessibility gate remains truthfully empty/nonzero at 0/0.
 
@@ -260,15 +294,16 @@ and handoff worker. Its two consecutive builds emitted the same deterministic ar
   portable file operations require a trusted, cooperatively controlled directory.
 - No P0 claim of encrypted backup, physical flash erasure, third-party log deletion, or official Portable Memory conformance is supported.
 
-## Files changed in the current P0-3B-C2 tree
+## Files changed in the current P0-3C0-C2 tree
 
-P0-3B-C2 is limited to portable-memory source, one focused regular-file test, and
-directly relevant portable/truth-state documents.
+P0-3C0-C2 is limited to the daemon portable planner, Authority/types integration,
+one focused transaction-foundation test, directly relevant portable/truth-state
+documents, and the root-owned direct workspace dependency/lock update.
 
 ## Exact next implementation action
 
-Checkpoint P0-3B-C2, then implement the next bounded dependency: transactional
-portable import/export integration with tombstone-first non-resurrection and
-rollback evidence. Do not expand this slice into archive extraction,
+Implement transactional portable import commit/recovery with durable
+tombstone-first roll-forward evidence. Do not
+expand this slice into archive extraction,
 backup/restore, encryption, official conformance, durable FTS, Review Inbox, or
 web/accessibility work.

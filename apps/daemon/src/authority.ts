@@ -70,6 +70,24 @@ import {
 } from "./auth.ts";
 import { loadHandoffCapsules } from "./handoff-files.ts";
 import { selectHandoff } from "./handoff-selection.ts";
+import {
+  assertPortableApproval,
+  commitPortableExportFile,
+  issuePortablePlan,
+  immutablePortablePlan,
+  MAX_PORTABLE_PLAN_CACHE_BYTES,
+  preparePortableExport,
+  preparePortableImport,
+  validatePortableCommitInput,
+  validatePortableExportInput,
+  validatePortableFileInput,
+  verifyPreparedEquivalent,
+  type IssuedPortablePlan,
+  type PortableApproval,
+  type PortableExportResult,
+  type PortablePlan,
+  type PreparedPortablePlan,
+} from "./portable-transaction.ts";
 
 const OWNER_POLICY_ID = "__owner__";
 
@@ -253,6 +271,20 @@ export interface DeleteMemoryResult {
   cleanupPending: boolean;
 }
 
+export interface PortableFileInput {
+  directory: string;
+  filename: string;
+}
+
+export interface PortableExportInput extends PortableFileInput {
+  ext?: Record<string, unknown>;
+}
+
+export interface PortableCommitInput extends PortableApproval {
+  directory: string;
+  filename: string;
+}
+
 /**
  * The single memory authority: storage + firewall + audit. Every read path
  * funnels through the deterministic policy engine and writes an audit receipt.
@@ -267,6 +299,8 @@ export class Authority {
   private clock: () => string;
   private createIfMissing: boolean;
   private memoryMutationTail: Promise<void> = Promise.resolve();
+  private preparedPortablePlans = new Map<string, IssuedPortablePlan>();
+  private preparedPortablePlanBytes = 0;
 
   constructor(opts: AuthorityOptions) {
     this.root = path.resolve(opts.root);
@@ -418,6 +452,48 @@ export class Authority {
       () => undefined,
     );
     return result;
+  }
+
+  private cachePortablePlan(prepared: PreparedPortablePlan): PortablePlan {
+    const issued = issuePortablePlan(prepared);
+    const replaced = this.preparedPortablePlans.get(issued.authority.planHash);
+    if (replaced !== undefined) {
+      this.preparedPortablePlanBytes -= replaced.logicalBytes;
+      this.preparedPortablePlans.delete(issued.authority.planHash);
+    }
+    while (
+      this.preparedPortablePlans.size >= 16 ||
+      this.preparedPortablePlanBytes + issued.logicalBytes >
+        MAX_PORTABLE_PLAN_CACHE_BYTES
+    ) {
+      const oldest = this.preparedPortablePlans.keys().next().value as
+        string | undefined;
+      if (oldest === undefined) break;
+      const evicted = this.preparedPortablePlans.get(oldest);
+      if (evicted !== undefined)
+        this.preparedPortablePlanBytes -= evicted.logicalBytes;
+      this.preparedPortablePlans.delete(oldest);
+    }
+    this.preparedPortablePlans.set(issued.authority.planHash, issued);
+    this.preparedPortablePlanBytes += issued.logicalBytes;
+    return immutablePortablePlan(prepared.plan);
+  }
+
+  private deletePortablePlan(planHash: string): void {
+    const prepared = this.preparedPortablePlans.get(planHash);
+    if (prepared !== undefined)
+      this.preparedPortablePlanBytes -= prepared.logicalBytes;
+    this.preparedPortablePlans.delete(planHash);
+  }
+
+  private preparedPortablePlan(
+    operation: "export" | "import",
+    planHash: string,
+  ): IssuedPortablePlan {
+    const prepared = this.preparedPortablePlans.get(planHash);
+    if (prepared === undefined || prepared.authority.operation !== operation)
+      throw new AuthorityError("invalid_request", "portable plan is invalid");
+    return prepared;
   }
 
   private async strictTombstones(): Promise<Tombstone[]> {
@@ -1263,6 +1339,73 @@ export class Authority {
       // The durable tombstone remains the authoritative deletion audit row.
     }
     return result;
+  }
+
+  // ---- owner-only portable file seam -------------------------------------
+
+  async previewPortableExport(
+    caller: Caller,
+    input: PortableExportInput,
+  ): Promise<PortablePlan> {
+    this.assertOwner(caller);
+    const request = validatePortableExportInput(input);
+    return this.serializeMemoryMutation(async () => {
+      const prepared = await preparePortableExport({
+        root: this.root,
+        directory: request.directory,
+        filename: request.filename,
+        preparedAt: this.clock(),
+        ...(request.ext === undefined ? {} : { ext: request.ext }),
+      });
+      return this.cachePortablePlan(prepared);
+    });
+  }
+
+  async commitPortableExport(
+    caller: Caller,
+    approval: PortableCommitInput,
+  ): Promise<PortableExportResult> {
+    this.assertOwner(caller);
+    const request = validatePortableCommitInput(approval);
+    return this.serializeMemoryMutation(async () => {
+      const prepared = this.preparedPortablePlan("export", request.planHash);
+      assertPortableApproval(prepared.authority, {
+        planHash: request.planHash,
+        sourceHash: request.sourceHash,
+        destinationHash: request.destinationHash,
+        secretReviewApproved: request.secretReviewApproved,
+      });
+      const current = preparePortableExport({
+        root: this.root,
+        directory: request.directory,
+        filename: request.filename,
+        preparedAt: prepared.authority.preparedAt,
+        ...(prepared.exportExt === undefined
+          ? {}
+          : { ext: prepared.exportExt }),
+      });
+      verifyPreparedEquivalent(prepared, current);
+      const result = commitPortableExportFile(current);
+      this.deletePortablePlan(prepared.authority.planHash);
+      return result;
+    });
+  }
+
+  async previewPortableImport(
+    caller: Caller,
+    input: PortableFileInput,
+  ): Promise<PortablePlan> {
+    this.assertOwner(caller);
+    const request = validatePortableFileInput(input);
+    return this.serializeMemoryMutation(async () => {
+      const prepared = await preparePortableImport({
+        root: this.root,
+        directory: request.directory,
+        filename: request.filename,
+        preparedAt: this.clock(),
+      });
+      return this.cachePortablePlan(prepared);
+    });
   }
 
   // ---- owner-only admin ---------------------------------------------------

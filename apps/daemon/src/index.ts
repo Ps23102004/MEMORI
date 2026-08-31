@@ -5,7 +5,21 @@ export {
   AuthorityError,
   type DeleteMemoryResult,
   type AuthorityOptions,
+  type PortableFileInput,
+  type PortableExportInput,
+  type PortableCommitInput,
 } from "./authority.ts";
+export {
+  PORTABLE_PLAN_SCHEMA,
+  MAX_PORTABLE_PLAN_ACTIONS,
+  MAX_PORTABLE_PLAN_CACHE_BYTES,
+  MAX_PORTABLE_CONFLICT_SAMPLES,
+  PortableTransactionError,
+  type PortableAction,
+  type PortablePlan,
+  type PortableApproval,
+  type PortableExportResult,
+} from "./portable-transaction.ts";
 export {
   createDaemonServer,
   type DaemonServer,
