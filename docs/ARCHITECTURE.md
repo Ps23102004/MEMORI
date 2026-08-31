@@ -105,7 +105,9 @@ port release, and child/worker cleanup.
 - The lexical projection is not yet a durable SQLite/FTS implementation.
 - The complete-record hash intentionally rejects records written under the older
   partial hash contract; no automatic legacy migration exists yet.
-- Complete deletion propagation, backup/restore, `.mem` archive conformance, Review
-  Inbox lifecycle, browser UI, accessibility, Ollama integration, and packaging as a
-  desktop application remain future work.
+- Complete deletion propagation through restore/cache/vector/durable FTS, isolated
+  restore, public backup workflows, `.mem` archive conformance, Review Inbox
+  lifecycle, browser UI, accessibility, Ollama integration, and packaging as a
+  desktop application remain future work. Strict local `.mbak` publication exists
+  as an owner-only Authority foundation method.
 - MEMORI is an application authorization boundary, not an operating-system sandbox.

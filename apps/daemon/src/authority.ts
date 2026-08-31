@@ -40,6 +40,9 @@ import {
   rebuildIndex,
   isInsideRoot,
   deleteMemory,
+  createLocalBackup,
+  BackupStorageError,
+  type BackupPublicationV1,
 } from "@memori/vault";
 import {
   tombstoneLog,
@@ -312,7 +315,7 @@ export class Authority {
   private preparedPortablePlans = new Map<string, IssuedPortablePlan>();
   private preparedPortablePlanBytes = 0;
   private portableAdmissionClosed = false;
-  private portableBarrierOwner: "import" | "recovery" | undefined;
+  private portableBarrierOwner: "import" | "recovery" | "backup" | undefined;
   private portableRecoveryPending = false;
   private portableCleanupPending = false;
   private activePortableReads = 0;
@@ -528,7 +531,9 @@ export class Authority {
       );
   }
 
-  private acquirePortableBarrier(owner: "import" | "recovery"): void {
+  private acquirePortableBarrier(
+    owner: "import" | "recovery" | "backup",
+  ): void {
     if (this.portableBarrierOwner !== undefined)
       throw new AuthorityError(
         "recovery_pending",
@@ -539,7 +544,7 @@ export class Authority {
   }
 
   private releasePortableBarrier(
-    owner: "import" | "recovery",
+    owner: "import" | "recovery" | "backup",
     reopen: boolean,
   ): void {
     if (this.portableBarrierOwner !== owner)
@@ -1723,6 +1728,38 @@ export class Authority {
         "owner_required",
         "this admin action requires the owner credential",
       );
+  }
+
+  /**
+   * Create one immutable local backup behind the same admission and mutation
+   * barrier used for authority-wide recovery. No HTTP, CLI, or MCP surface is
+   * implied by this foundation method.
+   */
+  async createBackup(
+    caller: Caller,
+    filename: string,
+  ): Promise<BackupPublicationV1> {
+    this.assertOwner(caller);
+    this.assertPortableAvailable();
+    this.acquirePortableBarrier("backup");
+    try {
+      await this.waitForPortableReads();
+      return await this.serializeMemoryMutation(async () => {
+        try {
+          return createLocalBackup(this.root, filename);
+        } catch (error) {
+          if (error instanceof BackupStorageError)
+            throw new AuthorityError(
+              "backup_failed",
+              "local backup could not be created",
+            );
+          throw error;
+        }
+      });
+    } finally {
+      if (this.portableBarrierOwner === "backup")
+        this.releasePortableBarrier("backup", true);
+    }
   }
 
   async createPolicy(input: {
