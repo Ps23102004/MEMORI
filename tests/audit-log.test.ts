@@ -9,11 +9,13 @@ import {
   MAX_AUDIT_LOG_FILE_BYTES,
   MAX_AUDIT_LOG_LINE_BYTES,
   eventLog,
+  receiptLog,
   requireAuditNoFollowFlag,
   tombstoneLog,
   validateTombstone,
   type Tombstone,
 } from "@memori/audit";
+import type { AccessReceiptV1 } from "@memori/schema";
 
 function makeRoot(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -32,6 +34,27 @@ function tombstone(
     reason: "owner requested deletion",
     deletedAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
+  };
+}
+
+function receipt(id: string): AccessReceiptV1 {
+  return {
+    schemaVersion: 1,
+    id,
+    timestamp: "2026-01-01T00:00:00.000Z",
+    assistantId: "assistant_audit",
+    operation: "preview",
+    declaredPurpose: "audit test",
+    policyId: "policy_assistant_audit",
+    policyVersion: 1,
+    vaultRevision: "1",
+    returnedMemoryIds: [],
+    returnedVersions: [],
+    redactedMemoryIds: [],
+    omittedReasonCounts: {},
+    payloadHash: "a".repeat(64),
+    estimatedTokens: 0,
+    durationMs: 0,
   };
 }
 
@@ -191,6 +214,36 @@ describe(
       }
     });
 
+    it("rejects duplicate receipt identifiers on read and append", async () => {
+      const readRoot = makeRoot("memori-audit-receipt-read-");
+      const appendRoot = makeRoot("memori-audit-receipt-append-");
+      try {
+        const duplicate = receipt("receipt_duplicate");
+        writeAuditFile(
+          readRoot,
+          "receipts.jsonl",
+          Buffer.from(
+            `${JSON.stringify(duplicate)}\n${JSON.stringify(duplicate)}\n`,
+          ),
+        );
+        await assert.rejects(async () => {
+          await receiptLog(readRoot).readAll();
+        });
+
+        const log = receiptLog(appendRoot);
+        await log.append(duplicate);
+        const before = fs.readFileSync(log.path);
+        await assert.rejects(() => log.append(duplicate));
+        assert.eq(
+          fs.readFileSync(log.path).toString("hex"),
+          before.toString("hex"),
+        );
+      } finally {
+        fs.rmSync(readRoot, { recursive: true, force: true });
+        fs.rmSync(appendRoot, { recursive: true, force: true });
+      }
+    });
+
     it("ignores and truncates an uncommitted tail and rolls back a partial write", async () => {
       const root = makeRoot("memori-audit-recovery-");
       const mutableFs = createRequire(import.meta.url)("node:fs") as {
@@ -282,13 +335,13 @@ describe(
         const modeLog = eventLog(modeRoot);
         fs.writeFileSync(modeLog.path, '{"legacy":true}\n', { mode: 0o644 });
         if (process.platform !== "win32") {
-          fs.chmodSync(modeDirectory, 0o755);
-          fs.chmodSync(modeLog.path, 0o644);
+          fs.chmodSync(modeDirectory, 0o1755);
+          fs.chmodSync(modeLog.path, 0o1644);
         }
         assert.eq(await modeLog.readAll(), [{ legacy: true }]);
         if (process.platform !== "win32") {
-          assert.eq(fs.statSync(modeDirectory).mode & 0o777, 0o700);
-          assert.eq(fs.statSync(modeLog.path).mode & 0o777, 0o600);
+          assert.eq(fs.statSync(modeDirectory).mode & 0o7777, 0o700);
+          assert.eq(fs.statSync(modeLog.path).mode & 0o7777, 0o600);
         }
 
         const racedLog = eventLog(raceRoot);

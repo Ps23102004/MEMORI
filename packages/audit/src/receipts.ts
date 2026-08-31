@@ -1,7 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { TextDecoder } from "node:util";
-import type { AccessReceiptV1, MemoryRecordV1 } from "@memori/schema";
+import {
+  validateAccessReceipt,
+  type AccessReceiptV1,
+  type MemoryRecordV1,
+} from "@memori/schema";
 
 export const MAX_AUDIT_LOG_FILE_BYTES = 8 * 1024 * 1024;
 export const MAX_AUDIT_LOG_LINE_BYTES = 256 * 1024;
@@ -45,6 +49,53 @@ export type Tombstone = {
   deletedAt: string;
   contentHashAtDelete?: string;
 };
+
+export type BackupAuditEventV1 =
+  | {
+      event: "quarantine";
+      reason: "invalid_record";
+      at: string;
+      kind: "memory_record";
+    }
+  | {
+      event: "propose";
+      at: string;
+      assistantId: string;
+      proposalId: string;
+      operation:
+        "create" | "update" | "supersede" | "expire" | "delete_request";
+      status: "pending";
+      duplicates: number;
+      conflicts: number;
+      durationMs: number;
+    }
+  | {
+      event: "durable_upsert";
+      at: string;
+      memoryId: string;
+      version: number;
+      contentHash: string;
+    }
+  | {
+      event: "delete_memory";
+      at: string;
+      memoryId: string;
+      tombstoned: boolean;
+      alreadyTombstoned: boolean;
+      removedCanonical: boolean;
+      indexPurged: boolean;
+      cleanupPending: boolean;
+    }
+  | {
+      event: "create_policy";
+      at: string;
+      assistantId: string;
+    }
+  | {
+      event: "index_rebuild";
+      at: string;
+      entries: number;
+    };
 
 interface LogConfig<T> {
   maxLineBytes: number;
@@ -227,6 +278,154 @@ export function validateTombstone(value: unknown): Tombstone {
   };
 }
 
+function exactEventKeys(
+  row: Record<string, unknown>,
+  keys: readonly string[],
+): void {
+  const allowed = new Set(keys);
+  for (const key of Object.keys(row)) {
+    if (!allowed.has(key)) fail("event contains an unknown field");
+  }
+  for (const key of keys) {
+    if (!Object.hasOwn(row, key)) fail("event is missing a required field");
+  }
+}
+
+function auditIdentifier(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 128 ||
+    !/^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,126}[A-Za-z0-9_])?$/.test(value)
+  )
+    fail("event contains an invalid identifier");
+  return value;
+}
+
+function eventCount(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > 2_147_483_647
+  )
+    fail("event contains an invalid count");
+  return value;
+}
+
+function eventBoolean(value: unknown): boolean {
+  if (typeof value !== "boolean") fail("event contains an invalid boolean");
+  return value;
+}
+
+/** Exact supported event union used as backup/restore audit authority. */
+export function validateBackupAuditEvent(value: unknown): BackupAuditEventV1 {
+  const row = plainObject(value);
+  const event = row.event;
+  if (event === "quarantine") {
+    exactEventKeys(row, ["event", "reason", "at", "kind"]);
+    if (row.reason !== "invalid_record" || row.kind !== "memory_record")
+      fail("event contains an invalid quarantine value");
+    return {
+      event,
+      reason: "invalid_record",
+      at: canonicalIso(row.at),
+      kind: "memory_record",
+    };
+  }
+  if (event === "propose") {
+    exactEventKeys(row, [
+      "event",
+      "at",
+      "assistantId",
+      "proposalId",
+      "operation",
+      "status",
+      "duplicates",
+      "conflicts",
+      "durationMs",
+    ]);
+    if (
+      !["create", "update", "supersede", "expire", "delete_request"].includes(
+        row.operation as string,
+      ) ||
+      row.status !== "pending"
+    )
+      fail("event contains an invalid proposal value");
+    return {
+      event,
+      at: canonicalIso(row.at),
+      assistantId: auditIdentifier(row.assistantId),
+      proposalId: auditIdentifier(row.proposalId),
+      operation: row.operation as
+        "create" | "update" | "supersede" | "expire" | "delete_request",
+      status: "pending",
+      duplicates: eventCount(row.duplicates),
+      conflicts: eventCount(row.conflicts),
+      durationMs: eventCount(row.durationMs),
+    };
+  }
+  if (event === "durable_upsert") {
+    exactEventKeys(row, ["event", "at", "memoryId", "version", "contentHash"]);
+    if (
+      typeof row.contentHash !== "string" ||
+      !LOWER_HEX_64.test(row.contentHash) ||
+      eventCount(row.version) === 0
+    )
+      fail("event contains an invalid durable-upsert value");
+    return {
+      event,
+      at: canonicalIso(row.at),
+      memoryId: safeResourceId(row.memoryId),
+      version: row.version as number,
+      contentHash: row.contentHash,
+    };
+  }
+  if (event === "delete_memory") {
+    exactEventKeys(row, [
+      "event",
+      "at",
+      "memoryId",
+      "tombstoned",
+      "alreadyTombstoned",
+      "removedCanonical",
+      "indexPurged",
+      "cleanupPending",
+    ]);
+    const tombstoned = eventBoolean(row.tombstoned);
+    const alreadyTombstoned = eventBoolean(row.alreadyTombstoned);
+    if (tombstoned === alreadyTombstoned)
+      fail("event contains an impossible deletion state");
+    return {
+      event,
+      at: canonicalIso(row.at),
+      memoryId: safeResourceId(row.memoryId),
+      tombstoned,
+      alreadyTombstoned,
+      removedCanonical: eventBoolean(row.removedCanonical),
+      indexPurged: eventBoolean(row.indexPurged),
+      cleanupPending: eventBoolean(row.cleanupPending),
+    };
+  }
+  if (event === "create_policy") {
+    exactEventKeys(row, ["event", "at", "assistantId"]);
+    return {
+      event,
+      at: canonicalIso(row.at),
+      assistantId: auditIdentifier(row.assistantId),
+    };
+  }
+  if (event === "index_rebuild") {
+    exactEventKeys(row, ["event", "at", "entries"]);
+    return {
+      event,
+      at: canonicalIso(row.at),
+      entries: eventCount(row.entries),
+    };
+  }
+  fail("event contains an unsupported kind");
+}
+
 function validateGenericRow(value: unknown): Record<string, unknown> {
   return plainObject(value);
 }
@@ -234,7 +433,7 @@ function validateGenericRow(value: unknown): Record<string, unknown> {
 function tightenMode(descriptor: number, expected: number): void {
   if (!POSIX_MODES) return;
   fs.fchmodSync(descriptor, expected);
-  if ((fs.fstatSync(descriptor).mode & 0o777) !== expected)
+  if ((fs.fstatSync(descriptor).mode & 0o7777) !== expected)
     fail("permissions are unsafe");
 }
 
@@ -594,8 +793,10 @@ export function receiptLog(vaultDir: string): AppendOnlyLog<AccessReceiptV1> {
   return boundedJsonlLog(vaultDir, "audit", "receipts.jsonl", {
     maxLineBytes: MAX_AUDIT_LOG_LINE_BYTES,
     validate(value): AccessReceiptV1 {
-      return validateGenericRow(value) as unknown as AccessReceiptV1;
+      validateAccessReceipt(value);
+      return value;
     },
+    idOf: (entry) => entry.id,
   });
 }
 

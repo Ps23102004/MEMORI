@@ -1,6 +1,7 @@
 import { contentHashOf } from "./hashing.ts";
 import {
   SENSITIVITY_RANK,
+  type AccessReceiptV1,
   type AssistantPolicyV1,
   type MemoryRecordV1,
   type MemoryType,
@@ -19,6 +20,7 @@ export class SchemaError extends Error {
 
 export const MAX_MEMORY_RECORD_BYTES = 512 * 1024;
 export const MAX_ASSISTANT_POLICY_BYTES = 256 * 1024;
+export const MAX_ACCESS_RECEIPT_BYTES = 256 * 1024;
 
 const MEMORY_TYPES = [
   "identity",
@@ -640,6 +642,190 @@ export function validateVaultManifest(
     2_147_483_647,
   );
   textArray(manifest.capabilities, "manifest.capabilities", 256, 128);
+}
+
+const ACCESS_RECEIPT_REQUIRED = [
+  "schemaVersion",
+  "id",
+  "timestamp",
+  "assistantId",
+  "operation",
+  "declaredPurpose",
+  "policyId",
+  "policyVersion",
+  "vaultRevision",
+  "returnedMemoryIds",
+  "returnedVersions",
+  "redactedMemoryIds",
+  "omittedReasonCounts",
+  "payloadHash",
+  "estimatedTokens",
+  "durationMs",
+] as const;
+const ACCESS_RECEIPT_OPTIONAL = ["projectId", "queryHash", "outcome"] as const;
+const ACCESS_OPERATIONS = [
+  "search",
+  "preview",
+  "deliver",
+  "read_handoff",
+] as const;
+const ACCESS_OUTCOMES = [
+  "useful",
+  "not_useful",
+  "incorrect",
+  "unknown",
+] as const;
+const ACCESS_OMISSION_REASONS = new Set([
+  "invalid_policy",
+  "invalid_record",
+  "assistant_disabled",
+  "policy_expired",
+  "scope_denied",
+  "type_denied",
+  "sensitivity_denied",
+  "purpose_denied",
+  "record_inactive",
+  "record_expired",
+  "record_override_denied",
+  "handoff_reference_unavailable",
+  "handoff_not_authorized",
+  "handoff_not_deliverable",
+  "no_active_handoff",
+]);
+
+function auditIdentifier(value: unknown, field: string): string {
+  const identifier = boundedText(value, field, 128, false);
+  if (!/^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,126}[A-Za-z0-9_])?$/.test(identifier))
+    throw new SchemaError(field, "must be a bounded audit identifier");
+  return identifier;
+}
+
+function validateOmittedReasonCounts(value: unknown): void {
+  const counts = objectAt(value, "omittedReasonCounts");
+  const keys = Object.keys(counts);
+  if (keys.length > ACCESS_OMISSION_REASONS.size)
+    throw new SchemaError("omittedReasonCounts", "contains too many reasons");
+  for (const key of keys) {
+    if (!ACCESS_OMISSION_REASONS.has(key))
+      throw new SchemaError(
+        "omittedReasonCounts.key",
+        "must be a supported omission reason",
+      );
+    nonNegativeInteger(
+      counts[key],
+      `omittedReasonCounts.${key}`,
+      2_147_483_647,
+    );
+  }
+}
+
+/** Strict exact validator for persisted access-receipt audit rows. */
+export function validateAccessReceipt(
+  value: unknown,
+): asserts value is AccessReceiptV1 {
+  const receipt = objectAt(value, "receipt");
+  exactKeys(
+    receipt,
+    ACCESS_RECEIPT_REQUIRED,
+    ACCESS_RECEIPT_OPTIONAL,
+    "receipt",
+  );
+  if (receipt.schemaVersion !== 1)
+    throw new SchemaError("receipt.schemaVersion", "must be 1");
+  auditIdentifier(receipt.id, "receipt.id");
+  canonicalIso(receipt.timestamp, "receipt.timestamp");
+  auditIdentifier(receipt.assistantId, "receipt.assistantId");
+  member(receipt.operation, ACCESS_OPERATIONS, "receipt.operation");
+  boundedText(receipt.declaredPurpose, "receipt.declaredPurpose", 256, false);
+  if (Object.hasOwn(receipt, "projectId"))
+    safeResourceId(receipt.projectId, "receipt.projectId");
+  if (
+    Object.hasOwn(receipt, "queryHash") &&
+    (typeof receipt.queryHash !== "string" ||
+      !LOWER_HEX_64.test(receipt.queryHash))
+  )
+    throw new SchemaError("receipt.queryHash", "must be a lowercase SHA-256");
+  auditIdentifier(receipt.policyId, "receipt.policyId");
+  positiveInteger(
+    receipt.policyVersion,
+    "receipt.policyVersion",
+    2_147_483_647,
+  );
+  if (
+    (receipt.assistantId === "owner" &&
+      (receipt.policyId !== "__owner__" || receipt.policyVersion !== 1)) ||
+    (receipt.assistantId !== "owner" && receipt.policyId === "__owner__")
+  )
+    throw new SchemaError(
+      "receipt.policyId",
+      "does not match the receipt authority",
+    );
+  if (
+    typeof receipt.vaultRevision !== "string" ||
+    !/^(?:0|[1-9]\d{0,9})$/.test(receipt.vaultRevision) ||
+    Number(receipt.vaultRevision) > 2_147_483_647
+  )
+    throw new SchemaError(
+      "receipt.vaultRevision",
+      "must be a bounded decimal revision",
+    );
+  resourceIdArray(
+    receipt.returnedMemoryIds,
+    "receipt.returnedMemoryIds",
+    10_000,
+  );
+  const returnedVersions = arrayAt(
+    receipt.returnedVersions,
+    "receipt.returnedVersions",
+    10_000,
+  );
+  for (const [index, version] of returnedVersions.entries())
+    positiveInteger(
+      version,
+      `receipt.returnedVersions[${index}]`,
+      2_147_483_647,
+    );
+  if (
+    returnedVersions.length !== (receipt.returnedMemoryIds as unknown[]).length
+  )
+    throw new SchemaError(
+      "receipt.returnedVersions",
+      "must correspond to returned memory identifiers",
+    );
+  resourceIdArray(
+    receipt.redactedMemoryIds,
+    "receipt.redactedMemoryIds",
+    10_000,
+  );
+  const returned = new Set(receipt.returnedMemoryIds as string[]);
+  if ((receipt.redactedMemoryIds as string[]).some((id) => returned.has(id)))
+    throw new SchemaError(
+      "receipt.redactedMemoryIds",
+      "must not overlap returned memory identifiers",
+    );
+  validateOmittedReasonCounts(receipt.omittedReasonCounts);
+  if (
+    typeof receipt.payloadHash !== "string" ||
+    !LOWER_HEX_64.test(receipt.payloadHash)
+  )
+    throw new SchemaError("receipt.payloadHash", "must be a lowercase SHA-256");
+  nonNegativeInteger(
+    receipt.estimatedTokens,
+    "receipt.estimatedTokens",
+    2_147_483_647,
+  );
+  nonNegativeInteger(receipt.durationMs, "receipt.durationMs", 2_147_483_647);
+  if (Object.hasOwn(receipt, "outcome"))
+    member(receipt.outcome, ACCESS_OUTCOMES, "receipt.outcome");
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(receipt);
+  } catch {
+    throw new SchemaError("receipt", "must be serializable JSON data");
+  }
+  if (Buffer.byteLength(serialized, "utf8") > MAX_ACCESS_RECEIPT_BYTES)
+    throw new SchemaError("receipt", "exceeds the maximum byte length");
 }
 
 // Sensitivity may only ever increase across a record's lifecycle.

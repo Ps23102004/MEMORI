@@ -20,6 +20,10 @@ PASS**. `P0-3C2` adds the bounded configured-root owner-only wire, loopback HTTP
 API-client, CLI, status, and recovery integration and has **DUAL INDEPENDENT
 REVIEW PASS**. It does not add a portable assistant MCP tool or complete
 cross-vault rewrite, backup/restore, durable indexing, Review Inbox, or web work.
+`P0-4A` implements the exact access-receipt/supported-event audit prerequisite
+and deterministic bounded backup object/fixed-byte codec and has **DUAL
+INDEPENDENT REVIEW PASS**. Live backup publication and restore remain
+unimplemented.
 
 ## Current revision and working tree
 
@@ -29,8 +33,39 @@ cross-vault rewrite, backup/restore, durable indexing, Review Inbox, or web work
 - P0-3B base checkpoint: `f2e64dc`
 - P0-3C0 base checkpoint: `33c142d`
 - P0-3C1 base checkpoint: `2a4830b`
-- This document records the dual-reviewed P0-3C2 implementation and current gates.
+- P0-3C2 checkpoint: `93aeb22`
+- This document records the P0-4A implementation candidate and current gates.
   Generated `dist` artifacts remain ignored.
+
+## P0-4A backup contract implemented / dual independent review PASS
+
+- Exact access receipts replace the prior unchecked audit cast for persisted
+  receipt rows and reject duplicate IDs, invalid owner/policy bindings, and
+  revisions newer than the source manifest. Backup audit events admit only the
+  six current designed event variants, including mutually exclusive deletion
+  states. Unknown fields, event kinds, identifiers, dates, hashes, counts, array
+  relationships, and oversized rows fail closed.
+- `memori-backup/1` normalizes a fresh deterministic authority bundle containing
+  the exact source manifest, all valid non-tombstoned current records, policies,
+  complete tombstone history, receipts, and supported events. Records and
+  policies sort ordinally; repeated-target tombstones and audit append order are
+  preserved. Counts and six component SHA-256 checksums are recomputed during
+  every validation.
+- Exact 48-byte `MEMBKUP\n` framing carries six contiguous canonical JSON/LF
+  sections. Fixed version/flags/header/reserved bytes, section/row/file limits,
+  fatal UTF-8, exact JSON data shapes, canonical reserialization, and trailing
+  byte rejection are enforced. Per-component limits and the complete plaintext
+  file, including its header and physical manifest, are capped incrementally;
+  hostile oversized fields reject before canonical string allocation.
+- JSON rows may reach their advertised schema/log cap exactly. Their final LF
+  is charged separately to component and whole-file budgets; exact-limit
+  serialize/parse and limit-plus-one rejection are regression-tested.
+- A memory tombstone suppresses a residual canonical record only after the
+  record validates; untrusted bundles containing both fail closed. Audit mode
+  repair checks all permission and special bits with `07777`.
+- This slice performs no filesystem read/write, live-vault snapshot, backup
+  publication, restore, recovery, rollback, or index rebuild. It exposes no
+  daemon, HTTP, API-client, CLI, web, or MCP surface.
 
 ## P0-3C2 implemented / dual independent review PASS
 
@@ -305,10 +340,11 @@ cross-vault rewrite, backup/restore, durable indexing, Review Inbox, or web work
 ### PARTIAL
 
 - Retrieval/index: deterministic in-memory lexical ranking exists. `packages/index` is a thin re-export, search does not use a real SQLite/FTS projection, and projection updates are disconnected from durable writes.
-- Deletion: P0-2-C2 covers the current daemon, projection, handoff, and official MCP
-  paths and passed two independent reviews. Production export/import,
-  backup/restore, cache, vector, and durable FTS paths do not exist and are not
-  claimed.
+- Deletion: P0-2-C2 covers the current daemon, projection, handoff, and official
+  MCP paths and passed two independent reviews. P0-3 covers current portable
+  export/import, and P0-4A suppresses tombstoned residual records in the backup
+  object contract. Live backup/restore, cache, vector, and durable FTS paths do
+  not exist and are not claimed.
 - Portable memory: P0-3A-C1 through P0-3C1 provide the reviewed object, regular
   file, strict planning/export, and same-vault transactional import/recovery
   authority. P0-3C2 adds a configured-root owner-only HTTP/API-client/CLI seam
@@ -325,39 +361,39 @@ cross-vault rewrite, backup/restore, durable indexing, Review Inbox, or web work
 ### UNKNOWN / not implemented
 
 - Review Inbox decision lifecycle.
-- Backup/restore workflow.
+- Live backup publication and isolated restore workflow.
 - Real web application and browser auth/CSRF integration.
 - Accessibility fixtures, axe, keyboard, and responsive screenshots.
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
 
-## Current P0-3C2 command evidence
+## Current P0-4A command evidence
 
 - `pnpm typecheck` — **PASS**.
 - `pnpm lint` — exit 0; the narrow custom source-pattern scan remains **PARTIAL** rather than a general lint claim.
-- Authoritative formatting and format-check pass for all 124 maintained files;
+- Authoritative formatting and format-check pass for all 127 maintained files;
   `git diff --check` passes. Unrelated untracked `apps/mcp/src/bridge.ts` was
   excluded and restored at unchanged SHA-256
   `396e44c51adb945d8c4243064e299bcd98e71fc0f3bfeaf50aefa4ddcaf29084`.
-- Test discovery — exactly 18 sorted test files under `tests/`.
-- `pnpm test:unit` — **PASS**, 102/102.
+- Test discovery — exactly 19 sorted test files under `tests/`.
+- `pnpm test:unit` — **PASS**, 114/114.
 - `pnpm test:integration` — **PASS**, 117/117.
-- Isolated `pnpm test:security` — **PASS**, 168/168; its temporary root was empty.
-- `pnpm test` — **PASS**, 202/202 unique assertions.
-- `pnpm verify` and built daemon/CLI/official-MCP/handoff-worker E2E — **PASS**;
-  the two builds within the gate emitted identical artifact hashes. Two final
-  independent reviews returned **PASS** after every correction.
+- `pnpm test:security` — **PASS**, 180/180.
+- `pnpm test` — **PASS**, 214/214 unique assertions.
+- P0-4A `pnpm verify` — **PASS**: typecheck, narrow lint, authoritative format
+  check, build, full 214/214, and built daemon/CLI/official-MCP/handoff-worker
+  E2E. Its two builds emitted identical artifact hashes.
 - `pnpm test:a11y` remains a truthful exit-1 failure at 0/0 because no web
   application or accessibility fixture exists.
 
-The P0-3C2 built E2E passed for the daemon, CLI, official MCP, and handoff
-worker. Its two builds emitted the same deterministic artifacts:
+The current P0-4A built E2E passed for the daemon, CLI, official MCP, and
+handoff worker. Its two builds emitted the same deterministic artifacts:
 
 - five sorted executable artifacts:
   - CLI `50,378` bytes — `e394407f99d0c9902c7ae4b2648671cd9cfeb5181e1cb160cbef71d2926bb8f4`
-  - handoff worker `19,461` bytes — `2b5088c5dfe13c1e49a7b024d7edaa3dde286897784a76f58fed97f8bcbdc0ff`
-  - daemon library `1,030,688` bytes — `78c910ee32ef12b902fbea036aaf4b97b72285d89eb946ab6da53653695a80e0`
-  - daemon server `1,029,637` bytes — `4b7e0cd5142eae1c96f397194469c5440c57e4d677febb0b96b3dd2e534a2634`
+  - handoff worker `19,504` bytes — `77a9b908a547b37c543f5c09c0971f95189b4086856a7ca882d749b4fb237ef5`
+  - daemon library `1,072,399` bytes — `7605045eeebdaf1e312435c4a797c0d269caaad18ff527cf84a3f86eba9b0cbf`
+  - daemon server `1,071,348` bytes — `7704106a2b5fd31a68237c9e98f33716bdde731807f2d9a2b35179958be42798`
   - MCP `1,295,668` bytes — `7169e1509e163727c48e397121407e68108bb514ec5a96dbe4c18e053a1b2ccc`
 - The web accessibility gate remains truthfully empty/nonzero at 0/0.
 
@@ -374,18 +410,16 @@ worker. Its two builds emitted the same deterministic artifacts:
   portable file operations require a trusted, cooperatively controlled directory.
 - No P0 claim of encrypted backup, physical flash erasure, third-party log deletion, or official Portable Memory conformance is supported.
 
-## Files changed in the current P0-3C2 tree
+## Files changed in the current P0-4A tree
 
-P0-3C2 is limited to shared portable wire/API contract, daemon Authority/
-transaction/server/HTTP integration, API client, CLI, focused API/CLI/HTTP/
-transaction tests, and the directly relevant portable/truth-state documents.
-The unrelated untracked MCP bridge is explicitly excluded.
+P0-4A is limited to exact receipt/supported-event audit validation, the vault
+backup object/fixed-byte codec export, focused backup/audit tests, and directly
+relevant recovery/truth-state documents. The unrelated untracked MCP bridge is
+explicitly excluded.
 
 ## Exact next implementation action
 
-Checkpoint the dual-reviewed P0-3C2 slice. Next, implement the separately
-bounded deterministic local backup and validated
-isolated restore prerequisite with manifest/checksum, vault-identity, conflict,
-rollback, canonical-memory/policy/tombstone/designed-audit, and post-restore
-index-rebuild evidence. Do not call plaintext backup encrypted or fold backup
-semantics into `.mem`.
+Checkpoint the dual-reviewed deterministic backup contract. Next, implement
+strict mutation-free
+live-vault loading and exclusive `.mbak` publication before isolated restore.
+Do not call plaintext backup encrypted or fold backup semantics into `.mem`.

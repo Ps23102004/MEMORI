@@ -29,17 +29,27 @@
   in-process mutation serialization as record, handoff, and deletion writes, so
   a rebuild cannot publish a pre-deletion snapshot after a committed tombstone.
   This implementation passed two independent C2 reviews.
+- P0-4A now supplies the strict deterministic in-memory backup authority and
+  fixed `MEMBKUP\n` regular-file byte codec prerequisite. It binds the validated
+  source manifest, canonical non-tombstoned records, policies, authoritative
+  tombstone history, exact authority-bound access receipts, and the supported
+  designed audit-event union through counts, six component checksums, fixed
+  framing, fatal UTF-8, allocation-bounded component/file caps, and byte-identical
+  reserialization. Two independent reviewers returned PASS; no live-vault
+  backup publication or restore mutation is claimed.
 
 ## Not implemented or not proven
 
-- Deterministic backup creation and validated restore/rollback are not
-  implemented.
+- Strict live-vault backup creation, exclusive file publication, isolated
+  restore, durable recovery, rollback, and post-restore rebuild are not yet
+  implemented. P0-4A is only their deterministic object/file-codec prerequisite.
 - External-drive unavailable/reconnect behavior is not proven by a shipped UI or
   process workflow.
 - Migration rollback is a design requirement, not current production behavior.
-- Deletion propagation into future export/import, backup/restore, caches, and
-  vector or durable FTS projections is not implemented or proven because those
-  production surfaces do not yet exist.
+- Deletion propagation is proven through current portable export/import and the
+  P0-4A backup object contract, which suppresses validated residual records when
+  a memory tombstone exists. It is not yet proven through live backup/restore,
+  caches, vectors, or durable FTS because those production surfaces do not exist.
 - Audit journals are deliberately bounded and do not yet rotate. Independent
   daemon processes are not coordinated by an inter-process mutation lock, and
   Node cannot contain a malicious same-user process that swaps a vault ancestor

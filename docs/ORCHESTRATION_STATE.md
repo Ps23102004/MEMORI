@@ -7,12 +7,13 @@
 - P0-3B base checkpoint: `f2e64dc`
 - P0-3C0 base checkpoint: `33c142d`
 - P0-3C1 base checkpoint: `2a4830b`
+- P0-3C2 checkpoint: `93aeb22`
 - Baseline audit date: 2026-08-30
 
 ## Working tree
 
-- This state records the dual-reviewed P0-3C2 implementation and its verification;
-  both independent final reviews returned PASS.
+- This state records the dual-reviewed P0-4A deterministic backup contract and
+  its current verification.
 - No reset, clean, branch switch, push, or destructive operation performed.
 
 ## Current phase
@@ -32,13 +33,18 @@ P0-3C2 adds the separately bounded owner-only wire, configured-root loopback
 HTTP, API-client, CLI, status, and recovery seam. It does not add an assistant
 MCP tool; the official MCP surface remains exactly four tools. Both independent
 reviews returned PASS after every correction.
+P0-4A adds the exact receipt/supported-event audit prerequisite and a bounded
+deterministic `memori-backup/1` object plus fixed-byte codec. It does not yet read
+a live vault, publish a backup, restore a destination, or expose a public route.
+Both independent reviewers returned PASS after the allocation and exact-LF-row
+boundary corrections.
 
 ## Active task
 
-`P0-4A-LOCAL-BACKUP-FOUNDATION` — checkpoint the dual-reviewed bounded owner-only
-portable preview/commit/status/recovery surface, then implement the separately
-bounded deterministic local backup prerequisite. Backup/restore remains outside
-the `.mem` format and is not claimed encrypted.
+`P0-4B-LOCAL-BACKUP-PUBLICATION` — checkpoint the dual-reviewed P0-4A audit and
+deterministic object/framing prerequisite, then implement strict mutation-free
+live-vault loading and exclusive `.mbak` publication. Backup remains outside
+`.mem` and is not claimed encrypted.
 
 ## Task board
 
@@ -56,6 +62,7 @@ the `.mem` format and is not claimed encrypted.
 | P0-3C0-C2            | Close optional-tombstone leaf/directory replacement and clarify cache authority    | GPT 5.6 Terra                                                    | implementer      | daemon portable transaction helper, focused test, portable/truth-state docs                                                             | PASS   | GPT 5.6 Sol plus GPT 5.5 fallback for unavailable GLM 5.3     | dual independent C2 PASS; exact own-data input boundary; mandatory canonical directories and nonzero no-follow/directory flags; optional tombstone absence revalidated against the exact opened audit directory; 64 MiB raw budget; raw-order authority; inode-bound location; review-covered plan hash; max-16/2 MiB cache of metadata plus normalized owner ext with no internally added paths or review/full memory bundle; no import commit/recovery/public route; typecheck/lint/format PASS; unit 102/102; integration 90/90; security 136/136 isolated-clean; full 170/170; exactly 18 discovered tests                                                                         |
 | P0-3C1               | Add bounded owner-approved same-vault transactional import and recovery            | GPT 5.6 Terra                                                    | implementer      | daemon Authority/portable transaction/server integration, focused transaction test, portable/truth-state docs                           | PASS   | GPT 5.6 Sol plus GPT 5.5                                      | dual independent PASS after adversarial recovery review; exact 0700/0600 private stages; bounded canonical journal; independently rederived plan/action authority; exact final-state count/output/projection preflight; tombstone-first deterministic publication; startup recovery and read/mutation barriers; partial-tail and ambiguous-artifact preservation; opaque bounded checkpoint continuity; public routes absent; typecheck/lint/scoped authoritative format/diff PASS; unit 102/102; integration 108/108; security 159/159 isolated-clean; full 193/193; exactly 18 discovered tests                                                                                      |
 | P0-3C2               | Expose bounded configured-root owner portable workflows                            | GPT 5.6 Terra                                                    | implementer      | shared wire, daemon HTTP/authority/server, API client, CLI, focused integration/security tests, portable/truth-state docs               | PASS   | GPT 5.6 Sol plus GPT 5.5                                      | dual independent PASS after adversarial status, configured-root identity, exact-validator, deadline, shutdown-drain, retention, mode-bit, and formatting corrections; exact leaf-only owner routes; paired canonical 0700 UID-owned no-follow/directory/inode-bound roots; 4 KiB requests; 512 KiB content-free sampled plans; out-of-band owner approval; one-shot ambiguous commit/recovery semantics; 32-entry restart-safe import/export status bindings; exact four-tool assistant MCP unchanged; typecheck/lint/format/diff PASS; unit 102/102; integration 117/117; security 168/168 isolated-clean; full 202/202; verify/built E2E/double-build PASS; a11y truthful 0/0 exit 1 |
+| P0-4A                | Establish deterministic canonical-authority backup object and fixed bytes          | GPT 5.6 Terra                                                    | implementer      | schema/audit validators, vault backup contract/codec, focused tests, recovery/truth-state docs                                          | PASS   | GPT 5.6 Sol plus GPT 5.5                                      | dual independent PASS after aggregate, allocation, manifest-checksum, tombstone-history, receipt-authority, event-state, framing, and exact-LF-row corrections; `memori-backup/1`; exact 48-byte `MEMBKUP\n` framing; allocation-bounded row/component/whole-file caps; typecheck/lint/format/diff PASS; unit 114/114; integration 117/117; security 180/180; full 214/214; verify/built E2E/double-build PASS                                                                                                                                                                                                                                                                         |
 | P5A-1                | Recover coherent shared wire contract and consumers                                | GPT 5.6 Terra                                                    | implementer      | schema wire types, API contract, daemon response/authority, CLI/MCP adapters, two tests                                                 | PASS   | GPT 5.6 Sol plus GPT 5.6 Sol fallback for unavailable Kimi K3 | typecheck 0; unit 35/35; integration 21/21; security 9/9; full 49/49                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | P5A-2                | Repair TypeScript and test infrastructure                                          | GPT 5.6 Terra (fallback for unavailable Qwen3.8 27B and GLM 5.2) | implementer      | `tsconfig.check.json`, test runner, filtered-run cleanup test tag                                                                       | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                      | effective 17 aliases; exact 10-file discovery; typecheck 0; unit 35/35; integration 21/21; security 10/10 with empty isolated temp root; full 49/49; empty E2E/a11y exit 1; invalid filter exit 2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | P5A-3                | Harden the API client                                                              | GPT 5.6 Terra (fallback for unavailable GLM 5.2 and Kimi K3)     | implementer      | API-client source/tests and only necessary production caller adaptations                                                                | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                      | initial CHANGES_REQUIRED on redirect escape; C1 PASS with redirect target 0 requests; typecheck 0; unit 37/37; integration 31/31; security 22/22 with empty isolated temp root; full 61/61                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -133,23 +140,25 @@ the `.mem` format and is not claimed encrypted.
 
 ## Current verification
 
-- P0-3C2: `pnpm typecheck` and `pnpm lint` — PASS.
-- P0-3C2: authoritative 124-file format and `git diff --check` — PASS with
+- P0-4A: `pnpm typecheck` and `pnpm lint` — PASS.
+- P0-4A: authoritative 127-file format and `git diff --check` — PASS with
   unrelated untracked `apps/mcp/src/bridge.ts` excluded and restored at SHA-256
   `396e44c51adb945d8c4243064e299bcd98e71fc0f3bfeaf50aefa4ddcaf29084`.
-- P0-3C2: `pnpm test:unit` — PASS, 102/102.
-- P0-3C2: `pnpm test:integration` — PASS, 117/117.
-- P0-3C2: isolated `pnpm test:security` — PASS, 168/168; temporary root empty.
-- P0-3C2: `pnpm test` — PASS, 202/202 unique assertions.
-- P0-3C2: `pnpm verify`, built daemon/CLI/official-MCP/handoff-worker E2E, and
-  the two identical builds within that gate — PASS.
+- P0-4A: test discovery — exactly 19 sorted test files.
+- P0-4A: `pnpm test:unit` — PASS, 114/114.
+- P0-4A: `pnpm test:integration` — PASS, 117/117.
+- P0-4A: `pnpm test:security` — PASS, 180/180.
+- P0-4A: `pnpm test` — PASS, 214/214 unique assertions.
+- P0-4A `pnpm verify` passes typecheck, narrow lint, authoritative format, build,
+  full 214/214, and built daemon/CLI/official-MCP/handoff-worker E2E. Its two
+  builds emitted identical hashes.
 - `pnpm test:a11y` remains a truthful 0/0 exit-1 failure because no web app or
-  accessibility fixture exists. Both final independent reviews returned PASS.
+  accessibility fixture exists. Both P0-4A independent reviews pass.
 
 ## Exact next action
 
-Checkpoint the dual-reviewed P0-3C2 slice, then start the separately bounded
-deterministic local backup/validated isolated
-restore prerequisite. Do not fold backup into `.mem`, claim plaintext encryption,
-or skip rollback, identity, checksum, tombstone, designed-audit, and post-restore
-index-rebuild requirements.
+Checkpoint the dual-reviewed deterministic object/framing prerequisite, then
+implement strict mutation-free live-vault loading and exclusive `.mbak`
+publication. Do not fold
+backup into `.mem`, claim plaintext encryption, or skip later rollback, identity,
+checksum, tombstone, designed-audit, and post-restore index-rebuild requirements.
