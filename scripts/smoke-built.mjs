@@ -26,6 +26,20 @@ const daemonWorker = join(
   "dist",
   "handoff-loader-worker.js",
 );
+const proposalWorker = join(
+  repositoryRoot,
+  "apps",
+  "daemon",
+  "dist",
+  "proposal-loader-worker.js",
+);
+const relatedRecordWorker = join(
+  repositoryRoot,
+  "apps",
+  "daemon",
+  "dist",
+  "related-record-loader-worker.js",
+);
 const mcpEntry = join(repositoryRoot, "apps", "mcp", "dist", "index.js");
 const cliEntry = join(repositoryRoot, "apps", "cli", "dist", "index.js");
 const webHtml = join(repositoryRoot, "apps", "web", "dist", "index.html");
@@ -467,7 +481,14 @@ function runApiClientProbe(env, marker) {
   return result.stdout;
 }
 
-for (const artifact of [daemonEntry, daemonWorker, mcpEntry, cliEntry]) {
+for (const artifact of [
+  daemonEntry,
+  daemonWorker,
+  proposalWorker,
+  relatedRecordWorker,
+  mcpEntry,
+  cliEntry,
+]) {
   assert(existsSync(artifact), "required build artifact is missing");
   if (process.platform !== "win32")
     assert(
@@ -521,6 +542,40 @@ try {
   const sourceAssistantTokenFile = sourceAssistant.payload.tokenPath;
   sourceAssistantToken = readFileSync(sourceAssistantTokenFile, "utf8");
 
+  const builtProposal = await fetchJson(
+    sourceDaemon.url,
+    "/v1/propose",
+    sourceAssistantToken,
+    { canonicalText: "built proposal worker resolution" },
+  );
+  const builtProposalId = builtProposal.payload.proposal?.id;
+  assert(
+    typeof builtProposalId === "string",
+    "built daemon did not create the proposal-only fixture",
+  );
+  const builtProposalList = await fetchJson(
+    sourceDaemon.url,
+    "/v1/owner/proposals",
+    sourceDaemon.ownerToken,
+  );
+  assert(
+    builtProposalList.payload.kind === "owner_proposal_list" &&
+      builtProposalList.payload.total === 1 &&
+      builtProposalList.payload.contentIncluded === false,
+    "built daemon did not resolve the proposal list worker",
+  );
+  const builtProposalDetail = await fetchJson(
+    sourceDaemon.url,
+    `/v1/owner/proposals/${builtProposalId}`,
+    sourceDaemon.ownerToken,
+  );
+  assert(
+    builtProposalDetail.payload.kind === "owner_proposal_detail" &&
+      builtProposalDetail.payload.proposal?.candidate?.canonicalText ===
+        "built proposal worker resolution",
+    "built daemon did not resolve the proposal detail worker",
+  );
+
   const seeded = await fetchJson(
     sourceDaemon.url,
     "/v1/admin/record",
@@ -528,6 +583,35 @@ try {
     makeRecord(),
   );
   assert(seeded.response.status === 201, "source memory was not accepted");
+  const builtRelatedProposal = await fetchJson(
+    sourceDaemon.url,
+    "/v1/propose",
+    sourceAssistantToken,
+    {
+      operation: "update",
+      targetMemoryId: "mem_built_backup_restore",
+      canonicalText: "built related-record worker resolution",
+    },
+  );
+  const builtRelatedProposalId = builtRelatedProposal.payload.proposal?.id;
+  assert(
+    typeof builtRelatedProposalId === "string",
+    "built daemon did not create the related-record proposal fixture",
+  );
+  const builtRelatedDetail = await fetchJson(
+    sourceDaemon.url,
+    `/v1/owner/proposals/${builtRelatedProposalId}`,
+    sourceDaemon.ownerToken,
+  );
+  assert(
+    builtRelatedDetail.payload.kind === "owner_proposal_detail" &&
+      builtRelatedDetail.payload.relatedMemorySummaries?.length === 1 &&
+      builtRelatedDetail.payload.relatedMemorySummaries[0]?.id ===
+        "mem_built_backup_restore" &&
+      builtRelatedDetail.payload.relatedMemorySummaries[0]?.title ===
+        "Built backup restore durable record",
+    "built daemon did not resolve the related-record worker",
+  );
 
   const now = new Date();
   const isoNow = now.toISOString();
@@ -832,11 +916,14 @@ try {
     timeout: 3_000,
   });
   assert(
-    processes.status === 0 && !processes.stdout.includes(daemonWorker),
-    "handoff worker residue remained after preview",
+    processes.status === 0 &&
+      !processes.stdout.includes(daemonWorker) &&
+      !processes.stdout.includes(proposalWorker) &&
+      !processes.stdout.includes(relatedRecordWorker),
+    "daemon worker residue remained after preview",
   );
   process.stdout.write(
-    "built artifact e2e passed: web daemon cli api mcp backup-restore handoff-worker\n",
+    "built artifact e2e passed: web daemon cli api mcp backup-restore workers\n",
   );
 } finally {
   try {

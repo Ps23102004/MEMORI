@@ -41,6 +41,13 @@ verify is transport proof only: it obtains fresh CSRF immediately before each
 serialized POST and never retries an ambiguous mutation. Product workflows,
 memory/review screens, and owner mutations remain unavailable. Both independent
 cloud reviews (release and security) returned **PASS** with no findings.
+`P0-WEB-F2A` adds the strict read-only owner Review Inbox prerequisite: exact
+persisted-proposal validation, bounded owner-only list/detail wire and HTTP
+routes, strict Node and browser-owner clients, and descriptor-bound proposal and
+related-record workers. It adds no Review Inbox UI, proposal decision mutation,
+CLI command, or assistant MCP tool. Both final independent cloud reviews
+(`f2a_release_rereview` and `f2a_security_rereview`) returned **PASS**; the
+security review's focused run passed 73/73.
 
 ## Current revision and working tree
 
@@ -55,10 +62,47 @@ cloud reviews (release and security) returned **PASS** with no findings.
 - P0-4B checkpoint: `49c4f91`
 - P0-4C checkpoint: `3af2aab`
 - P0-4D checkpoint: `7be311d`
-- P0-WEB-F1 checkpoint base: `e0167eb`
-- This document records the independently reviewed P0-WEB-F1 implementation and
+- P0-WEB-F1 checkpoint: `cf2dfb4`
+- P0-WEB-F2A checkpoint base: `cf2dfb4`
+- This document records the independently reviewed P0-WEB-F2A implementation and
   current gates.
   Generated `dist` artifacts remain ignored.
+
+## P0-WEB-F2A read-only owner proposal contract / independent cloud review PASS
+
+- Persisted `MemoryProposalV1` values now pass exact accessor-free plain-data
+  validation, canonical dates and enums, operation/target and status/decision
+  relationships, bounded nested fields and arrays, safe identifiers, and a
+  256-KiB aggregate serialized ceiling. Normal proposal creation omits absent
+  optional fields rather than persisting own `undefined` properties.
+- Owner proposal loading is all-or-nothing. A short-lived worker is cwd-bound to
+  the opened proposal directory while the parent binds and rechecks both the
+  vault root and proposal directory. Stable no-follow regular-file reads, fatal
+  UTF-8, filename/ID binding, ordinal uniqueness, 1,024-entry and 8-MiB aggregate
+  limits, bounded output, and a five-second timeout fail closed without
+  quarantine or repair.
+- Exact owner-authenticated GET routes expose at most 128 deterministic
+  content-free list summaries and one full proposal detail. Detail reviews at
+  most 64 unique related IDs and returns only bounded record metadata summaries;
+  related canonical text and provenance never cross this wire.
+- Related records are read by a separate cwd-bound worker after the parent binds
+  and rechecks the vault root and memories directory. IDs and vault ID use a
+  bounded stdin envelope rather than process arguments. Every present record
+  must pass stable no-follow reading, fatal UTF-8, exact schema, complete hash,
+  filename/ID, and vault binding. Tombstoned or absent records are reported as
+  missing; malformed, linked, nonregular, changed, or wrong-vault references
+  close the detail without invoking snapshot quarantine.
+- Node and browser-owner clients use exact routes, safe proposal IDs, strict
+  response parsers, 512-KiB endpoint caps, the proposal's independent 256-KiB
+  aggregate cap, and no retries. Authentication rejection still hard-locks the
+  browser's memory-only session.
+- The built smoke resolves both new worker artifacts, exercises proposal list
+  and detail plus a related-memory summary, and proves no handoff, proposal, or
+  related-record worker remains after use. The assistant MCP surface remains
+  exactly four tools.
+- Implementation and both final reviews used cloud GPT/Codex only. No local
+  model was used, and Qwen 3.8 27B was explicitly skipped. Both final reviewers
+  returned PASS; the focused security review passed 73/73.
 
 ## P0-WEB-F1 owner-session transport / independent cloud review PASS
 
@@ -468,6 +512,13 @@ cloud reviews (release and security) returned **PASS** with no findings.
   `0.2` object-contract regressions.
 - Paths-with-spaces and basic traversal containment unit cases.
 - Proposal persistence is separated from approved memory in the current daemon authority.
+- Persisted proposals pass one exact 256-KiB schema boundary. Owner-only list and
+  detail reads are deterministic and bounded; malformed proposal authority fails
+  the complete inbox closed, while related-record detail reads are strict,
+  tombstone-aware, non-mutating, and omit canonical text and provenance.
+- Node and browser-owner proposal clients enforce exact GET routes, identifiers,
+  response shapes, endpoint and proposal aggregate caps, and no retries. No
+  decision route, Review Inbox UI, CLI operation, or MCP tool was added.
 - Daemon strict request schemas reject public `nowIso` fail-closed.
 - Production API-client construction uses credential files only; exact loopback URL validation includes bracketed IPv6 and refuses redirects before a second request or body resend.
 - API-client timeout/cancellation classification, descriptor-checked token files, bounded streaming UTF-8 decoding, response caps, malformed-envelope rejection, sanitized errors, and no automatic mutation retry are independently verified.
@@ -478,13 +529,18 @@ cloud reviews (release and security) returned **PASS** with no findings.
 - Controlled handoff reads enforce exact target, project, purpose, enabled/expiry policy, canonical approved-or-consumed deliverability, capsule expiry, canonical integrity, per-record policy, item count, and token budget gates. Authorized projections contain only delivered references and carry a recomputed hash; unavailable cases are assistant-indistinguishable while owner receipts retain hashed selectors and redaction evidence.
 - Persisted handoff files are loaded through a bounded inode-anchored child process with no-follow regular-file reads, fatal UTF-8, canonical filename/ID and duplicate checks, aggregate directory/byte/output/time limits, strict ordered parent protocol validation, and complete-write handling. Ancestor swaps, floods, malformed files, links, aliases, duplicates, and worker failures all fail closed without changing external targets.
 - Context preview can include the latest authorized requested/default-project handoff through the official MCP flag. Preview and explicit read share canonical selection; default-project record filtering/header/receipt metadata agree; consumed capsules retain canonical deliverability; unauthorized capsules do not influence the response; and the 40,000-byte UTF-8 passport ceiling omits whole memory/handoff items without Markdown/structure/hash drift.
-- Pinned esbuild emits five executable Node 22 ESM artifacts plus deterministic
-  browser HTML, JavaScript, and CSS. Two consecutive eight-artifact builds
+- Pinned esbuild emits seven executable Node 22 ESM artifacts plus deterministic
+  browser HTML, JavaScript, and CSS. Two consecutive ten-artifact builds
   produce the same sorted byte/hash manifest, reject repository paths, and do
   not ship the design-reference raster.
 - Package `main`, `bin`, `build`, and `start` fields resolve the emitted entries; source tests use an explicit source-only export condition so test behavior does not depend on stale `dist` state.
 - Pinned Prettier checks an explicit deterministic maintained scope and fails on drift; P0-2 expands it to 121 files by adding one focused test file.
-- The nonempty built-artifact E2E starts an OS-port-assigned daemon with a path-containing-spaces vault, creates real owner/assistant/handoff state, runs the executable CLI, initializes the built official MCP through its SDK client, delivers an active handoff through the emitted worker, and proves clean signal shutdown, port release, and process cleanup.
+- The nonempty built-artifact E2E starts an OS-port-assigned daemon with a
+  path-containing-spaces vault, creates real owner/assistant/handoff/proposal
+  state, exercises strict proposal list/detail plus a related-memory summary,
+  runs the executable CLI, initializes the built official MCP through its SDK
+  client, delivers an active handoff, and proves clean signal shutdown, port
+  release, and cleanup of all three daemon workers.
 - P0-WEB-F1 keeps the health export Node-free, credential-free, and GET-only.
   Its separate browser-owner export has no persistence or arbitrary-route seam:
   it admits only the same textual HTTP loopback host as the page, refuses an
@@ -522,68 +578,79 @@ cloud reviews (release and security) returned **PASS** with no findings.
   automatic secret checks, encryption, backup, cross-vault rewrite, and official
   conformance do not exist.
 - Benchmark: runs 200 records and 50 queries with four reported zero floors, but several metrics/floors are incomplete or hard-coded and the command rewrites a tracked artifact.
-- Web P0 is still partial beyond F1: the reviewed memory-only owner ceremony and
-  protected internal verify transport exist, but there is no bounded owner
-  read/review API contract, Review Inbox, memory/policy/handoff screen, or durable
-  automated axe/Playwright suite.
+- Web P0 is still partial beyond F2A: the reviewed memory-only owner ceremony,
+  protected internal verify transport, and bounded strict owner proposal
+  list/detail API clients exist, but there is no Review Inbox UI, proposal
+  decision lifecycle, memory/policy/handoff screen, or durable automated
+  axe/Playwright suite.
 
 ### FAIL
 
-- No new P0-WEB-F1 gate fails. This is not a whole-product release claim; the
+- No new P0-WEB-F2A gate fails. This is not a whole-product release claim; the
   remaining P0 items below still block release.
 
 ### UNKNOWN / not implemented
 
 - Review Inbox decision lifecycle.
-- Browser owner authentication/CSRF integration and owner product screens.
+- Owner product screens, including the read-only Review Inbox UI.
 - Automated axe and Playwright browser gates; the current nonempty a11y suite is
   static/contract coverage plus inspected browser behavior, not axe.
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
 
-## Current P0-WEB-F1 command evidence
+## Current P0-WEB-F2A command evidence
 
 - `pnpm typecheck` — **PASS**.
 - `pnpm lint` — exit 0; the narrow custom source-pattern scan remains **PARTIAL** rather than a general lint claim.
-- Authoritative format — **PASS**, 144 maintained files. `git diff --check` —
+- Authoritative format — **PASS**, 150 maintained files. `git diff --check` —
   **PASS**. The unrelated untracked `apps/mcp/src/bridge.ts` was quarantined,
   restored, and remained byte-identical at SHA-256
   `46acc5993e7f28689b525a1f6f37b6818f8f9a5104dfad4e97817d3be46a9df8`.
 - Test discovery — exactly 24 sorted `*.test.ts` files under `tests/`.
-- `pnpm test:unit` — **PASS**, 138/138.
-- `pnpm test:integration` — **PASS**, 189/189.
-- `pnpm test:security` — **PASS**, 252/252.
-- `pnpm test` — **PASS**, 301/301 unique assertions.
+- `pnpm test:unit` — **PASS**, 142/142.
+- `pnpm test:integration` — **PASS**, 199/199.
+- `pnpm test:security` — **PASS**, 265/265.
+- `pnpm test` — **PASS**, 314/314 unique assertions.
 - `pnpm test:a11y` — **PASS**, 15/15 nonempty accessibility/truth
   contracts. Automated axe remains unimplemented and is not claimed.
-- `pnpm verify` — **PASS**: typecheck, lint, 144-file format check, build,
-  301/301 full tests, 15/15 a11y contracts, and the substantive built E2E.
+- `pnpm verify` — **PASS**: typecheck, lint, 150-file format check, build,
+  314/314 full tests, 15/15 a11y contracts, and the substantive built E2E.
 - The two builds inside the final verify emitted this identical sorted manifest:
-  - `apps/cli/dist/index.js` — 61,661 bytes —
-    `8a4fd3305e6bffa4996c39130fd83e5d50fdf5ecb0972a47545d0c1a3df49d60`
-  - `apps/daemon/dist/handoff-loader-worker.js` — 19,504 bytes —
-    `77a9b908a547b37c543f5c09c0971f95189b4086856a7ca882d749b4fb237ef5`
-  - `apps/daemon/dist/index.js` — 1,235,940 bytes —
-    `f5de1c7f5903847915a0cf13783d12a6ff33b08073d069165be1b0059363ac1c`
-  - `apps/daemon/dist/server.js` — 1,234,889 bytes —
-    `6e5d3776fd79cbee8a92242601c85a6962a051495c49f5b5a5f6481674475cf9`
-  - `apps/mcp/dist/index.js` — 1,301,535 bytes —
-    `d4d8b2881d8138d2fbe741cd472a4c4b425e7ffb7e05b7199fa841d735b977d3`
+  - `apps/cli/dist/index.js` — 86,199 bytes —
+    `fc3d638641bbb305df4b674d260c856200a15659a17f4343edfd64ba2e3a5a7d`
+  - `apps/daemon/dist/handoff-loader-worker.js` — 19,548 bytes —
+    `0bec80b0aaaaa291f989e7e3c374dbddcb7ea6c0f49ebe1fc7683ebe002f4bad`
+  - `apps/daemon/dist/index.js` — 1,264,103 bytes —
+    `46578d8750aca170610a00403d0a4ff96276d0cc87484433d5246d709b30bae2`
+  - `apps/daemon/dist/proposal-loader-worker.js` — 17,774 bytes —
+    `bc3ac82e6fd3ad7b18136602046bd57dc763eee5d4440cfd29f4a991da7ef3a7`
+  - `apps/daemon/dist/related-record-loader-worker.js` — 22,478 bytes —
+    `aaf69a3d2999276ded394f5ebe6dbe888e433ea86807b347c5b9dcc7cac7079f`
+  - `apps/daemon/dist/server.js` — 1,263,052 bytes —
+    `c27ef4cee90a7cc57eba15fcf5b9d7513a1563c1b14459bfb1e5bcc06c8e7602`
+  - `apps/mcp/dist/index.js` — 1,326,121 bytes —
+    `e41c9dc176f0e0216c7d4ee2aa90d1a5b4b87a820e1499b512386a2a1fa6774b`
   - `apps/web/dist/assets/index.css` — 19,253 bytes —
     `ef26d1f4d3c0a2bff98348e3d13f4754e1507ced1a91a519ea4b87afcfd00267`
-  - `apps/web/dist/assets/index.js` — 43,762 bytes —
-    `f43e71fcef3c4da165f4fa374f91cc90c55f55b02a783b5d9babaed6fab1da1f`
+  - `apps/web/dist/assets/index.js` — 63,090 bytes —
+    `813d2d2c9627d95f19d364e7f9ba11060496f9d57ba850b2606cc28168ba75ae`
   - `apps/web/dist/index.html` — 11,308 bytes —
     `82f8f6d2e03607646e0a57933bd155ae633979c3ea5006d7306e2fdddc51b6a7`
 
 The built E2E covers web, daemon, CLI, API client, official MCP, backup,
-restore, and handoff worker.
+restore, strict owner proposal list/detail, related-memory summaries, and all
+three daemon workers.
 
 ## Security and privacy caveats
 
 - Policies govern only access through MEMORI; this is not an operating-system sandbox.
 - Authorized handoff delivery and active-handoff preview, denied-existence noninterference, proposal isolation, and official MCP lifecycle are proven for the current daemon/MCP paths. P0-2-C2 adds dual-reviewed current-path tombstone propagation, strict bounded journal authority, safe serialized projection replacement, stale-rebuild prevention, and zombie-write rejection; nonexistent future storage/export paths remain unclaimed.
 - Persisted handoff rejection deliberately leaves invalid entries in place because Node exposes no safe descriptor-relative rename/unlink primitive; every later load re-rejects them. Directory/aggregate/worker limits reject the complete handoff set, and unsupported no-follow platforms fail closed.
+- Unexpected or malformed persisted proposal entries make the entire owner inbox
+  unavailable until repaired. A corrupt referenced record makes that detail
+  unavailable. Both strict readers are non-mutating and deliberately do not
+  quarantine through descriptor-relative pathname operations Node cannot safely
+  express.
 - Current filtered security cleanup is proven under isolated temporary roots;
   remaining backup boundaries are web UI, automatic secret review, registry
   retirement, archive handling, and multi-daemon coordination.
@@ -594,17 +661,17 @@ restore, and handoff worker.
   portable file operations require a trusted, cooperatively controlled directory.
 - No P0 claim of encrypted backup, physical flash erasure, third-party log deletion, or official Portable Memory conformance is supported.
 
-## Files changed in the current P0-WEB-F1 tree
+## Files changed in the current P0-WEB-F2A tree
 
-P0-WEB-F1 adds the browser owner-session transport, daemon CSRF-cookie hardening,
-inline Unlock/Lock/status states, lifecycle/service-worker locks, focused owner
-and a11y contracts, F1 screenshots, and directly relevant durable docs. It does
-not inspect or claim unrelated workspace files.
+P0-WEB-F2A changes the proposal schema and owner wire, daemon authority/HTTP and
+the two strict worker boundaries, Node and browser-owner clients, four focused
+test files, build/smoke scripts, and directly relevant durable docs. It changes
+no web UI source and does not inspect or claim unrelated workspace files.
 
 ## Exact next implementation action
 
-Checkpoint the independently reviewed and fully verified P0-WEB-F1 slice. Next
-implement `P0-WEB-F2A`, the strict read-only owner Review Inbox contract:
-proposal validation plus owner-only list/detail APIs before any decision control
-or product mutation. Keep durable automated axe/Playwright coverage, benchmark
-correction, and release hardening visible.
+Checkpoint the independently reviewed and fully verified P0-WEB-F2A slice. Next
+implement `P0-WEB-F2B`, a UI-only read-only Review Inbox that consumes the strict
+list/detail clients. Add no approve, edit, reject, merge, supersede, expire, or
+other decision/mutation control. Keep durable automated axe/Playwright coverage,
+benchmark correction, and release hardening visible.

@@ -6,6 +6,10 @@ import type {
   AssistantPolicyV1,
   HandoffCapsuleV1,
   MemoryProposalV1,
+  OwnerProposalDetailResult,
+  OwnerProposalListResult,
+  OwnerProposalMemorySummary,
+  OwnerProposalSummary,
   AccessReceiptV1,
   VaultManifest,
   MemoryType,
@@ -22,6 +26,7 @@ import {
   validateAssistantPolicy,
   validateVaultManifest,
   validateMemoryRecord,
+  validateMemoryProposal,
   verifyMemoryRecordHash,
   validateHandoffCapsulePayload,
 } from "@memori/schema";
@@ -92,6 +97,12 @@ import {
   generateToken,
 } from "./auth.ts";
 import { loadHandoffCapsules } from "./handoff-files.ts";
+import { loadOwnerProposalsStrict } from "./proposal-files.ts";
+import { loadOwnerRelatedRecordsStrict } from "./related-record-files.ts";
+import {
+  MAX_OWNER_PROPOSAL_AGGREGATE_BYTES,
+  MAX_OWNER_PROPOSAL_COUNT,
+} from "./proposal-loader-protocol.ts";
 import { selectHandoff } from "./handoff-selection.ts";
 import {
   assertPortableApproval,
@@ -122,6 +133,11 @@ import {
 } from "./portable-transaction.ts";
 
 const OWNER_POLICY_ID = "__owner__";
+
+/** Strict owner inbox admission and projection ceilings. */
+export { MAX_OWNER_PROPOSAL_AGGREGATE_BYTES, MAX_OWNER_PROPOSAL_COUNT };
+export const MAX_OWNER_PROPOSAL_LIST_ITEMS = 128;
+export const MAX_OWNER_PROPOSAL_RELATED_MEMORIES = 64;
 
 function isSafeMemoryId(value: string): boolean {
   if (
@@ -256,7 +272,6 @@ interface Snapshot {
   records: MemoryRecordV1[];
   policies: Map<string, AssistantPolicyV1>;
   handoffs: HandoffCapsuleV1[];
-  proposals: MemoryProposalV1[];
   tombstones: Tombstone[];
   receipts: AccessReceiptV1[];
 }
@@ -575,21 +590,6 @@ export class Authority {
     const handoffs = loadHandoffCapsules(this.root).filter(
       (capsule) => !handoffReferencesTombstone(capsule, tombstonedMemoryIds),
     );
-    const proposals: MemoryProposalV1[] = [];
-    if (fs.existsSync(dirs.proposals)) {
-      for (const f of fs.readdirSync(dirs.proposals)) {
-        if (!f.endsWith(".json")) continue;
-        try {
-          proposals.push(
-            JSON.parse(
-              fs.readFileSync(path.join(dirs.proposals, f), "utf8"),
-            ) as MemoryProposalV1,
-          );
-        } catch {
-          /* skip malformed proposal */
-        }
-      }
-    }
     const receipts = (await receiptLog(this.root).readAll()).slice();
     this.manifest = readVault(this.root) ?? this.manifest;
     return {
@@ -597,9 +597,90 @@ export class Authority {
       records,
       policies,
       handoffs,
-      proposals,
       tombstones,
       receipts,
+    };
+  }
+
+  /**
+   * The owner inbox is deliberately all-or-nothing: any malformed proposal
+   * entry means no proposal projection is authoritative enough to return.
+   */
+  private loadOwnerProposalsStrict(): MemoryProposalV1[] {
+    const proposals = loadOwnerProposalsStrict(this.root);
+    if (proposals === undefined)
+      throw new AuthorityError(
+        "proposal_unavailable",
+        "owner proposal inbox is unavailable",
+      );
+    return proposals;
+  }
+
+  /**
+   * Detail reads never use snapshot(): review must not quarantine or otherwise
+   * mutate canonical records. Every referenced non-tombstoned leaf is bound,
+   * validated, and hash-verified; a corrupt referenced leaf closes the detail.
+   */
+  private async ownerProposalRelatedRecordsStrict(
+    ids: readonly string[],
+  ): Promise<Map<string, OwnerProposalMemorySummary>> {
+    try {
+      const tombstoned = new Set(
+        (await this.strictTombstones())
+          .filter((tombstone) => tombstone.kind === "memory")
+          .map((tombstone) => tombstone.targetId),
+      );
+      const requestedIds = ids.filter((id) => !tombstoned.has(id));
+      const records = loadOwnerRelatedRecordsStrict(
+        this.root,
+        this.vaultId,
+        requestedIds,
+      );
+      if (records === undefined) throw new Error("related records unavailable");
+      return records;
+    } catch {
+      throw new AuthorityError(
+        "proposal_unavailable",
+        "owner proposal inbox is unavailable",
+      );
+    }
+  }
+
+  private ownerProposalSummary(
+    proposal: MemoryProposalV1,
+  ): OwnerProposalSummary {
+    const candidate: OwnerProposalSummary["candidate"] = {};
+    if (proposal.candidate.type !== undefined)
+      candidate.type = proposal.candidate.type;
+    if (proposal.candidate.scope !== undefined) {
+      candidate.scope = {
+        kind: proposal.candidate.scope.kind,
+        ...(proposal.candidate.scope.id === undefined
+          ? {}
+          : { id: proposal.candidate.scope.id }),
+      };
+    }
+    if (proposal.candidate.sensitivity !== undefined)
+      candidate.sensitivity = proposal.candidate.sensitivity;
+    return {
+      id: proposal.id,
+      operation: proposal.operation,
+      ...(proposal.targetMemoryId === undefined
+        ? {}
+        : { targetMemoryId: proposal.targetMemoryId }),
+      candidate,
+      confidence: proposal.confidence,
+      source: {
+        assistantId: proposal.source.assistantId,
+        createdAt: proposal.source.createdAt,
+      },
+      duplicateCandidateCount: proposal.duplicateCandidateIds.length,
+      conflictCandidateCount: proposal.conflictCandidateIds.length,
+      sensitivityFlagCount: proposal.sensitivityFlags.length,
+      status: proposal.status,
+      ...(proposal.decidedAt === undefined
+        ? {}
+        : { decidedAt: proposal.decidedAt }),
     };
   }
 
@@ -1441,16 +1522,19 @@ export class Authority {
         confCands.push(r.id);
     }
 
+    const operation = req.operation ?? "create";
     const proposal: MemoryProposalV1 = {
       schemaVersion: 1,
       id: newId("prop"),
-      operation: req.operation ?? "create",
-      targetMemoryId: req.targetMemoryId,
+      operation,
+      ...(req.targetMemoryId === undefined
+        ? {}
+        : { targetMemoryId: req.targetMemoryId }),
       candidate: {
         canonicalText: req.canonicalText,
-        title: req.title,
-        type: req.type,
-        scope: req.scope,
+        ...(req.title === undefined ? {} : { title: req.title }),
+        ...(req.type === undefined ? {} : { type: req.type }),
+        ...(req.scope === undefined ? {} : { scope: req.scope }),
         sensitivity: req.sensitivity ?? "private",
         tags: [],
       },
@@ -1461,8 +1545,10 @@ export class Authority {
       confidence: req.confidence ?? 0.5,
       source: {
         assistantId: caller.role === "owner" ? "owner" : caller.assistantId,
-        sessionId: req.sessionId,
-        excerpt: req.sourceExcerpt,
+        ...(req.sessionId === undefined ? {} : { sessionId: req.sessionId }),
+        ...(req.sourceExcerpt === undefined
+          ? {}
+          : { excerpt: req.sourceExcerpt }),
         createdAt: nowIso,
       },
       duplicateCandidateIds: dupCands,
@@ -1470,6 +1556,12 @@ export class Authority {
       sensitivityFlags: [],
       status: "pending",
     };
+
+    try {
+      validateMemoryProposal(proposal);
+    } catch {
+      throw new AuthorityError("invalid_request", "proposal is invalid");
+    }
 
     const dirs = vaultPaths(this.root);
     await atomicWrite(
@@ -1509,6 +1601,80 @@ export class Authority {
         note: COPY.proposalSaved,
       },
     };
+  }
+
+  /** Exact, content-free, deterministic owner inbox projection. */
+  async ownerProposalList(caller: Caller): Promise<OwnerProposalListResult> {
+    this.assertOwner(caller);
+    return this.withPortableRead(async () => {
+      const proposals = this.loadOwnerProposalsStrict();
+      const total = proposals.length;
+      const items = proposals
+        .slice(0, MAX_OWNER_PROPOSAL_LIST_ITEMS)
+        .map((proposal) => this.ownerProposalSummary(proposal));
+      return {
+        kind: "owner_proposal_list",
+        schema: "memori-owner-proposals/1",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        total,
+        truncated: total > items.length,
+        contentIncluded: false,
+        proposals: items,
+      };
+    });
+  }
+
+  /** Exact owner detail projection for one persisted proposal. */
+  async ownerProposalDetail(
+    caller: Caller,
+    proposalId: string,
+  ): Promise<OwnerProposalDetailResult> {
+    this.assertOwner(caller);
+    if (!isSafeMemoryId(proposalId))
+      throw new AuthorityError(
+        "invalid_request",
+        "proposal identifier is invalid",
+      );
+    return this.withPortableRead(async () => {
+      const proposal = this.loadOwnerProposalsStrict().find(
+        (candidate) => candidate.id === proposalId,
+      );
+      if (proposal === undefined)
+        throw new AuthorityError("not_found", "proposal is unavailable");
+
+      const relatedIds = [
+        ...(proposal.targetMemoryId === undefined
+          ? []
+          : [proposal.targetMemoryId]),
+        ...proposal.duplicateCandidateIds,
+        ...proposal.conflictCandidateIds,
+      ].filter((id, index, all) => all.indexOf(id) === index);
+      const reviewedIds = relatedIds.slice(
+        0,
+        MAX_OWNER_PROPOSAL_RELATED_MEMORIES,
+      );
+      const records = await this.ownerProposalRelatedRecordsStrict(reviewedIds);
+      const relatedMemorySummaries: OwnerProposalMemorySummary[] = [];
+      const missingMemoryIds: string[] = [];
+      for (const id of reviewedIds) {
+        const record = records.get(id);
+        if (record === undefined) missingMemoryIds.push(id);
+        else relatedMemorySummaries.push(record);
+      }
+      return {
+        kind: "owner_proposal_detail",
+        schema: "memori-owner-proposal-detail/1",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        proposal,
+        relatedMemoryTotal: relatedIds.length,
+        relatedMemoryTruncated: relatedIds.length > reviewedIds.length,
+        relatedMemorySummaries,
+        missingMemoryIds,
+        contentIncluded: true,
+      };
+    });
   }
 
   // ---- owner-only durable writes ----------------------------------------

@@ -40,6 +40,106 @@ const VERIFY = {
   notes: [],
 } as const;
 
+const PROPOSAL = {
+  schemaVersion: 1,
+  id: "prop_browser_owner",
+  operation: "create",
+  candidate: {
+    canonicalText: "browser owner proposal content",
+    title: "Browser proposal",
+    type: "preference",
+    scope: { kind: "global", label: "Global owner scope" },
+    sensitivity: "private",
+    tags: ["review"],
+  },
+  rationale: "browser owner rationale",
+  confidence: 0.5,
+  source: {
+    assistantId: "assistant_browser",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  },
+  duplicateCandidateIds: [],
+  conflictCandidateIds: [],
+  sensitivityFlags: [],
+  status: "pending",
+} as const;
+
+const PROPOSAL_LIST = {
+  kind: "owner_proposal_list",
+  schema: "memori-owner-proposals/1",
+  vaultId: "vault_browser",
+  vaultRevision: "7",
+  total: 1,
+  truncated: false,
+  contentIncluded: false,
+  proposals: [
+    {
+      id: PROPOSAL.id,
+      operation: "create",
+      candidate: {
+        type: "preference",
+        scope: { kind: "global" },
+        sensitivity: "private",
+      },
+      confidence: 0.5,
+      source: {
+        assistantId: "assistant_browser",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      duplicateCandidateCount: 0,
+      conflictCandidateCount: 0,
+      sensitivityFlagCount: 0,
+      status: "pending",
+    },
+  ],
+} as const;
+
+const PROPOSAL_DETAIL = {
+  kind: "owner_proposal_detail",
+  schema: "memori-owner-proposal-detail/1",
+  vaultId: "vault_browser",
+  vaultRevision: "7",
+  proposal: PROPOSAL,
+  relatedMemoryTotal: 0,
+  relatedMemoryTruncated: false,
+  relatedMemorySummaries: [],
+  missingMemoryIds: [],
+  contentIncluded: true,
+} as const;
+
+/** Every field is individually valid; only escaped JSON aggregation overflows. */
+function aggregateOverflowProposal() {
+  const escaped = "\u0001".repeat(124);
+  return {
+    ...PROPOSAL,
+    candidate: {
+      ...PROPOSAL.candidate,
+      tags: Array.from(
+        { length: 256 },
+        (_, index) => `${escaped}${String(index).padStart(3, "0")}`,
+      ),
+    },
+    duplicateCandidateIds: Array.from(
+      { length: 256 },
+      (_, index) =>
+        `mem_dup_${String(index).padStart(3, "0")}_${"x".repeat(116)}`,
+    ),
+    conflictCandidateIds: Array.from(
+      { length: 256 },
+      (_, index) =>
+        `mem_conflict_${String(index).padStart(3, "0")}_${"y".repeat(111)}`,
+    ),
+    sensitivityFlags: Array.from(
+      { length: 64 },
+      (_, index) => `${"\u0002".repeat(253)}${String(index).padStart(3, "0")}`,
+    ),
+  };
+}
+
+function aggregateOverflowDetail() {
+  return { ...PROPOSAL_DETAIL, proposal: aggregateOverflowProposal() };
+}
+
 function jsonResponse(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
     status,
@@ -296,6 +396,195 @@ describe(
       assert.eq(errorCode(oversized), "response_too_large");
     });
 
+    it("uses only exact bounded GET proposal inbox routes and locks rejected owner access", async () => {
+      const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+      const session = await openedSession(async (input, init) => {
+        const url = String(input);
+        calls.push({ url, init });
+        if (url.endsWith("/status")) return jsonResponse(STATUS);
+        if (url.endsWith("/v1/owner/proposals"))
+          return jsonResponse(PROPOSAL_LIST);
+        if (url.endsWith(`/v1/owner/proposals/${PROPOSAL.id}`))
+          return jsonResponse(PROPOSAL_DETAIL);
+        return jsonResponse(
+          { error: { code: "not_found", message: "request rejected" } },
+          404,
+        );
+      });
+      const list = await session.proposalList();
+      const detail = await session.proposalDetail(PROPOSAL.id);
+      assert.eq(list.ok, true);
+      assert.eq(detail.ok, true);
+      if (list.ok) assert.eq(list.value, PROPOSAL_LIST);
+      if (detail.ok) assert.eq(detail.value, PROPOSAL_DETAIL);
+      assert.eq(
+        calls.map((call) => call.url),
+        [
+          "http://127.0.0.1:8787/status",
+          "http://127.0.0.1:8787/v1/owner/proposals",
+          `http://127.0.0.1:8787/v1/owner/proposals/${PROPOSAL.id}`,
+        ],
+      );
+      for (const call of calls.slice(1)) {
+        assert.eq(call.init?.method, "GET");
+        assert.eq(call.init?.body, undefined);
+        assert.eq(requestProperty(call.init, "cache"), "no-store");
+        const headers = call.init?.headers as Record<string, string>;
+        assert.eq(headers.authorization, `Bearer ${TEST_OWNER_CREDENTIAL}`);
+        assert.eq(headers["content-type"], undefined);
+        assert.eq(headers["x-csrf-token"], undefined);
+      }
+      assert.eq(
+        errorCode(await session.proposalDetail("../bad")),
+        "invalid_options",
+      );
+      assert.eq(calls.length, 3, "invalid ids never create a route request");
+      session.close();
+
+      const malformed = await openedSession(async (input) => {
+        if (String(input).endsWith("/status")) return jsonResponse(STATUS);
+        return jsonResponse({ ...PROPOSAL_LIST, contentIncluded: true });
+      });
+      assert.eq(
+        errorCode(await malformed.proposalList()),
+        "malformed_response",
+      );
+      malformed.close();
+
+      const oversized = await openedSession(async (input) => {
+        if (String(input).endsWith("/status")) return jsonResponse(STATUS);
+        return new Response("{}", {
+          status: 200,
+          headers: {
+            "content-length": String(512 * 1024 + 1),
+          },
+        });
+      });
+      assert.eq(
+        errorCode(await oversized.proposalList()),
+        "response_too_large",
+      );
+      oversized.close();
+
+      let malformedDetailCalls = 0;
+      const malformedDetail = await openedSession(async (input) => {
+        if (String(input).endsWith("/status")) return jsonResponse(STATUS);
+        malformedDetailCalls++;
+        return jsonResponse({
+          ...PROPOSAL_DETAIL,
+          proposal: {
+            ...PROPOSAL,
+            candidate: {
+              ...PROPOSAL.candidate,
+              scope: { kind: "global", id: "global_scope_is_invalid" },
+            },
+          },
+        });
+      });
+      const malformedDetailResult = await malformedDetail.proposalDetail(
+        PROPOSAL.id,
+      );
+      assert.eq(errorCode(malformedDetailResult), "malformed_response");
+      if (!malformedDetailResult.ok)
+        assert.ok(
+          !malformedDetailResult.error.message.includes(
+            "global_scope_is_invalid",
+          ),
+        );
+      assert.eq(
+        malformedDetailCalls,
+        1,
+        "malformed detail responses are not retried",
+      );
+      malformedDetail.close();
+
+      let aggregateCalls = 0;
+      const aggregateDetail = aggregateOverflowDetail();
+      assert.ok(
+        new TextEncoder().encode(JSON.stringify(aggregateDetail.proposal))
+          .byteLength >
+          256 * 1024,
+      );
+      assert.ok(
+        new TextEncoder().encode(JSON.stringify(aggregateDetail)).byteLength <
+          512 * 1024,
+      );
+      const aggregateOverflow = await openedSession(async (input) => {
+        if (String(input).endsWith("/status")) return jsonResponse(STATUS);
+        aggregateCalls++;
+        return jsonResponse(aggregateDetail);
+      });
+      assert.eq(
+        errorCode(await aggregateOverflow.proposalDetail(PROPOSAL.id)),
+        "malformed_response",
+      );
+      assert.eq(
+        aggregateCalls,
+        1,
+        "under-endpoint-cap detail responses are not retried",
+      );
+      aggregateOverflow.close();
+
+      let forbiddenListCalls = 0;
+      const forbiddenListScope = await openedSession(async (input) => {
+        if (String(input).endsWith("/status")) return jsonResponse(STATUS);
+        forbiddenListCalls++;
+        return jsonResponse({
+          ...PROPOSAL_LIST,
+          proposals: [
+            {
+              ...PROPOSAL_LIST.proposals[0],
+              candidate: {
+                ...PROPOSAL_LIST.proposals[0].candidate,
+                scope: { kind: "global", label: "must not be projected" },
+              },
+            },
+          ],
+        });
+      });
+      assert.eq(
+        errorCode(await forbiddenListScope.proposalList()),
+        "malformed_response",
+      );
+      assert.eq(forbiddenListCalls, 1, "forbidden list scopes are not retried");
+      forbiddenListScope.close();
+
+      const oversizedDetail = await openedSession(async (input) => {
+        if (String(input).endsWith("/status")) return jsonResponse(STATUS);
+        return new Response("{}", {
+          status: 200,
+          headers: { "content-length": String(512 * 1024 + 1) },
+        });
+      });
+      assert.eq(
+        errorCode(await oversizedDetail.proposalDetail(PROPOSAL.id)),
+        "response_too_large",
+      );
+      oversizedDetail.close();
+
+      let lockedCalls = 0;
+      const locked = await openedSession(async (input) => {
+        lockedCalls++;
+        if (String(input).endsWith("/status")) return jsonResponse(STATUS);
+        return jsonResponse(
+          {
+            error: {
+              code: "owner_required",
+              message: "remote proposal secret must not escape",
+            },
+          },
+          403,
+        );
+      });
+      const rejected = await locked.proposalList();
+      assert.eq(errorCode(rejected), "authentication_rejected");
+      if (!rejected.ok)
+        assert.ok(!rejected.error.message.includes("remote proposal secret"));
+      assert.eq(locked.closed, true);
+      assert.eq(errorCode(await locked.proposalList()), "session_closed");
+      assert.eq(lockedCalls, 2, "the hard lock prevents credential reuse");
+    });
+
     it("gets one fresh CSRF value immediately before each exact verify POST", async () => {
       const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
       let csrfIssue = 0;
@@ -482,9 +771,8 @@ describe(
           `unexpected browser owner capability: ${forbidden}`,
         );
       assert.ok(!source.includes("route: string"));
-      assert.ok(
-        source.includes('route: "/status" | "/v1/csrf" | "/v1/verify"'),
-      );
+      assert.ok(source.includes('"/v1/owner/proposals"'));
+      assert.ok(source.includes("`/v1/owner/proposals/${string}`"));
     });
   },
   ["unit", "integration", "security"],

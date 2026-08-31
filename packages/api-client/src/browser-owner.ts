@@ -15,6 +15,9 @@ export const MAX_BROWSER_OWNER_CREDENTIAL_BYTES = 1_024;
 const STATUS_RESPONSE_BYTES = 64 * 1024;
 const CSRF_RESPONSE_BYTES = 4 * 1024;
 const VERIFY_RESPONSE_BYTES = 256 * 1024;
+const OWNER_PROPOSAL_LIST_RESPONSE_BYTES = 512 * 1024;
+const OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES = 512 * 1024;
+const MAX_OWNER_PROPOSAL_SERIALIZED_BYTES = 256 * 1024;
 
 export interface BrowserOwnerStatus {
   vault: { id: string; indexRevision: number; available: boolean };
@@ -39,6 +42,114 @@ export interface BrowserOwnerVerifyReport {
     path_traversal_accepted: number;
   };
   notes: string[];
+}
+
+type BrowserOwnerMemoryType =
+  | "identity"
+  | "preference"
+  | "boundary"
+  | "project"
+  | "decision"
+  | "procedure"
+  | "commitment"
+  | "relationship"
+  | "correction"
+  | "temporary"
+  | "handoff"
+  | "reference";
+type BrowserOwnerScopeKind =
+  "global" | "workspace" | "project" | "person" | "organization" | "topic";
+type BrowserOwnerSensitivity =
+  "normal" | "personal" | "private" | "highly_sensitive";
+type BrowserOwnerProposalOperation =
+  "create" | "update" | "supersede" | "expire" | "delete_request";
+type BrowserOwnerProposalStatus =
+  "pending" | "approved" | "edited_and_approved" | "rejected" | "merged";
+
+export interface BrowserOwnerProposal {
+  schemaVersion: 1;
+  id: string;
+  operation: BrowserOwnerProposalOperation;
+  targetMemoryId?: string;
+  candidate: {
+    canonicalText: string;
+    title?: string;
+    type?: BrowserOwnerMemoryType;
+    scope?: { kind: BrowserOwnerScopeKind; id?: string; label?: string };
+    sensitivity?: BrowserOwnerSensitivity;
+    tags?: string[];
+  };
+  rationale: string;
+  confidence: number;
+  source: {
+    assistantId: string;
+    sessionId?: string;
+    excerpt?: string;
+    sourceHash?: string;
+    createdAt: string;
+  };
+  duplicateCandidateIds: string[];
+  conflictCandidateIds: string[];
+  sensitivityFlags: string[];
+  status: BrowserOwnerProposalStatus;
+  decidedAt?: string;
+  decisionNote?: string;
+}
+
+export interface BrowserOwnerProposalSummary {
+  id: string;
+  operation: BrowserOwnerProposalOperation;
+  targetMemoryId?: string;
+  candidate: {
+    type?: BrowserOwnerMemoryType;
+    scope?: { kind: BrowserOwnerScopeKind; id?: string };
+    sensitivity?: BrowserOwnerSensitivity;
+  };
+  confidence: number;
+  source: { assistantId: string; createdAt: string };
+  duplicateCandidateCount: number;
+  conflictCandidateCount: number;
+  sensitivityFlagCount: number;
+  status: BrowserOwnerProposalStatus;
+  decidedAt?: string;
+}
+
+export interface BrowserOwnerProposalList {
+  kind: "owner_proposal_list";
+  schema: "memori-owner-proposals/1";
+  vaultId: string;
+  vaultRevision: string;
+  total: number;
+  truncated: boolean;
+  contentIncluded: false;
+  proposals: BrowserOwnerProposalSummary[];
+}
+
+export interface BrowserOwnerProposalMemorySummary {
+  id: string;
+  title: string;
+  type: BrowserOwnerMemoryType;
+  status:
+    "proposed" | "active" | "disputed" | "superseded" | "expired" | "deleted";
+  scope: { kind: BrowserOwnerScopeKind; id?: string };
+  sensitivity: BrowserOwnerSensitivity;
+  confidence: number;
+  version: number;
+  updatedAt: string;
+  contentIncluded: false;
+}
+
+export interface BrowserOwnerProposalDetail {
+  kind: "owner_proposal_detail";
+  schema: "memori-owner-proposal-detail/1";
+  vaultId: string;
+  vaultRevision: string;
+  proposal: BrowserOwnerProposal;
+  relatedMemoryTotal: number;
+  relatedMemoryTruncated: boolean;
+  relatedMemorySummaries: BrowserOwnerProposalMemorySummary[];
+  missingMemoryIds: string[];
+  contentIncluded: true;
 }
 
 export type BrowserOwnerErrorCode =
@@ -96,6 +207,13 @@ export interface BrowserOwnerSession {
   verify(
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerVerifyReport>>;
+  proposalList(
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerProposalList>>;
+  proposalDetail(
+    proposalId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerProposalDetail>>;
   /** Observe automatic idle/authentication locks without receiving authority. */
   onClose(listener: () => void): () => void;
   /** Drops the bearer reference and aborts in-flight work; it does not rotate it. */
@@ -142,14 +260,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function exactRecord(
   value: unknown,
-  keys: readonly string[],
+  required: readonly string[],
+  optional: readonly string[] = [],
 ): Record<string, unknown> | undefined {
   if (!isRecord(value)) return;
   const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
+  const allowed = new Set([...required, ...optional]);
   if (
-    actual.length !== expected.length ||
-    actual.some((key, index) => key !== expected[index])
+    actual.some((key) => !allowed.has(key)) ||
+    required.some((key) => !Object.hasOwn(value, key))
   )
     return;
   return value;
@@ -166,6 +285,206 @@ function boundedString(value: unknown, maximum: number): string | undefined {
 function nonnegativeInteger(value: unknown): number | undefined {
   return Number.isSafeInteger(value) && (value as number) >= 0
     ? (value as number)
+    : undefined;
+}
+
+function hasUnpairedSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function boundedUtf8(
+  value: unknown,
+  maximum: number,
+  allowEmpty = false,
+): string | undefined {
+  if (
+    typeof value !== "string" ||
+    (!allowEmpty && value.length === 0) ||
+    value.includes("\0") ||
+    hasUnpairedSurrogate(value) ||
+    new TextEncoder().encode(value).byteLength > maximum
+  )
+    return;
+  return value;
+}
+
+function proposalId(value: unknown, maximum = 128): string | undefined {
+  const id = boundedUtf8(value, maximum);
+  if (id === undefined) return;
+  const lower = id.toLowerCase();
+  if (
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(id) ||
+    [
+      "con",
+      "prn",
+      "aux",
+      "nul",
+      "clock$",
+      "owner",
+      "root",
+      "admin",
+      "administrator",
+      "system",
+    ].includes(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower) ||
+    lower.startsWith("tmp") ||
+    lower.startsWith("temp") ||
+    lower.endsWith("tmp") ||
+    lower.endsWith("temp")
+  )
+    return;
+  return id;
+}
+
+function proposalAssistantId(value: unknown): string | undefined {
+  return value === "owner" ? value : proposalId(value, 64);
+}
+
+function canonicalIso(value: unknown): string | undefined {
+  const iso = boundedUtf8(value, 32);
+  if (iso === undefined) return;
+  const milliseconds = Date.parse(iso);
+  if (
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(iso) ||
+    !Number.isFinite(milliseconds) ||
+    new Date(milliseconds).toISOString() !== iso
+  )
+    return;
+  return iso;
+}
+
+function unit(value: unknown): number | undefined {
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1
+    ? value
+    : undefined;
+}
+
+function proposalScope(
+  value: unknown,
+  allowLabel = true,
+): { kind: BrowserOwnerScopeKind; id?: string; label?: string } | undefined {
+  const scope = exactRecord(
+    value,
+    ["kind"],
+    allowLabel ? ["id", "label"] : ["id"],
+  );
+  if (
+    scope === undefined ||
+    (scope.kind !== "global" &&
+      scope.kind !== "workspace" &&
+      scope.kind !== "project" &&
+      scope.kind !== "person" &&
+      scope.kind !== "organization" &&
+      scope.kind !== "topic")
+  )
+    return;
+  const hasId = Object.hasOwn(scope, "id");
+  if ((scope.kind === "global" && hasId) || (scope.kind !== "global" && !hasId))
+    return;
+  const id = hasId ? proposalId(scope.id) : undefined;
+  const label =
+    allowLabel && Object.hasOwn(scope, "label")
+      ? boundedUtf8(scope.label, 256)
+      : undefined;
+  if (
+    (hasId && id === undefined) ||
+    (allowLabel && Object.hasOwn(scope, "label") && label === undefined)
+  )
+    return;
+  return {
+    kind: scope.kind,
+    ...(id === undefined ? {} : { id }),
+    ...(label === undefined ? {} : { label }),
+  };
+}
+
+function proposalIdArray(
+  value: unknown,
+  maximum: number,
+): string[] | undefined {
+  if (!Array.isArray(value) || value.length > maximum) return;
+  const ids = value.map((item) => proposalId(item));
+  if (ids.some((id) => id === undefined)) return;
+  const normalized = ids as string[];
+  return new Set(normalized).size === normalized.length
+    ? normalized
+    : undefined;
+}
+
+function proposalTextArray(
+  value: unknown,
+  maximumItems: number,
+  maximumBytes: number,
+): string[] | undefined {
+  if (!Array.isArray(value) || value.length > maximumItems) return;
+  const text = value.map((item) => boundedUtf8(item, maximumBytes));
+  if (text.some((item) => item === undefined)) return;
+  const normalized = text as string[];
+  return new Set(normalized).size === normalized.length
+    ? normalized
+    : undefined;
+}
+
+function memoryType(value: unknown): BrowserOwnerMemoryType | undefined {
+  return value === "identity" ||
+    value === "preference" ||
+    value === "boundary" ||
+    value === "project" ||
+    value === "decision" ||
+    value === "procedure" ||
+    value === "commitment" ||
+    value === "relationship" ||
+    value === "correction" ||
+    value === "temporary" ||
+    value === "handoff" ||
+    value === "reference"
+    ? value
+    : undefined;
+}
+
+function sensitivity(value: unknown): BrowserOwnerSensitivity | undefined {
+  return value === "normal" ||
+    value === "personal" ||
+    value === "private" ||
+    value === "highly_sensitive"
+    ? value
+    : undefined;
+}
+
+function proposalStatus(
+  value: unknown,
+): BrowserOwnerProposalStatus | undefined {
+  return value === "pending" ||
+    value === "approved" ||
+    value === "edited_and_approved" ||
+    value === "rejected" ||
+    value === "merged"
+    ? value
+    : undefined;
+}
+
+function proposalOperation(
+  value: unknown,
+): BrowserOwnerProposalOperation | undefined {
+  return value === "create" ||
+    value === "update" ||
+    value === "supersede" ||
+    value === "expire" ||
+    value === "delete_request"
+    ? value
     : undefined;
 }
 
@@ -284,6 +603,460 @@ function parseVerify(value: unknown): BrowserOwnerVerifyReport | undefined {
     ok: row.ok,
     floors: normalizedFloors as BrowserOwnerVerifyReport["floors"],
     notes: [...row.notes] as string[],
+  };
+}
+
+function parseProposal(value: unknown): BrowserOwnerProposal | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "schemaVersion",
+      "id",
+      "operation",
+      "candidate",
+      "rationale",
+      "confidence",
+      "source",
+      "duplicateCandidateIds",
+      "conflictCandidateIds",
+      "sensitivityFlags",
+      "status",
+    ],
+    ["targetMemoryId", "decidedAt", "decisionNote"],
+  );
+  if (row === undefined || row.schemaVersion !== 1) return;
+  const id = proposalId(row.id);
+  const operation = proposalOperation(row.operation);
+  const status = proposalStatus(row.status);
+  const hasTarget = Object.hasOwn(row, "targetMemoryId");
+  const targetMemoryId = hasTarget ? proposalId(row.targetMemoryId) : undefined;
+  if (
+    id === undefined ||
+    operation === undefined ||
+    status === undefined ||
+    (hasTarget && targetMemoryId === undefined) ||
+    (operation === "create" && hasTarget) ||
+    (operation !== "create" && !hasTarget)
+  )
+    return;
+
+  const candidate = exactRecord(
+    row.candidate,
+    ["canonicalText"],
+    ["title", "type", "scope", "sensitivity", "tags"],
+  );
+  const source = exactRecord(
+    row.source,
+    ["assistantId", "createdAt"],
+    ["sessionId", "excerpt", "sourceHash"],
+  );
+  if (candidate === undefined || source === undefined) return;
+  const canonicalText = boundedUtf8(candidate.canonicalText, 32_000);
+  const title = Object.hasOwn(candidate, "title")
+    ? boundedUtf8(candidate.title, 512, true)
+    : undefined;
+  const type = Object.hasOwn(candidate, "type")
+    ? memoryType(candidate.type)
+    : undefined;
+  const scope = Object.hasOwn(candidate, "scope")
+    ? proposalScope(candidate.scope)
+    : undefined;
+  const candidateSensitivity = Object.hasOwn(candidate, "sensitivity")
+    ? sensitivity(candidate.sensitivity)
+    : undefined;
+  const tags = Object.hasOwn(candidate, "tags")
+    ? proposalTextArray(candidate.tags, 256, 128)
+    : undefined;
+  const assistantId = proposalAssistantId(source.assistantId);
+  const sessionId = Object.hasOwn(source, "sessionId")
+    ? proposalId(source.sessionId, 256)
+    : undefined;
+  const excerpt = Object.hasOwn(source, "excerpt")
+    ? boundedUtf8(source.excerpt, 8_000, true)
+    : undefined;
+  const sourceHash = Object.hasOwn(source, "sourceHash")
+    ? boundedUtf8(source.sourceHash, 64)
+    : undefined;
+  const createdAt = canonicalIso(source.createdAt);
+  const rationale = boundedUtf8(row.rationale, 8_000);
+  const confidence = unit(row.confidence);
+  const duplicateCandidateIds = proposalIdArray(row.duplicateCandidateIds, 256);
+  const conflictCandidateIds = proposalIdArray(row.conflictCandidateIds, 256);
+  const sensitivityFlags = proposalTextArray(row.sensitivityFlags, 64, 256);
+  const hasDecisionAt = Object.hasOwn(row, "decidedAt");
+  const decidedAt = hasDecisionAt ? canonicalIso(row.decidedAt) : undefined;
+  const hasDecisionNote = Object.hasOwn(row, "decisionNote");
+  const decisionNote = hasDecisionNote
+    ? boundedUtf8(row.decisionNote, 4_000)
+    : undefined;
+  if (
+    canonicalText === undefined ||
+    (Object.hasOwn(candidate, "title") && title === undefined) ||
+    (Object.hasOwn(candidate, "type") && type === undefined) ||
+    (Object.hasOwn(candidate, "scope") && scope === undefined) ||
+    (Object.hasOwn(candidate, "sensitivity") &&
+      candidateSensitivity === undefined) ||
+    (Object.hasOwn(candidate, "tags") && tags === undefined) ||
+    assistantId === undefined ||
+    (Object.hasOwn(source, "sessionId") && sessionId === undefined) ||
+    (Object.hasOwn(source, "excerpt") && excerpt === undefined) ||
+    (Object.hasOwn(source, "sourceHash") &&
+      (sourceHash === undefined || !/^[0-9a-f]{64}$/.test(sourceHash))) ||
+    createdAt === undefined ||
+    duplicateCandidateIds === undefined ||
+    conflictCandidateIds === undefined ||
+    sensitivityFlags === undefined ||
+    rationale === undefined ||
+    confidence === undefined ||
+    (status === "pending" && (hasDecisionAt || hasDecisionNote)) ||
+    (status !== "pending" && (!hasDecisionAt || decidedAt === undefined)) ||
+    (hasDecisionNote && decisionNote === undefined)
+  )
+    return;
+  const proposal: BrowserOwnerProposal = {
+    schemaVersion: 1,
+    id,
+    operation,
+    ...(targetMemoryId === undefined ? {} : { targetMemoryId }),
+    candidate: {
+      canonicalText,
+      ...(title === undefined ? {} : { title }),
+      ...(type === undefined ? {} : { type }),
+      ...(scope === undefined ? {} : { scope }),
+      ...(candidateSensitivity === undefined
+        ? {}
+        : { sensitivity: candidateSensitivity }),
+      ...(tags === undefined ? {} : { tags }),
+    },
+    rationale,
+    confidence,
+    source: {
+      assistantId,
+      ...(sessionId === undefined ? {} : { sessionId }),
+      ...(excerpt === undefined ? {} : { excerpt }),
+      ...(sourceHash === undefined ? {} : { sourceHash }),
+      createdAt,
+    },
+    duplicateCandidateIds,
+    conflictCandidateIds,
+    sensitivityFlags,
+    status,
+    ...(decidedAt === undefined ? {} : { decidedAt }),
+    ...(decisionNote === undefined ? {} : { decisionNote }),
+  };
+  if (
+    new TextEncoder().encode(JSON.stringify(proposal)).byteLength >
+    MAX_OWNER_PROPOSAL_SERIALIZED_BYTES
+  )
+    return;
+  return proposal;
+}
+
+function proposalRelatedIds(proposal: BrowserOwnerProposal): string[] {
+  return [
+    ...(proposal.targetMemoryId === undefined ? [] : [proposal.targetMemoryId]),
+    ...proposal.duplicateCandidateIds,
+    ...proposal.conflictCandidateIds,
+  ].filter((id, index, all) => all.indexOf(id) === index);
+}
+
+function parseProposalSummary(
+  value: unknown,
+): BrowserOwnerProposalSummary | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "id",
+      "operation",
+      "candidate",
+      "confidence",
+      "source",
+      "duplicateCandidateCount",
+      "conflictCandidateCount",
+      "sensitivityFlagCount",
+      "status",
+    ],
+    ["targetMemoryId", "decidedAt"],
+  );
+  if (row === undefined) return;
+  const id = proposalId(row.id);
+  const operation = proposalOperation(row.operation);
+  const status = proposalStatus(row.status);
+  const hasTarget = Object.hasOwn(row, "targetMemoryId");
+  const targetMemoryId = hasTarget ? proposalId(row.targetMemoryId) : undefined;
+  const candidate = exactRecord(
+    row.candidate,
+    [],
+    ["type", "scope", "sensitivity"],
+  );
+  const source = exactRecord(row.source, ["assistantId", "createdAt"]);
+  const type =
+    candidate !== undefined && Object.hasOwn(candidate, "type")
+      ? memoryType(candidate.type)
+      : undefined;
+  const scope =
+    candidate !== undefined && Object.hasOwn(candidate, "scope")
+      ? proposalScope(candidate.scope, false)
+      : undefined;
+  const candidateSensitivity =
+    candidate !== undefined && Object.hasOwn(candidate, "sensitivity")
+      ? sensitivity(candidate.sensitivity)
+      : undefined;
+  const assistantId =
+    source === undefined ? undefined : proposalAssistantId(source.assistantId);
+  const createdAt =
+    source === undefined ? undefined : canonicalIso(source.createdAt);
+  const hasDecisionAt = Object.hasOwn(row, "decidedAt");
+  const decidedAt = hasDecisionAt ? canonicalIso(row.decidedAt) : undefined;
+  const confidence = unit(row.confidence);
+  const duplicateCandidateCount = nonnegativeInteger(
+    row.duplicateCandidateCount,
+  );
+  const conflictCandidateCount = nonnegativeInteger(row.conflictCandidateCount);
+  const sensitivityFlagCount = nonnegativeInteger(row.sensitivityFlagCount);
+  if (
+    id === undefined ||
+    operation === undefined ||
+    status === undefined ||
+    candidate === undefined ||
+    source === undefined ||
+    (hasTarget && targetMemoryId === undefined) ||
+    (operation === "create" && hasTarget) ||
+    (operation !== "create" && !hasTarget) ||
+    (Object.hasOwn(candidate, "type") && type === undefined) ||
+    (Object.hasOwn(candidate, "scope") && scope === undefined) ||
+    (Object.hasOwn(candidate, "sensitivity") &&
+      candidateSensitivity === undefined) ||
+    assistantId === undefined ||
+    createdAt === undefined ||
+    confidence === undefined ||
+    duplicateCandidateCount === undefined ||
+    duplicateCandidateCount > 256 ||
+    conflictCandidateCount === undefined ||
+    conflictCandidateCount > 256 ||
+    sensitivityFlagCount === undefined ||
+    sensitivityFlagCount > 64 ||
+    (status === "pending" && hasDecisionAt) ||
+    (status !== "pending" && (!hasDecisionAt || decidedAt === undefined))
+  )
+    return;
+  return {
+    id,
+    operation,
+    ...(targetMemoryId === undefined ? {} : { targetMemoryId }),
+    candidate: {
+      ...(type === undefined ? {} : { type }),
+      ...(scope === undefined
+        ? {}
+        : {
+            scope: {
+              kind: scope.kind,
+              ...(scope.id === undefined ? {} : { id: scope.id }),
+            },
+          }),
+      ...(candidateSensitivity === undefined
+        ? {}
+        : { sensitivity: candidateSensitivity }),
+    },
+    confidence,
+    source: { assistantId, createdAt },
+    duplicateCandidateCount,
+    conflictCandidateCount,
+    sensitivityFlagCount,
+    status,
+    ...(decidedAt === undefined ? {} : { decidedAt }),
+  };
+}
+
+function parseProposalList(
+  value: unknown,
+): BrowserOwnerProposalList | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "total",
+    "truncated",
+    "contentIncluded",
+    "proposals",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_proposal_list" ||
+    row.schema !== "memori-owner-proposals/1" ||
+    row.contentIncluded !== false ||
+    typeof row.truncated !== "boolean" ||
+    !Array.isArray(row.proposals) ||
+    row.proposals.length > 128
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 10);
+  const total = nonnegativeInteger(row.total);
+  const proposals = row.proposals.map(parseProposalSummary);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    !/^(?:0|[1-9]\d{0,9})$/.test(vaultRevision) ||
+    Number(vaultRevision) > 2_147_483_647 ||
+    total === undefined ||
+    total > 1_024 ||
+    proposals.some((proposal) => proposal === undefined) ||
+    proposals.length !== Math.min(total, 128) ||
+    row.truncated !== total > proposals.length
+  )
+    return;
+  const normalized = proposals as BrowserOwnerProposalSummary[];
+  if (
+    new Set(normalized.map((proposal) => proposal.id)).size !==
+    normalized.length
+  )
+    return;
+  return {
+    kind: "owner_proposal_list",
+    schema: "memori-owner-proposals/1",
+    vaultId,
+    vaultRevision,
+    total,
+    truncated: row.truncated,
+    contentIncluded: false,
+    proposals: normalized,
+  };
+}
+
+function parseProposalMemorySummary(
+  value: unknown,
+): BrowserOwnerProposalMemorySummary | undefined {
+  const row = exactRecord(value, [
+    "id",
+    "title",
+    "type",
+    "status",
+    "scope",
+    "sensitivity",
+    "confidence",
+    "version",
+    "updatedAt",
+    "contentIncluded",
+  ]);
+  if (row === undefined || row.contentIncluded !== false) return;
+  const id = proposalId(row.id);
+  const title = boundedUtf8(row.title, 512);
+  const type = memoryType(row.type);
+  const scope = proposalScope(row.scope, false);
+  const recordSensitivity = sensitivity(row.sensitivity);
+  const confidence = unit(row.confidence);
+  const version = nonnegativeInteger(row.version);
+  const updatedAt = canonicalIso(row.updatedAt);
+  if (
+    id === undefined ||
+    title === undefined ||
+    type === undefined ||
+    (row.status !== "proposed" &&
+      row.status !== "active" &&
+      row.status !== "disputed" &&
+      row.status !== "superseded" &&
+      row.status !== "expired" &&
+      row.status !== "deleted") ||
+    scope === undefined ||
+    recordSensitivity === undefined ||
+    confidence === undefined ||
+    version === undefined ||
+    version < 1 ||
+    updatedAt === undefined
+  )
+    return;
+  return {
+    id,
+    title,
+    type,
+    status: row.status,
+    scope: {
+      kind: scope.kind,
+      ...(scope.id === undefined ? {} : { id: scope.id }),
+    },
+    sensitivity: recordSensitivity,
+    confidence,
+    version,
+    updatedAt,
+    contentIncluded: false,
+  };
+}
+
+function parseProposalDetail(
+  value: unknown,
+): BrowserOwnerProposalDetail | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "proposal",
+    "relatedMemoryTotal",
+    "relatedMemoryTruncated",
+    "relatedMemorySummaries",
+    "missingMemoryIds",
+    "contentIncluded",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_proposal_detail" ||
+    row.schema !== "memori-owner-proposal-detail/1" ||
+    row.contentIncluded !== true ||
+    typeof row.relatedMemoryTruncated !== "boolean" ||
+    !Array.isArray(row.relatedMemorySummaries) ||
+    !Array.isArray(row.missingMemoryIds) ||
+    row.relatedMemorySummaries.length > 64 ||
+    row.missingMemoryIds.length > 64
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 10);
+  const proposal = parseProposal(row.proposal);
+  const relatedMemoryTotal = nonnegativeInteger(row.relatedMemoryTotal);
+  const relatedMemorySummaries = row.relatedMemorySummaries.map(
+    parseProposalMemorySummary,
+  );
+  const missingMemoryIds = row.missingMemoryIds.map((id) => proposalId(id));
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    !/^(?:0|[1-9]\d{0,9})$/.test(vaultRevision) ||
+    Number(vaultRevision) > 2_147_483_647 ||
+    proposal === undefined ||
+    relatedMemoryTotal === undefined ||
+    relatedMemoryTotal > 513 ||
+    relatedMemorySummaries.some((summary) => summary === undefined) ||
+    missingMemoryIds.some((id) => id === undefined)
+  )
+    return;
+  const summaries =
+    relatedMemorySummaries as BrowserOwnerProposalMemorySummary[];
+  const missing = missingMemoryIds as string[];
+  const listedIds = [...summaries.map((summary) => summary.id), ...missing];
+  const expectedRelatedIds = proposalRelatedIds(proposal);
+  const reviewedRelatedIds = expectedRelatedIds.slice(0, 64);
+  if (
+    new Set(listedIds).size !== listedIds.length ||
+    relatedMemoryTotal !== expectedRelatedIds.length ||
+    listedIds.length !== Math.min(relatedMemoryTotal, 64) ||
+    listedIds.some((id) => !reviewedRelatedIds.includes(id)) ||
+    reviewedRelatedIds.some((id) => !listedIds.includes(id)) ||
+    row.relatedMemoryTruncated !== relatedMemoryTotal > listedIds.length
+  )
+    return;
+  return {
+    kind: "owner_proposal_detail",
+    schema: "memori-owner-proposal-detail/1",
+    vaultId,
+    vaultRevision,
+    proposal,
+    relatedMemoryTotal,
+    relatedMemoryTruncated: row.relatedMemoryTruncated,
+    relatedMemorySummaries: summaries,
+    missingMemoryIds: missing,
+    contentIncluded: true,
   };
 }
 
@@ -440,6 +1213,44 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     return result;
   }
 
+  async proposalList(
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerProposalList>> {
+    const result = await this.#request(
+      "GET",
+      "/v1/owner/proposals",
+      undefined,
+      OWNER_PROPOSAL_LIST_RESPONSE_BYTES,
+      parseProposalList,
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async proposalDetail(
+    proposalIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerProposalDetail>> {
+    const id = proposalId(proposalIdInput);
+    if (id === undefined) return failure("invalid_options");
+    const result = await this.#request(
+      "GET",
+      `/v1/owner/proposals/${id}`,
+      undefined,
+      OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES,
+      parseProposalDetail,
+      options,
+      false,
+    );
+    if (result.ok) {
+      if (result.value.proposal.id !== id) return failure("malformed_response");
+      this.#touch();
+    }
+    return result;
+  }
+
   async verify(
     options: BrowserOwnerRequestOptions = {},
   ): Promise<BrowserOwnerResult<BrowserOwnerVerifyReport>> {
@@ -486,7 +1297,12 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
 
   async #request<T>(
     method: "GET" | "POST",
-    route: "/status" | "/v1/csrf" | "/v1/verify",
+    route:
+      | "/status"
+      | "/v1/csrf"
+      | "/v1/verify"
+      | "/v1/owner/proposals"
+      | `/v1/owner/proposals/${string}`,
     body: unknown,
     maximumResponseBytes: number,
     parser: ResponseParser<T>,

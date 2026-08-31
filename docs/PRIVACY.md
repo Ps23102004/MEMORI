@@ -9,6 +9,10 @@ owner-approved text; a secret-value detector/rejection gate is not implemented.
 Treat all vault content as sensitive. Authentication bearer credentials are stored
 in private token files and must be protected as secrets.
 
+Proposals may contain canonical text, rationale, source excerpts or hashes, and
+decision metadata. They are sensitive vault content even while pending and are
+not approved memory.
+
 The current vault is not encrypted by MEMORI. A process running as the same OS user
 with unrestricted filesystem access can bypass MEMORI policy and read its files.
 
@@ -24,8 +28,13 @@ Optional Ollama support and a browser Privacy Center are design intentions, not
 implemented Phase 5A features. No claim is made about data handling by future model,
 browser, plugin, or third-party integrations.
 
-P0-WEB-F1 keeps health credential-free and adds only inline owner Unlock/Lock
-plus bounded owner status. The bearer field clears on submit and the bearer is
+P0-WEB-F1 keeps health credential-free and adds inline owner Unlock/Lock plus
+bounded owner status. F2A adds exact bounded owner-only proposal list/detail
+GETs to the browser client, but no Review Inbox UI or decision mutation. List
+responses contain bounded metadata and `contentIncluded:false`; detail
+intentionally returns the full proposal to the authenticated owner. Related
+memory summaries include bounded title/type/scope/status metadata while omitting
+canonical text and provenance. The bearer field clears on submit and the bearer is
 held only by one private in-memory session; it is not placed in a URL, build
 input, storage, service worker, log, telemetry, rendered status, or page state.
 Presentation preferences alone may use local storage. The daemon address is not
@@ -42,6 +51,10 @@ bearer reference. This is not secure erasure or rotation. Shipped IPv6 uses a
 `localhost` browser origin over an `::1` listener because Chromium rejects
 bracketed IPv6 CSP sources.
 
+Proposal reads are bodyless GETs and carry no CSRF token. Owner authentication
+rejection still hard-locks the memory-only browser session, and neither client
+retries a rejected or malformed proposal read.
+
 ## Logs and errors
 
 MCP stdout is reserved for official protocol frames. MCP and daemon lifecycle
@@ -50,6 +63,10 @@ MCP errors are designed not to include raw memory text, tokens, authorization he
 attacker URLs, absolute vault/token paths, raw selectors, stacks, or server error
 bodies. Owner-only receipts may retain bounded denied identifiers and hashed query or
 selector evidence; assistant summaries do not.
+
+The related-record worker receives owner-only vault and record identifiers in a
+bounded stdin envelope rather than process arguments. Proposal and related-record
+loader failures return fixed errors without echoing proposal or record content.
 
 Audit JSONL is bounded by row, entry count, and total bytes, uses fatal UTF-8 and
 strict tombstone validation, and tightens controlled POSIX storage to private
@@ -67,6 +84,8 @@ authoritative for current daemon search, preview, handoff selection, projection
 rebuild, and official MCP reads. Physical canonical/projection cleanup is resumable,
 and a truthful owner result reports pending cleanup. Current portable export/import
 and newly created strict local backups suppress tombstoned canonical records.
+F2A likewise reports tombstoned proposal-related records as missing rather than
+projecting their metadata.
 Isolated restore publishes the complete tombstone history before restored records
 and rebuilds its disposable projection. The P0-4D owner wire returns only bounded
 leaf names, hashes, revisions, counts, and status; no path, credential, identity,

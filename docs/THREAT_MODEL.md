@@ -32,7 +32,9 @@
    `HttpOnly`, `SameSite=Strict`, `Path=/v1/`, and TTL-bounded. Bounded server
    state binds token digest, exact Origin, credential digest, and expiry;
    duplicate cookie/header forms, mismatch, replay, expiry, and eviction reject.
-   Web F1 exposes no product mutation; internal verify proves the boundary.
+   Web F1 exposes no product mutation; internal verify proves the boundary. F2A
+   adds exact GET-only owner proposal reads, with no CSRF-bearing proposal
+   decision action.
 7. **Request/response ambiguity and leakage** — request bodies have Content-Length and
    streaming caps, fatal UTF-8/JSON decoding, strict operation schemas, and an input
    deadline before mutation dispatch. Responses are serialized and capped before
@@ -84,6 +86,16 @@
     Invalid regular-file/link records are quarantined under collision-safe names
     with a fixed reason when safely possible; invalid policies are skipped. This
     control passed two independent C2 reviews.
+14. **Malformed or racy owner proposal reads** — F2A validates persisted proposals
+    exactly and loads the proposal set all-or-nothing through a root/proposal
+    inode-bound worker with no-follow regular-file reads, fatal UTF-8,
+    filename/ID binding, deterministic ordering, and count/aggregate/output/time
+    caps. Detail uses a separate root/memories-bound worker; owner-only vault and
+    related IDs travel in bounded stdin rather than argv, and present records
+    must pass exact schema, filename/vault/ID, and complete-hash checks. Related
+    summaries omit canonical text and provenance. Tombstones become missing
+    references, strict reads never invoke quarantine, and exact owner routes plus
+    Node/browser parsers repeat endpoint, shape, identifier, and aggregate caps.
 
 ## Residual risk and honest limitations
 
@@ -95,6 +107,11 @@
 - Invalid persisted handoff entries remain on disk and are re-rejected because Node
   lacks a descriptor-relative safe rename/unlink primitive. Directory or aggregate
   limit failure rejects all persisted handoffs until the owner repairs the directory.
+- Unexpected or malformed proposal-directory entries make the complete owner
+  inbox unavailable until repaired. A malformed, linked, nonregular, changed, or
+  wrong-vault referenced record closes the affected detail without quarantine.
+  These workers fail closed but do not claim containment of a hostile same-user
+  filesystem process.
 - The record quarantine operation is fail-closed, recreates a symbolic link only
   from its stored link text, and never overwrites an existing quarantine entry,
   but Node still lacks a descriptor-relative rename/unlink primitive. Special
@@ -117,8 +134,9 @@
   input, configured private roots, explicit plaintext approval, exact hashes,
   durable status/recovery, and no assistant MCP expansion. Web workflows,
   archive extraction, official portable-memory conformance, automatic secret
-  scanning, the Review Inbox, accessibility, and optional model integration are
-  not implemented. Strict local `.mbak` publication and isolated restore are
+  scanning, the Review Inbox UI and decision lifecycle, accessibility, and
+  optional model integration are not implemented. Strict local `.mbak`
+  publication and isolated restore are
   plaintext and require cooperatively
   controlled same-user paths because Node lacks descriptor-relative pathname
   syscalls. A destination-parent replacement after `mkdir` but before open fails
@@ -126,9 +144,10 @@
   displaced parent.
 - The web F1 browser boundary proves credential-free health plus inline
   memory-only owner Unlock/Lock/status and internal protected verify transport.
-  Product workflows, owner read/review contracts, and a durable automated
-  axe/Playwright suite remain absent. One-shot real Chrome/Playwright release
-  evidence is not a maintained regression suite.
+  F2A adds strict read-only owner proposal routes and clients, but no Review
+  Inbox product UI or decision lifecycle. A durable automated axe/Playwright
+  suite remains absent; one-shot real Chrome/Playwright release evidence is not
+  a maintained regression suite.
 - Plain HTTP cannot authenticate the listener: a hostile local process may spoof
   a port or receive a bearer. Same-origin XSS, extensions, and DevTools can see
   or use the in-memory bearer. Close aborts in-flight work and drops the

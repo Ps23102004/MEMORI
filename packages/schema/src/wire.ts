@@ -67,6 +67,66 @@ export interface ProposalResult {
   };
 }
 
+/** Content-free owner inbox row. Proposal content is detail-only. */
+export interface OwnerProposalSummary {
+  id: string;
+  operation: MemoryProposalV1["operation"];
+  targetMemoryId?: string;
+  candidate: {
+    type?: MemoryType;
+    scope?: { kind: ScopeKind; id?: string };
+    sensitivity?: Sensitivity;
+  };
+  confidence: number;
+  source: { assistantId: string; createdAt: string };
+  duplicateCandidateCount: number;
+  conflictCandidateCount: number;
+  sensitivityFlagCount: number;
+  status: MemoryProposalV1["status"];
+  decidedAt?: string;
+}
+
+/** A related durable-memory projection; canonical/provenance content is omitted. */
+export interface OwnerProposalMemorySummary {
+  id: string;
+  title: string;
+  type: MemoryType;
+  status:
+    "proposed" | "active" | "disputed" | "superseded" | "expired" | "deleted";
+  scope: { kind: ScopeKind; id?: string };
+  sensitivity: Sensitivity;
+  confidence: number;
+  version: number;
+  updatedAt: string;
+  contentIncluded: false;
+}
+
+/** Exact bounded owner-only proposal inbox list result. */
+export interface OwnerProposalListResult {
+  kind: "owner_proposal_list";
+  schema: "memori-owner-proposals/1";
+  vaultId: string;
+  vaultRevision: string;
+  total: number;
+  truncated: boolean;
+  contentIncluded: false;
+  proposals: OwnerProposalSummary[];
+}
+
+/** Exact bounded owner-only proposal detail result. */
+export interface OwnerProposalDetailResult {
+  kind: "owner_proposal_detail";
+  schema: "memori-owner-proposal-detail/1";
+  vaultId: string;
+  vaultRevision: string;
+  proposal: MemoryProposalV1;
+  relatedMemoryTotal: number;
+  relatedMemoryTruncated: boolean;
+  relatedMemorySummaries: OwnerProposalMemorySummary[];
+  missingMemoryIds: string[];
+  contentIncluded: true;
+}
+
 export type AccessResult =
   SearchResult | ContextPreviewResult | HandoffResult | ProposalResult;
 

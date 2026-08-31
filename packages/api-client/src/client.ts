@@ -1,6 +1,10 @@
 import * as fs from "node:fs";
 import { TextDecoder } from "node:util";
-import type { AccessReceiptV1 } from "@memori/schema";
+import {
+  validateMemoryProposal,
+  type AccessReceiptV1,
+  type MemoryProposalV1,
+} from "@memori/schema";
 import {
   type BackupFileRequest,
   type BackupPublicationResult,
@@ -19,6 +23,9 @@ import {
   type IsolatedRestorePlanSummary,
   type IsolatedRestorePreviewRequest,
   type IsolatedRestoreResultMetadata,
+  type OwnerReviewDaemonClient,
+  type OwnerProposalDetailResult,
+  type OwnerProposalListResult,
   type ProposalResult,
   type ProposeRequest,
   type PortableActionSummary,
@@ -41,6 +48,8 @@ export const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 
 /** Default response-body cap. */
 export const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+export const OWNER_PROPOSAL_LIST_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES = 512 * 1024;
 
 /** Credential files are deliberately tiny; this bounds reads during races. */
 export const MAX_TOKEN_FILE_BYTES = 8 * 1024;
@@ -343,6 +352,440 @@ function responseInteger(value: unknown, maximum = 10_000): number {
   )
     fail("invalid_response", "daemon response is invalid");
   return value as number;
+}
+
+function hasUnpairedSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      index++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function responseBoundedUtf8(
+  value: unknown,
+  maximum: number,
+  allowEmpty = false,
+): string {
+  if (
+    typeof value !== "string" ||
+    (!allowEmpty && value.length === 0) ||
+    value.includes("\0") ||
+    hasUnpairedSurrogate(value) ||
+    Buffer.byteLength(value, "utf8") > maximum
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return value;
+}
+
+function responseOwnerId(value: unknown, maximum = 128): string {
+  const id = responseBoundedUtf8(value, maximum);
+  const lower = id.toLowerCase();
+  if (
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(id) ||
+    PORTABLE_RESERVED_IDS.has(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower) ||
+    lower.startsWith("tmp") ||
+    lower.startsWith("temp") ||
+    lower.endsWith("tmp") ||
+    lower.endsWith("temp")
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return id;
+}
+
+function responseProposalAssistantId(value: unknown): string {
+  return value === "owner" ? value : responseOwnerId(value, 64);
+}
+
+function responseCanonicalIso(value: unknown): string {
+  const iso = responseBoundedUtf8(value, 32);
+  const milliseconds = Date.parse(iso);
+  if (
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(iso) ||
+    !Number.isFinite(milliseconds) ||
+    new Date(milliseconds).toISOString() !== iso
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return iso;
+}
+
+function responseUnit(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > 1
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return value;
+}
+
+function responseOwnerScope(value: unknown): {
+  kind:
+    "global" | "workspace" | "project" | "person" | "organization" | "topic";
+  id?: string;
+} {
+  const scope = exactRecord(value, ["kind"], ["id"]);
+  if (
+    scope.kind !== "global" &&
+    scope.kind !== "workspace" &&
+    scope.kind !== "project" &&
+    scope.kind !== "person" &&
+    scope.kind !== "organization" &&
+    scope.kind !== "topic"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const hasId = Object.hasOwn(scope, "id");
+  if ((scope.kind === "global" && hasId) || (scope.kind !== "global" && !hasId))
+    fail("invalid_response", "daemon response is invalid");
+  return {
+    kind: scope.kind,
+    ...(hasId ? { id: responseOwnerId(scope.id) } : {}),
+  };
+}
+
+function ownerProposalSummary(
+  value: unknown,
+): OwnerProposalListResult["proposals"][number] {
+  const row = exactRecord(
+    value,
+    [
+      "id",
+      "operation",
+      "candidate",
+      "confidence",
+      "source",
+      "duplicateCandidateCount",
+      "conflictCandidateCount",
+      "sensitivityFlagCount",
+      "status",
+    ],
+    ["targetMemoryId", "decidedAt"],
+  );
+  if (
+    row.operation !== "create" &&
+    row.operation !== "update" &&
+    row.operation !== "supersede" &&
+    row.operation !== "expire" &&
+    row.operation !== "delete_request"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const hasTarget = Object.hasOwn(row, "targetMemoryId");
+  if (
+    (row.operation === "create" && hasTarget) ||
+    (row.operation !== "create" && !hasTarget)
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const candidate = exactRecord(
+    row.candidate,
+    [],
+    ["type", "scope", "sensitivity"],
+  );
+  if (
+    Object.hasOwn(candidate, "type") &&
+    candidate.type !== "identity" &&
+    candidate.type !== "preference" &&
+    candidate.type !== "boundary" &&
+    candidate.type !== "project" &&
+    candidate.type !== "decision" &&
+    candidate.type !== "procedure" &&
+    candidate.type !== "commitment" &&
+    candidate.type !== "relationship" &&
+    candidate.type !== "correction" &&
+    candidate.type !== "temporary" &&
+    candidate.type !== "handoff" &&
+    candidate.type !== "reference"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  if (
+    Object.hasOwn(candidate, "sensitivity") &&
+    candidate.sensitivity !== "normal" &&
+    candidate.sensitivity !== "personal" &&
+    candidate.sensitivity !== "private" &&
+    candidate.sensitivity !== "highly_sensitive"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const source = exactRecord(row.source, ["assistantId", "createdAt"]);
+  if (
+    row.status !== "pending" &&
+    row.status !== "approved" &&
+    row.status !== "edited_and_approved" &&
+    row.status !== "rejected" &&
+    row.status !== "merged"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const hasDecisionAt = Object.hasOwn(row, "decidedAt");
+  if (
+    (row.status === "pending" && hasDecisionAt) ||
+    (row.status !== "pending" && !hasDecisionAt)
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return {
+    id: responseOwnerId(row.id),
+    operation: row.operation,
+    ...(hasTarget
+      ? { targetMemoryId: responseOwnerId(row.targetMemoryId) }
+      : {}),
+    candidate: {
+      ...(Object.hasOwn(candidate, "type")
+        ? {
+            type: candidate.type as OwnerProposalListResult["proposals"][number]["candidate"]["type"],
+          }
+        : {}),
+      ...(Object.hasOwn(candidate, "scope")
+        ? { scope: responseOwnerScope(candidate.scope) }
+        : {}),
+      ...(Object.hasOwn(candidate, "sensitivity")
+        ? {
+            sensitivity:
+              candidate.sensitivity as OwnerProposalListResult["proposals"][number]["candidate"]["sensitivity"],
+          }
+        : {}),
+    },
+    confidence: responseUnit(row.confidence),
+    source: {
+      assistantId: responseProposalAssistantId(source.assistantId),
+      createdAt: responseCanonicalIso(source.createdAt),
+    },
+    duplicateCandidateCount: responseInteger(row.duplicateCandidateCount, 256),
+    conflictCandidateCount: responseInteger(row.conflictCandidateCount, 256),
+    sensitivityFlagCount: responseInteger(row.sensitivityFlagCount, 64),
+    status: row.status,
+    ...(hasDecisionAt
+      ? { decidedAt: responseCanonicalIso(row.decidedAt) }
+      : {}),
+  };
+}
+
+function ownerProposalList(value: unknown): OwnerProposalListResult {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "total",
+    "truncated",
+    "contentIncluded",
+    "proposals",
+  ]);
+  if (
+    row.kind !== "owner_proposal_list" ||
+    row.schema !== "memori-owner-proposals/1" ||
+    row.contentIncluded !== false ||
+    typeof row.truncated !== "boolean" ||
+    !Array.isArray(row.proposals) ||
+    row.proposals.length > 128
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const total = responseInteger(row.total, 1_024);
+  if (
+    row.proposals.length !== Math.min(total, 128) ||
+    row.truncated !== total > row.proposals.length
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const proposals = row.proposals.map(ownerProposalSummary);
+  if (
+    new Set(proposals.map((proposal) => proposal.id)).size !== proposals.length
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const result: OwnerProposalListResult = {
+    kind: "owner_proposal_list",
+    schema: "memori-owner-proposals/1",
+    vaultId: responseOwnerId(row.vaultId),
+    vaultRevision: responseBoundedUtf8(row.vaultRevision, 10),
+    total,
+    truncated: row.truncated,
+    contentIncluded: false,
+    proposals,
+  };
+  if (
+    !/^(?:0|[1-9]\d{0,9})$/.test(result.vaultRevision) ||
+    Number(result.vaultRevision) > 2_147_483_647
+  )
+    fail("invalid_response", "daemon response is invalid");
+  if (
+    Buffer.byteLength(JSON.stringify(result), "utf8") >
+    OWNER_PROPOSAL_LIST_RESPONSE_BYTES
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return result;
+}
+
+function ownerProposal(value: unknown): MemoryProposalV1 {
+  try {
+    validateMemoryProposal(value);
+  } catch {
+    return fail("invalid_response", "daemon response is invalid");
+  }
+  return value;
+}
+
+function ownerProposalRelatedIds(proposal: MemoryProposalV1): string[] {
+  return [
+    ...(proposal.targetMemoryId === undefined ? [] : [proposal.targetMemoryId]),
+    ...proposal.duplicateCandidateIds,
+    ...proposal.conflictCandidateIds,
+  ].filter((id, index, all) => all.indexOf(id) === index);
+}
+
+function ownerProposalMemorySummary(
+  value: unknown,
+): OwnerProposalDetailResult["relatedMemorySummaries"][number] {
+  const row = exactRecord(value, [
+    "id",
+    "title",
+    "type",
+    "status",
+    "scope",
+    "sensitivity",
+    "confidence",
+    "version",
+    "updatedAt",
+    "contentIncluded",
+  ]);
+  if (
+    row.type !== "identity" &&
+    row.type !== "preference" &&
+    row.type !== "boundary" &&
+    row.type !== "project" &&
+    row.type !== "decision" &&
+    row.type !== "procedure" &&
+    row.type !== "commitment" &&
+    row.type !== "relationship" &&
+    row.type !== "correction" &&
+    row.type !== "temporary" &&
+    row.type !== "handoff" &&
+    row.type !== "reference"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  if (
+    row.status !== "proposed" &&
+    row.status !== "active" &&
+    row.status !== "disputed" &&
+    row.status !== "superseded" &&
+    row.status !== "expired" &&
+    row.status !== "deleted"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  if (
+    (row.sensitivity !== "normal" &&
+      row.sensitivity !== "personal" &&
+      row.sensitivity !== "private" &&
+      row.sensitivity !== "highly_sensitive") ||
+    row.contentIncluded !== false
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const version = responseInteger(row.version, 2_147_483_647);
+  if (version < 1) fail("invalid_response", "daemon response is invalid");
+  return {
+    id: responseOwnerId(row.id),
+    title: responseBoundedUtf8(row.title, 512),
+    type: row.type,
+    status: row.status,
+    scope: responseOwnerScope(row.scope),
+    sensitivity: row.sensitivity,
+    confidence: responseUnit(row.confidence),
+    version,
+    updatedAt: responseCanonicalIso(row.updatedAt),
+    contentIncluded: false,
+  };
+}
+
+function ownerProposalDetail(value: unknown): OwnerProposalDetailResult {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "proposal",
+    "relatedMemoryTotal",
+    "relatedMemoryTruncated",
+    "relatedMemorySummaries",
+    "missingMemoryIds",
+    "contentIncluded",
+  ]);
+  if (
+    row.kind !== "owner_proposal_detail" ||
+    row.schema !== "memori-owner-proposal-detail/1" ||
+    row.contentIncluded !== true ||
+    typeof row.relatedMemoryTruncated !== "boolean" ||
+    !Array.isArray(row.relatedMemorySummaries) ||
+    !Array.isArray(row.missingMemoryIds) ||
+    row.relatedMemorySummaries.length > 64 ||
+    row.missingMemoryIds.length > 64
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const proposal = ownerProposal(row.proposal);
+  const relatedMemoryTotal = responseInteger(row.relatedMemoryTotal, 513);
+  const relatedMemorySummaries = row.relatedMemorySummaries.map(
+    ownerProposalMemorySummary,
+  );
+  const missingMemoryIds = row.missingMemoryIds.map((id) =>
+    responseOwnerId(id),
+  );
+  const listedIds = [
+    ...relatedMemorySummaries.map((summary) => summary.id),
+    ...missingMemoryIds,
+  ];
+  const expectedRelatedIds = ownerProposalRelatedIds(proposal);
+  const reviewedRelatedIds = expectedRelatedIds.slice(0, 64);
+  if (
+    new Set(listedIds).size !== listedIds.length ||
+    relatedMemoryTotal !== expectedRelatedIds.length ||
+    listedIds.length !== Math.min(relatedMemoryTotal, 64) ||
+    listedIds.some((id) => !reviewedRelatedIds.includes(id)) ||
+    reviewedRelatedIds.some((id) => !listedIds.includes(id)) ||
+    row.relatedMemoryTruncated !== relatedMemoryTotal > listedIds.length
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const result: OwnerProposalDetailResult = {
+    kind: "owner_proposal_detail",
+    schema: "memori-owner-proposal-detail/1",
+    vaultId: responseOwnerId(row.vaultId),
+    vaultRevision: responseBoundedUtf8(row.vaultRevision, 10),
+    proposal,
+    relatedMemoryTotal,
+    relatedMemoryTruncated: row.relatedMemoryTruncated,
+    relatedMemorySummaries,
+    missingMemoryIds,
+    contentIncluded: true,
+  };
+  if (
+    !/^(?:0|[1-9]\d{0,9})$/.test(result.vaultRevision) ||
+    Number(result.vaultRevision) > 2_147_483_647 ||
+    Buffer.byteLength(JSON.stringify(result), "utf8") >
+      OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return result;
+}
+
+function ownerProposalIdForRequest(value: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 128 ||
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(value)
+  )
+    return fail("invalid_client_options", "proposal identifier is invalid");
+  const lower = value.toLowerCase();
+  if (
+    PORTABLE_RESERVED_IDS.has(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower) ||
+    lower.startsWith("tmp") ||
+    lower.startsWith("temp") ||
+    lower.endsWith("tmp") ||
+    lower.endsWith("temp")
+  )
+    return fail("invalid_client_options", "proposal identifier is invalid");
+  return value;
 }
 
 const PORTABLE_RESERVED_IDS = new Set([
@@ -843,7 +1286,7 @@ async function cancelBody(response: Response): Promise<void> {
 }
 
 /** Loopback-only HTTP client. Identity comes solely from its loaded bearer. */
-export class LoopbackDaemonClient implements DaemonClient {
+export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
   readonly base: string;
   readonly loopback = true;
   private readonly token: string;
@@ -883,6 +1326,7 @@ export class LoopbackDaemonClient implements DaemonClient {
     options: RequestOptions | undefined,
     expected: ExpectedEnvelope = "record",
     outcomeSensitive = false,
+    maximumResponseBytes = this.maxResponseBytes,
   ): Promise<T> {
     const timeoutMs = validatePositiveInteger(
       options?.timeoutMs ?? this.timeoutMs,
@@ -942,7 +1386,7 @@ export class LoopbackDaemonClient implements DaemonClient {
         body: serializedBody,
         signal: controller.signal,
       });
-      return await this.readJson<T>(response, expected);
+      return await this.readJson<T>(response, expected, maximumResponseBytes);
     } catch (error) {
       if (error instanceof ExplicitDaemonRejection) {
         if (outcomeSensitive && error.outcomeUnknown)
@@ -971,6 +1415,7 @@ export class LoopbackDaemonClient implements DaemonClient {
   private async readJson<T>(
     response: Response,
     expected: ExpectedEnvelope,
+    maximumResponseBytes: number,
   ): Promise<T> {
     // Reject redirects before consulting Location or decoding any body. This
     // keeps both redirect metadata and server-controlled content inert.
@@ -986,7 +1431,7 @@ export class LoopbackDaemonClient implements DaemonClient {
       const declaredLength = Number(lengthHeader);
       if (
         !Number.isSafeInteger(declaredLength) ||
-        declaredLength > this.maxResponseBytes
+        declaredLength > maximumResponseBytes
       ) {
         await cancelBody(response);
         return fail(
@@ -1007,7 +1452,7 @@ export class LoopbackDaemonClient implements DaemonClient {
           if (done) break;
           if (value === undefined) continue;
           size += value.byteLength;
-          if (size > this.maxResponseBytes) {
+          if (size > maximumResponseBytes) {
             try {
               await reader.cancel();
             } catch {
@@ -1157,6 +1602,41 @@ export class LoopbackDaemonClient implements DaemonClient {
       options,
       "array",
     );
+  }
+
+  async ownerProposalList(
+    options?: RequestOptions,
+  ): Promise<OwnerProposalListResult> {
+    const payload = await this.request<unknown>(
+      "GET",
+      "/v1/owner/proposals",
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_PROPOSAL_LIST_RESPONSE_BYTES),
+    );
+    return ownerProposalList(payload);
+  }
+
+  async ownerProposalDetail(
+    proposalId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerProposalDetailResult> {
+    const id = ownerProposalIdForRequest(proposalId);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/proposals/${id}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES),
+    );
+    const detail = ownerProposalDetail(payload);
+    if (detail.proposal.id !== id)
+      return fail("invalid_response", "daemon response is invalid");
+    return detail;
   }
 
   ownerCreateAssistantProfile(

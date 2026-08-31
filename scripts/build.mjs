@@ -29,6 +29,14 @@ const packages = {
       ["apps/daemon/src/index.ts", "index.js"],
       ["apps/daemon/src/server.ts", "server.js"],
       ["apps/daemon/src/handoff-loader-worker.ts", "handoff-loader-worker.js"],
+      [
+        "apps/daemon/src/proposal-loader-worker.ts",
+        "proposal-loader-worker.js",
+      ],
+      [
+        "apps/daemon/src/related-record-loader-worker.ts",
+        "related-record-loader-worker.js",
+      ],
     ],
   },
   mcp: {

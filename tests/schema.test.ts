@@ -6,12 +6,15 @@ import {
   contentHashOf,
   MAX_ASSISTANT_POLICY_BYTES,
   MAX_MEMORY_RECORD_BYTES,
+  MAX_MEMORY_PROPOSAL_BYTES,
   validateAssistantPolicy,
   validateMemoryRecord,
+  validateMemoryProposal,
   verifyMemoryRecordHash,
   assertSensitivityNotLowered,
   type ContextPreviewRequest,
   type MemoryRecordV1,
+  type MemoryProposalV1,
 } from "@memori/schema";
 import { evaluatePolicy } from "@memori/policy";
 import { makeMemory, makePolicy, isoNow } from "./helpers.ts";
@@ -74,6 +77,36 @@ function hashOf(
     createdBy: "user",
   };
   return canonicalHash(contentPayload(rec));
+}
+
+function makeProposal(over: Partial<MemoryProposalV1> = {}): MemoryProposalV1 {
+  const proposal: MemoryProposalV1 = {
+    schemaVersion: 1,
+    id: "prop_schema_test",
+    operation: "create",
+    candidate: {
+      canonicalText: "A bounded proposed memory",
+      title: "Proposal title",
+      type: "preference",
+      scope: { kind: "global" },
+      sensitivity: "private",
+      tags: ["proposal"],
+    },
+    rationale: "The assistant observed this fact.",
+    confidence: 0.5,
+    source: {
+      assistantId: "assistant_schema",
+      sessionId: "session_schema",
+      excerpt: "bounded source excerpt",
+      sourceHash: "a".repeat(64),
+      createdAt: isoNow(),
+    },
+    duplicateCandidateIds: [],
+    conflictCandidateIds: [],
+    sensitivityFlags: [],
+    status: "pending",
+  };
+  return { ...proposal, ...over };
 }
 
 describe("canonical serialization & hashing", () => {
@@ -344,6 +377,153 @@ describe(
         !arrayGetterCalled,
         "validator rejects array accessors without invoking them",
       );
+    });
+  },
+  ["unit", "security"],
+);
+
+describe(
+  "strict persisted proposal validation",
+  () => {
+    it("accepts a complete pending proposal and an exact decided shape", () => {
+      const pending = makeProposal();
+      validateMemoryProposal(pending);
+      const decided = makeProposal({
+        status: "approved",
+        decidedAt: "2026-01-02T00:00:00.000Z",
+        decisionNote: "Approved after owner review.",
+      });
+      validateMemoryProposal(decided);
+    });
+
+    it("rejects malformed proposal ids, enums, source/candidate/decision shapes", () => {
+      const invalid: unknown[] = [];
+      const badId = jsonClone(makeProposal()) as unknown as Record<
+        string,
+        unknown
+      >;
+      badId.id = "../proposal";
+      invalid.push(badId);
+
+      const unknownRoot = jsonClone(makeProposal()) as unknown as Record<
+        string,
+        unknown
+      >;
+      unknownRoot.untrusted = true;
+      invalid.push(unknownRoot);
+
+      const badCandidate = jsonClone(makeProposal()) as unknown as Record<
+        string,
+        unknown
+      >;
+      (badCandidate.candidate as Record<string, unknown>).canonicalText = "";
+      (badCandidate.candidate as Record<string, unknown>).unknown = true;
+      invalid.push(badCandidate);
+
+      const badSource = jsonClone(makeProposal()) as unknown as Record<
+        string,
+        unknown
+      >;
+      (badSource.source as Record<string, unknown>).sourceHash = "A".repeat(64);
+      invalid.push(badSource);
+
+      const floatingScope = jsonClone(makeProposal()) as unknown as Record<
+        string,
+        unknown
+      >;
+      (floatingScope.candidate as Record<string, unknown>).scope = {
+        kind: "project",
+      };
+      invalid.push(floatingScope);
+
+      const createTarget = jsonClone(makeProposal()) as unknown as Record<
+        string,
+        unknown
+      >;
+      createTarget.targetMemoryId = "mem_target";
+      invalid.push(createTarget);
+
+      const updateWithoutTarget = jsonClone(
+        makeProposal({ operation: "update" }),
+      ) as unknown as Record<string, unknown>;
+      invalid.push(updateWithoutTarget);
+
+      const pendingDecision = jsonClone(makeProposal()) as unknown as Record<
+        string,
+        unknown
+      >;
+      pendingDecision.decidedAt = isoNow();
+      invalid.push(pendingDecision);
+
+      const decidedWithoutTime = jsonClone(
+        makeProposal({ status: "rejected" }),
+      ) as unknown as Record<string, unknown>;
+      invalid.push(decidedWithoutTime);
+
+      for (const value of invalid)
+        assert.throws(
+          () => validateMemoryProposal(value),
+          "invalid persisted proposal must be rejected",
+        );
+    });
+
+    it("rejects inherited, accessor, sparse, and aggregate-overflow proposal data", () => {
+      const valid = makeProposal();
+      const inherited = Object.assign(
+        Object.create({ inherited: true }) as Record<string, unknown>,
+        valid,
+      );
+      assert.throws(() => validateMemoryProposal(inherited));
+
+      const accessor = jsonClone(valid) as unknown as Record<string, unknown>;
+      let getterCalled = false;
+      Object.defineProperty(accessor, "rationale", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          getterCalled = true;
+          return "must not execute";
+        },
+      });
+      assert.throws(() => validateMemoryProposal(accessor));
+      assert.ok(!getterCalled, "proposal accessors must not execute");
+
+      const sparse = jsonClone(valid) as unknown as Record<string, unknown>;
+      const candidates = sparse.duplicateCandidateIds as unknown[];
+      candidates.length = 2;
+      candidates[0] = "mem_existing";
+      assert.throws(() => validateMemoryProposal(sparse));
+
+      const escaped = "\u0001".repeat(124);
+      const oversized = makeProposal({
+        candidate: {
+          ...valid.candidate,
+          tags: Array.from(
+            { length: 256 },
+            (_, index) => `${escaped}${String(index).padStart(3, "0")}`,
+          ),
+        },
+        duplicateCandidateIds: Array.from(
+          { length: 256 },
+          (_, index) =>
+            `mem_dup_${String(index).padStart(3, "0")}_${"x".repeat(116)}`,
+        ),
+        conflictCandidateIds: Array.from(
+          { length: 256 },
+          (_, index) =>
+            `mem_conflict_${String(index).padStart(3, "0")}_${"y".repeat(111)}`,
+        ),
+        sensitivityFlags: Array.from(
+          { length: 64 },
+          (_, index) =>
+            `${"\u0002".repeat(253)}${String(index).padStart(3, "0")}`,
+        ),
+      });
+      assert.ok(
+        Buffer.byteLength(JSON.stringify(oversized), "utf8") >
+          MAX_MEMORY_PROPOSAL_BYTES,
+      );
+      assert.throws(() => validateMemoryProposal(oversized));
     });
   },
   ["unit", "security"],

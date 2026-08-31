@@ -88,6 +88,116 @@ function restoreOutcome(status: "committed" | "cleanup_pending" = "committed") {
   };
 }
 
+function ownerProposal(id = "prop_owner_client") {
+  return {
+    schemaVersion: 1,
+    id,
+    operation: "create",
+    candidate: {
+      canonicalText: "owner proposal canonical text",
+      title: "Owner proposal",
+      type: "preference",
+      scope: { kind: "global", label: "Global owner scope" },
+      sensitivity: "private",
+      tags: ["review"],
+    },
+    rationale: "owner proposal rationale",
+    confidence: 0.5,
+    source: {
+      assistantId: "assistant_client",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+    duplicateCandidateIds: [],
+    conflictCandidateIds: [],
+    sensitivityFlags: [],
+    status: "pending",
+  } as const;
+}
+
+function ownerProposalList() {
+  return {
+    kind: "owner_proposal_list",
+    schema: "memori-owner-proposals/1",
+    vaultId: "vault_client",
+    vaultRevision: "3",
+    total: 1,
+    truncated: false,
+    contentIncluded: false,
+    proposals: [
+      {
+        id: "prop_owner_client",
+        operation: "create",
+        candidate: {
+          type: "preference",
+          scope: { kind: "global" },
+          sensitivity: "private",
+        },
+        confidence: 0.5,
+        source: {
+          assistantId: "assistant_client",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+        duplicateCandidateCount: 0,
+        conflictCandidateCount: 0,
+        sensitivityFlagCount: 0,
+        status: "pending",
+      },
+    ],
+  } as const;
+}
+
+function ownerProposalDetail(id = "prop_owner_client") {
+  return {
+    kind: "owner_proposal_detail",
+    schema: "memori-owner-proposal-detail/1",
+    vaultId: "vault_client",
+    vaultRevision: "3",
+    proposal: ownerProposal(id),
+    relatedMemoryTotal: 0,
+    relatedMemoryTruncated: false,
+    relatedMemorySummaries: [],
+    missingMemoryIds: [],
+    contentIncluded: true,
+  } as const;
+}
+
+/** Every field is individually valid; only escaped JSON aggregation overflows. */
+function aggregateOverflowProposal(id = "prop_owner_client") {
+  const proposal = ownerProposal(id);
+  const escaped = "\u0001".repeat(124);
+  return {
+    ...proposal,
+    candidate: {
+      ...proposal.candidate,
+      tags: Array.from(
+        { length: 256 },
+        (_, index) => `${escaped}${String(index).padStart(3, "0")}`,
+      ),
+    },
+    duplicateCandidateIds: Array.from(
+      { length: 256 },
+      (_, index) =>
+        `mem_dup_${String(index).padStart(3, "0")}_${"x".repeat(116)}`,
+    ),
+    conflictCandidateIds: Array.from(
+      { length: 256 },
+      (_, index) =>
+        `mem_conflict_${String(index).padStart(3, "0")}_${"y".repeat(111)}`,
+    ),
+    sensitivityFlags: Array.from(
+      { length: 64 },
+      (_, index) => `${"\u0002".repeat(253)}${String(index).padStart(3, "0")}`,
+    ),
+  };
+}
+
+function aggregateOverflowDetail(id = "prop_owner_client") {
+  return {
+    ...ownerProposalDetail(id),
+    proposal: aggregateOverflowProposal(id),
+  };
+}
+
 interface RunningServer {
   baseUrl: string;
   close(): Promise<void>;
@@ -444,6 +554,10 @@ describe(
           body: rawBody === "" ? undefined : JSON.parse(rawBody),
         });
         if (req.url === "/v1/receipts") sendJson(res, []);
+        else if (req.url === "/v1/owner/proposals")
+          sendJson(res, ownerProposalList());
+        else if (req.url === "/v1/owner/proposals/prop_owner_client")
+          sendJson(res, ownerProposalDetail());
         else sendJson(res, {});
       });
       try {
@@ -474,6 +588,8 @@ describe(
           await client.ownerVerify({ signal });
           await client.ownerRebuild({ signal });
           await client.ownerReceipts({ signal });
+          await client.ownerProposalList({ signal });
+          await client.ownerProposalDetail("prop_owner_client", { signal });
           await client.ownerCreateAssistantProfile(
             {
               assistantId: "a",
@@ -501,6 +617,8 @@ describe(
           "POST /v1/verify",
           "POST /v1/rebuild",
           "GET /v1/receipts",
+          "GET /v1/owner/proposals",
+          "GET /v1/owner/proposals/prop_owner_client",
           "POST /v1/admin/policy",
         ],
       );
@@ -525,6 +643,170 @@ describe(
             "credential metadata is never serialized",
           );
         }
+      }
+    });
+
+    it("strictly parses bounded owner proposal reads without retries or route escape", async () => {
+      let listCalls = 0;
+      let detailCalls = 0;
+      let mode:
+        | "valid"
+        | "malformed"
+        | "forbidden_list_scope"
+        | "oversized"
+        | "mismatch"
+        | "malformed_detail"
+        | "aggregate_detail"
+        | "oversized_detail" = "valid";
+      const aggregateDetail = aggregateOverflowDetail();
+      assert.ok(
+        Buffer.byteLength(JSON.stringify(aggregateDetail.proposal), "utf8") >
+          256 * 1024,
+      );
+      assert.ok(
+        Buffer.byteLength(JSON.stringify(aggregateDetail), "utf8") < 512 * 1024,
+      );
+      const server = await startServer("127.0.0.1", (req, res) => {
+        if (req.url === "/v1/owner/proposals") {
+          listCalls++;
+          if (mode === "oversized") {
+            res.writeHead(200, {
+              "content-type": "application/json",
+              "content-length": String(512 * 1024 + 1),
+            });
+            res.end("{}");
+            return;
+          }
+          if (mode === "malformed") {
+            sendJson(res, {
+              ...ownerProposalList(),
+              contentIncluded: true,
+            });
+            return;
+          }
+          if (mode === "forbidden_list_scope") {
+            sendJson(res, {
+              ...ownerProposalList(),
+              proposals: [
+                {
+                  ...ownerProposalList().proposals[0],
+                  candidate: {
+                    ...ownerProposalList().proposals[0].candidate,
+                    scope: { kind: "global", label: "must not be projected" },
+                  },
+                },
+              ],
+            });
+            return;
+          }
+          sendJson(res, ownerProposalList());
+          return;
+        }
+        if (req.url === "/v1/owner/proposals/prop_owner_client") {
+          detailCalls++;
+          if (mode === "oversized_detail") {
+            res.writeHead(200, {
+              "content-type": "application/json",
+              "content-length": String(512 * 1024 + 1),
+            });
+            res.end("{}");
+            return;
+          }
+          if (mode === "malformed_detail") {
+            sendJson(res, {
+              ...ownerProposalDetail(),
+              proposal: {
+                ...ownerProposal(),
+                candidate: {
+                  ...ownerProposal().candidate,
+                  scope: { kind: "global", id: "invalid_global_scope" },
+                },
+              },
+            });
+            return;
+          }
+          if (mode === "aggregate_detail") {
+            sendJson(res, aggregateDetail);
+            return;
+          }
+          sendJson(
+            res,
+            mode === "mismatch"
+              ? ownerProposalDetail("prop_wrong_detail")
+              : ownerProposalDetail(),
+          );
+          return;
+        }
+        sendJson(
+          res,
+          { error: { code: "not_found", message: "request rejected" } },
+          404,
+        );
+      });
+      try {
+        const client = new LoopbackDaemonClient({
+          baseUrl: server.baseUrl,
+          testOnlyToken: TOKEN,
+        });
+        const list = await client.ownerProposalList();
+        const detail = await client.ownerProposalDetail("prop_owner_client");
+        assert.eq(list, ownerProposalList());
+        assert.eq(detail, ownerProposalDetail());
+        assert.eq(listCalls, 1);
+        assert.eq(detailCalls, 1);
+
+        mode = "malformed";
+        await asyncClientError(
+          "invalid_response",
+          () => client.ownerProposalList(),
+          [TOKEN, "contentIncluded"],
+        );
+        assert.eq(listCalls, 2, "a malformed read response is never retried");
+
+        mode = "forbidden_list_scope";
+        await asyncClientError("invalid_response", () =>
+          client.ownerProposalList(),
+        );
+        assert.eq(listCalls, 3, "a forbidden list scope is never retried");
+
+        mode = "oversized";
+        await asyncClientError("response_too_large", () =>
+          client.ownerProposalList(),
+        );
+        assert.eq(listCalls, 4, "the per-endpoint list cap is enforced once");
+
+        mode = "mismatch";
+        await asyncClientError(
+          "invalid_response",
+          () => client.ownerProposalDetail("prop_owner_client"),
+          ["prop_wrong_detail"],
+        );
+        assert.eq(detailCalls, 2, "detail mismatches are never retried");
+        mode = "malformed_detail";
+        await asyncClientError("invalid_response", () =>
+          client.ownerProposalDetail("prop_owner_client"),
+        );
+        assert.eq(detailCalls, 3, "a malformed detail is never retried");
+        mode = "aggregate_detail";
+        await asyncClientError("invalid_response", () =>
+          client.ownerProposalDetail("prop_owner_client"),
+        );
+        assert.eq(
+          detailCalls,
+          4,
+          "an under-endpoint-cap proposal aggregate is rejected once",
+        );
+        mode = "oversized_detail";
+        await asyncClientError("response_too_large", () =>
+          client.ownerProposalDetail("prop_owner_client"),
+        );
+        assert.eq(detailCalls, 5, "the detail endpoint cap is enforced once");
+        await asyncClientError("invalid_client_options", () =>
+          client.ownerProposalDetail("../route-escape"),
+        );
+        assert.eq(detailCalls, 5, "invalid detail ids never dispatch");
+      } finally {
+        await server.close();
       }
     });
 

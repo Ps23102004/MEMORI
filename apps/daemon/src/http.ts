@@ -1654,6 +1654,8 @@ function ownerRoute(pathname: string): boolean {
   return (
     pathname === "/status" ||
     pathname === "/v1/receipts" ||
+    pathname === "/v1/owner/proposals" ||
+    ownerProposalDetailId(pathname) !== undefined ||
     pathname === "/v1/verify" ||
     pathname === "/v1/rebuild" ||
     pathname === "/v1/admin/policy" ||
@@ -1664,6 +1666,22 @@ function ownerRoute(pathname: string): boolean {
     pathname.startsWith("/v1/admin/restore/") ||
     pathname.startsWith("/v1/admin/portable/")
   );
+}
+
+/** Exact one-segment owner proposal detail route; no wildcard dispatch. */
+function ownerProposalDetailId(pathname: string): string | undefined {
+  const prefix = "/v1/owner/proposals/";
+  if (!pathname.startsWith(prefix)) return;
+  const proposalId = pathname.slice(prefix.length);
+  if (
+    proposalId.length === 0 ||
+    proposalId.includes("/") ||
+    proposalId.includes("%") ||
+    proposalId === "." ||
+    proposalId === ".."
+  )
+    return;
+  return proposalId;
 }
 
 function sendPreflight(res: http.ServerResponse, origin: string): void {
@@ -1829,6 +1847,21 @@ async function handleRequest(
       return send(res, 200, runtime.authority.status(), responseConfig);
     if (pathname === "/v1/receipts" && method === "GET")
       return send(res, 200, await runtime.authority.receipts(), responseConfig);
+    if (pathname === "/v1/owner/proposals" && method === "GET")
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerProposalList(caller),
+        responseConfig,
+      );
+    const proposalId = ownerProposalDetailId(pathname);
+    if (proposalId !== undefined && method === "GET")
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerProposalDetail(caller, proposalId),
+        responseConfig,
+      );
     if (pathname === "/v1/verify" && method === "POST") {
       if (!emptyBody.safeParse(body).success)
         return fail(res, 400, "invalid_request", responseConfig);

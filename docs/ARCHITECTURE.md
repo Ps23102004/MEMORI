@@ -10,7 +10,7 @@ MCP SDK server ── credential-backed HTTP ├──► daemon ──► canon
   └── official SDK stdio client          │                  ├── records/audit/policy
                                          │                  └── bounded handoff loader
 web health client ── credential-free GET /health ─┤
-web owner session ── bearer status + protected verify proof ─┘
+web owner session ── bearer status + proposal GETs + verify proof ─┘
 ```
 
 - The **daemon** is the storage, policy, authorization-time, audit, and mutation
@@ -26,11 +26,12 @@ web owner session ── bearer status + protected verify proof ─┘
   assistant setup/config, safe daemon startup, and the bounded assistant operations.
   Generated generic and Qwen Code descriptors point to the built MCP entry when the
   CLI itself is built and never embed token content.
-- The **web F1** app is a static browser bundle and exact-loopback server. Health
-  remains a credential-free `GET /health`. A separate browser-only owner client
-  supports inline memory-only Unlock/Lock and bounded `/status`; its internal
-  `/v1/verify` POST exists only to prove protected transport. No product workflow
-  or owner mutation is exposed.
+- The **web** app is a static browser bundle and exact-loopback server. Health
+  remains a credential-free `GET /health`. Its browser-only owner client supports
+  inline memory-only Unlock/Lock, bounded `/status`, and strict owner proposal
+  list/detail GETs; the F2A read methods are not yet rendered as a product screen.
+  The internal `/v1/verify` POST exists only to prove protected transport. No
+  proposal decision or other owner mutation is exposed.
 
 ## Browser health boundary
 
@@ -61,6 +62,9 @@ TTL-bounded; server state binds token digest, exact Origin, credential digest,
 and expiry in a bounded store. Cookie/header duplication, mismatch, replay,
 expiry, and eviction reject. The browser serializes verify, gets fresh CSRF
 immediately before each POST, and never retries an ambiguous dispatched request.
+Proposal list/detail calls are exact bounded GETs with no request body or CSRF
+header. Both the Node and browser owner clients validate the complete response
+shape and byte ceilings and never retry a rejected or malformed read.
 
 ## Data and authorization
 
@@ -88,6 +92,13 @@ immediately before each POST, and never retries an ambiguous dispatched request.
   Every record scope requires an explicit policy allow; project records and
   nonempty record project-sharing allow-lists also bind to the effective
   request/default project.
+- P0-WEB-F2A places an exact 256-KiB schema boundary in front of persisted
+  proposals and exposes only owner-authenticated `GET /v1/owner/proposals` and
+  `GET /v1/owner/proposals/:proposalId`. Lists contain at most 128 deterministic
+  content-free rows. Detail returns one full proposal plus at most 64 bounded
+  related-memory metadata summaries; it never returns related canonical text or
+  provenance. There is no decision route, web product screen, CLI command, or MCP
+  expansion in this slice.
 - Context Passports admit only complete items under both the token budget and the
   40,000-byte UTF-8 cap; Markdown, structured items, omission evidence, token counts,
   and hashes describe the same admitted set.
@@ -106,6 +117,27 @@ canonical filename/ID matching, duplicate rejection, ordinal ordering, and a bou
 fixed protocol. Unsupported no-follow platforms fail closed. Invalid entries remain
 in place for rejection on later loads because Node cannot safely quarantine them by
 descriptor-relative rename.
+
+## Persisted proposal and related-record boundary
+
+Persisted owner proposals are loaded all-or-nothing by a short-lived worker whose
+cwd is kernel-bound to the opened proposal directory. The parent binds and
+rechecks both the vault root and proposal directory; the worker enforces no-follow
+regular-file reads, fatal UTF-8, exact proposal validation, filename/ID binding,
+ASCII ordinal uniqueness, and fixed count, per-file, 8-MiB aggregate, output, and
+time limits. An absent proposal directory means an empty inbox; an unexpected,
+malformed, linked, nonregular, duplicated, or changed entry makes the complete
+inbox unavailable without quarantine or repair.
+
+Proposal detail uses a separate short-lived worker bound to the opened memories
+directory and rechecks the vault root and memories directory around execution.
+At most 64 unique safe related IDs and the vault ID travel through a bounded stdin
+envelope rather than process arguments. Each present leaf must be a stable
+no-follow regular file with fatal UTF-8, exact record schema, valid complete hash,
+and matching filename, record ID, and vault ID. Tombstoned or genuinely absent
+records are reported as missing. Any malformed, linked, nonregular, changed, or
+wrong-vault referenced record fails the detail read closed without invoking the
+mutating record snapshot/quarantine path.
 
 ## Isolated restore boundary
 
@@ -131,12 +163,14 @@ operations, while assistant MCP remains exactly four non-backup tools.
 
 ## Build and process artifacts
 
-`pnpm build` uses pinned esbuild to emit five ignored Node 22 ESM artifacts and
+`pnpm build` uses pinned esbuild to emit seven ignored Node 22 ESM artifacts and
 three ignored static browser artifacts:
 
 - `apps/daemon/dist/index.js`
 - `apps/daemon/dist/server.js`
 - `apps/daemon/dist/handoff-loader-worker.js`
+- `apps/daemon/dist/proposal-loader-worker.js`
+- `apps/daemon/dist/related-record-loader-worker.js`
 - `apps/mcp/dist/index.js`
 - `apps/cli/dist/index.js`
 - `apps/web/dist/index.html`
@@ -152,15 +186,16 @@ socket binds `::1` but the browser uses `localhost`: Chromium rejects bracketed
 IPv6 CSP sources. Direct `http://[::1]` transport is lower-layer evidence only.
 
 The CLI keeps its optional daemon-start import as an explicit workspace package
-boundary so that the daemon resolves its sibling worker from the daemon `dist`
-directory. All eight artifacts are built together by the root build and package-local
+boundary so that the daemon resolves its sibling workers from the daemon `dist`
+directory. All ten artifacts are built together by the root build and package-local
 start scripts use their corresponding emitted entry.
 
 The built daemon reports its OS-assigned port to its parent over a fixed IPC message.
 The artifact E2E smoke starts the daemon with a path-containing-spaces vault, creates
-real credentials/policy/handoff state, verifies substantive web artifacts, exercises the executable CLI and official MCP
-SDK client including active-handoff worker delivery, then proves signal shutdown,
-port release, and child/worker cleanup.
+real credentials/policy/handoff/proposal state, verifies substantive web artifacts,
+exercises proposal list/detail and a related-memory summary, and runs the executable
+CLI and official MCP SDK client including active-handoff worker delivery. It then
+proves signal shutdown, port release, and cleanup of all three daemon workers.
 
 ## Deliberate residual boundaries
 
@@ -168,12 +203,13 @@ port release, and child/worker cleanup.
 - The complete-record hash intentionally rejects records written under the older
   partial hash contract; no automatic legacy migration exists yet.
 - Complete deletion propagation through cache/vector/durable FTS, a web backup
-  and restore workflow, `.mem` archive conformance, Review Inbox lifecycle,
-  owner read/review product UI, durable automated axe/Playwright coverage,
-  Ollama integration, and packaging as a desktop application remain future work.
-  Truthful browser health plus memory-only owner session admission, strict local
-  `.mbak` publication, isolated absent-destination restore, and owner
-  HTTP/API-client/CLI workflows exist.
+  and restore workflow, `.mem` archive conformance, Review Inbox decision
+  lifecycle, owner read/review product UI, durable automated axe/Playwright
+  coverage, Ollama integration, and packaging as a desktop application remain
+  future work. Truthful browser health, memory-only owner session admission,
+  strict read-only owner proposal APIs/clients, strict local `.mbak` publication,
+  isolated absent-destination restore, and owner HTTP/API-client/CLI workflows
+  exist.
 - Plain HTTP provides no listener authenticity; a hostile local process can
   spoof a port or receive a bearer. Same-origin XSS, extensions, and DevTools can
   observe or use the bearer. Session close aborts and drops the JavaScript

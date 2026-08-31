@@ -1,4 +1,5 @@
 import { describe, it, assert } from "@memori/testkit";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as net from "node:net";
@@ -18,7 +19,11 @@ import {
   type CreateDaemonOptions,
   type DaemonServer,
 } from "@memori/daemon";
-import { MAX_MEMORY_RECORD_BYTES } from "@memori/schema";
+import {
+  contentHashOf,
+  MAX_MEMORY_RECORD_BYTES,
+  type MemoryProposalV1,
+} from "@memori/schema";
 import { tombstoneLog } from "@memori/audit";
 import { vaultPaths } from "@memori/vault";
 import { makeMemory, isoNow } from "./helpers.ts";
@@ -371,6 +376,46 @@ function request(
 
 function jsonBody(response: Response): Record<string, unknown> {
   return JSON.parse(response.body.toString("utf8"));
+}
+
+function persistedProposal(
+  id: string,
+  over: Partial<MemoryProposalV1> = {},
+): MemoryProposalV1 {
+  return {
+    schemaVersion: 1,
+    id,
+    operation: "create",
+    candidate: {
+      canonicalText: "OWNER_PROPOSAL_CANONICAL_SECRET",
+      title: "Owner proposal title",
+      type: "preference",
+      scope: { kind: "global" },
+      sensitivity: "private",
+      tags: ["review"],
+    },
+    rationale: "OWNER_PROPOSAL_RATIONALE_SECRET",
+    confidence: 0.75,
+    source: {
+      assistantId: "assistant_http",
+      excerpt: "OWNER_PROPOSAL_EXCERPT_SECRET",
+      sourceHash: "d".repeat(64),
+      createdAt: isoNow(),
+    },
+    duplicateCandidateIds: [],
+    conflictCandidateIds: [],
+    sensitivityFlags: [],
+    status: "pending",
+    ...over,
+  };
+}
+
+function writePersistedProposal(
+  root: string,
+  proposal: MemoryProposalV1,
+): void {
+  const file = path.join(vaultPaths(root).proposals, `${proposal.id}.json`);
+  fs.writeFileSync(file, JSON.stringify(proposal), { mode: 0o600 });
 }
 
 function handoffBody(
@@ -1111,6 +1156,724 @@ describe(
             403,
           );
         } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "builds strict proposal-only shapes without creating durable memory",
+      async () => {
+        const f = await fixture();
+        try {
+          const dirs = vaultPaths(f.root);
+          const manifestBefore = fs.readFileSync(
+            path.join(f.root, "manifest.json"),
+            "utf8",
+          );
+          const recordsBefore = fs.readdirSync(dirs.memories).sort();
+          const submit = async (
+            body: Record<string, unknown>,
+          ): Promise<MemoryProposalV1> => {
+            const response = await request(
+              f.daemon,
+              "POST",
+              "/v1/propose",
+              auth(f.assistantToken),
+              JSON.stringify(body),
+            );
+            assert.eq(response.status, 200);
+            const result = jsonBody(response);
+            const id = (result.proposal as Record<string, unknown>).id;
+            assert.ok(typeof id === "string");
+            return JSON.parse(
+              fs.readFileSync(path.join(dirs.proposals, `${id}.json`), "utf8"),
+            ) as MemoryProposalV1;
+          };
+
+          const minimal = await submit({ canonicalText: "minimal create" });
+          assert.eq(minimal.operation, "create");
+          assert.ok(!Object.hasOwn(minimal, "targetMemoryId"));
+          assert.eq(Object.keys(minimal.candidate).sort(), [
+            "canonicalText",
+            "sensitivity",
+            "tags",
+          ]);
+          assert.eq(Object.keys(minimal.source).sort(), [
+            "assistantId",
+            "createdAt",
+          ]);
+
+          const populated = await submit({
+            canonicalText: "populated create",
+            title: "Proposal title",
+            type: "preference",
+            scope: {
+              kind: "project",
+              id: "project_proposal",
+              label: "Project",
+            },
+            sourceExcerpt: "bounded source excerpt",
+            sessionId: "session_proposal",
+          });
+          assert.eq(populated.operation, "create");
+          assert.eq(populated.candidate.title, "Proposal title");
+          assert.eq(populated.candidate.scope?.label, "Project");
+          assert.eq(populated.source.sessionId, "session_proposal");
+          assert.eq(populated.source.excerpt, "bounded source excerpt");
+
+          const update = await submit({
+            operation: "update",
+            targetMemoryId: "mem_target_proposal",
+            canonicalText: "valid update",
+          });
+          assert.eq(update.operation, "update");
+          assert.eq(update.targetMemoryId, "mem_target_proposal");
+
+          for (const rejected of [
+            { operation: "update", canonicalText: "missing target" },
+            {
+              operation: "create",
+              targetMemoryId: "mem_target_proposal",
+              canonicalText: "create must not target",
+            },
+          ]) {
+            const response = await request(
+              f.daemon,
+              "POST",
+              "/v1/propose",
+              auth(f.assistantToken),
+              JSON.stringify(rejected),
+            );
+            assert.eq(response.status, 400);
+          }
+          assert.eq(fs.readdirSync(dirs.proposals).length, 3);
+          assert.eq(fs.readdirSync(dirs.memories).sort(), recordsBefore);
+          assert.eq(
+            fs.readFileSync(path.join(f.root, "manifest.json"), "utf8"),
+            manifestBefore,
+          );
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "keeps owner detail projections non-mutating and tombstone-aware",
+      async () => {
+        const f = await fixture();
+        try {
+          const tombstoned = makeMemory({
+            vaultId: "vault_local",
+            canonicalText: "tombstoned related memory",
+          });
+          await f.authority.createDurableRecord(tombstoned);
+          await tombstoneLog(f.root).append({
+            schemaVersion: 1,
+            id: "tomb_owner_related",
+            targetId: tombstoned.id,
+            kind: "memory",
+            reason: "owner review fixture",
+            deletedAt: isoNow(),
+          });
+          const tombstoneProposal = persistedProposal(
+            "prop_tombstoned_related",
+            {
+              operation: "update",
+              targetMemoryId: tombstoned.id,
+            },
+          );
+          writePersistedProposal(f.root, tombstoneProposal);
+          const tombstoneDetail = await request(
+            f.daemon,
+            "GET",
+            `/v1/owner/proposals/${tombstoneProposal.id}`,
+            auth(f.ownerToken),
+          );
+          assert.eq(tombstoneDetail.status, 200);
+          assert.eq(jsonBody(tombstoneDetail).missingMemoryIds, [
+            tombstoned.id,
+          ]);
+
+          const corrupt = makeMemory({
+            vaultId: "vault_local",
+            canonicalText: "corrupt related memory",
+          });
+          await f.authority.createDurableRecord(corrupt);
+          const corruptProposal = persistedProposal("prop_corrupt_related", {
+            operation: "update",
+            targetMemoryId: corrupt.id,
+          });
+          writePersistedProposal(f.root, corruptProposal);
+          const corruptPath = path.join(
+            vaultPaths(f.root).memories,
+            `${corrupt.id}.md`,
+          );
+          const quarantine = vaultPaths(f.root).quarantine;
+          const quarantineBefore = fs.existsSync(quarantine)
+            ? fs.readdirSync(quarantine).sort()
+            : [];
+          fs.writeFileSync(corruptPath, "{malformed related canonical", {
+            mode: 0o600,
+          });
+          const corruptBefore = fs.readFileSync(corruptPath, "utf8");
+          const closed = await request(
+            f.daemon,
+            "GET",
+            `/v1/owner/proposals/${corruptProposal.id}`,
+            auth(f.ownerToken),
+          );
+          assert.eq(closed.status, 500);
+          assert.ok(
+            !closed.body.toString("utf8").includes("malformed related"),
+          );
+          assert.eq(fs.readFileSync(corruptPath, "utf8"), corruptBefore);
+          assert.eq(
+            fs.existsSync(quarantine) ? fs.readdirSync(quarantine).sort() : [],
+            quarantineBefore,
+          );
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "fails detail closed for a symlinked related-memory parent without projection or quarantine",
+      async () => {
+        if (process.platform === "win32" || !fs.constants.O_DIRECTORY) return;
+        const f = await fixture();
+        try {
+          const related = makeMemory({ vaultId: "vault_local" });
+          await f.authority.createDurableRecord(related);
+          const proposal = persistedProposal("prop_related_parent_link", {
+            operation: "update",
+            targetMemoryId: related.id,
+          });
+          writePersistedProposal(f.root, proposal);
+          const memories = vaultPaths(f.root).memories;
+          const attacker = path.join(f.base, "related-memory-attacker");
+          fs.mkdirSync(attacker, { mode: 0o700 });
+          const attackerRecord = makeMemory({
+            vaultId: "vault_local",
+            title: "ATTACKER_RELATED_TITLE_MUST_NOT_PROJECT",
+            canonicalText: "ATTACKER_RELATED_CONTENT_MUST_NOT_PROJECT",
+          });
+          attackerRecord.id = related.id;
+          attackerRecord.contentHash = contentHashOf(attackerRecord);
+          fs.writeFileSync(
+            path.join(attacker, `${related.id}.md`),
+            JSON.stringify(attackerRecord),
+            { mode: 0o600 },
+          );
+          const quarantine = vaultPaths(f.root).quarantine;
+          const quarantineBefore = fs.existsSync(quarantine)
+            ? fs.readdirSync(quarantine).sort()
+            : [];
+          fs.renameSync(memories, `${memories}-original`);
+          fs.symlinkSync(attacker, memories, "dir");
+
+          const closed = await request(
+            f.daemon,
+            "GET",
+            `/v1/owner/proposals/${proposal.id}`,
+            auth(f.ownerToken),
+          );
+          assert.eq(closed.status, 500);
+          assert.ok(
+            !closed.body
+              .toString("utf8")
+              .includes("ATTACKER_RELATED_TITLE_MUST_NOT_PROJECT"),
+          );
+          assert.ok(
+            !closed.body
+              .toString("utf8")
+              .includes("ATTACKER_RELATED_CONTENT_MUST_NOT_PROJECT"),
+          );
+          assert.eq(
+            fs.existsSync(quarantine) ? fs.readdirSync(quarantine).sort() : [],
+            quarantineBefore,
+          );
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "fails detail closed for a symlinked or nonregular related leaf without quarantine",
+      async () => {
+        if (process.platform === "win32" || !fs.constants.O_NOFOLLOW) return;
+        for (const kind of ["symlink", "directory"] as const) {
+          const f = await fixture();
+          try {
+            const related = makeMemory({ vaultId: "vault_local" });
+            await f.authority.createDurableRecord(related);
+            const proposal = persistedProposal(`prop_related_leaf_${kind}`, {
+              operation: "update",
+              targetMemoryId: related.id,
+            });
+            writePersistedProposal(f.root, proposal);
+            const leaf = path.join(
+              vaultPaths(f.root).memories,
+              `${related.id}.md`,
+            );
+            const quarantine = vaultPaths(f.root).quarantine;
+            const quarantineBefore = fs.existsSync(quarantine)
+              ? fs.readdirSync(quarantine).sort()
+              : [];
+            fs.renameSync(leaf, `${leaf}-original`);
+            if (kind === "symlink") {
+              const attacker = path.join(f.base, "external-related-leaf.md");
+              const attackerRecord = makeMemory({
+                vaultId: "vault_local",
+                title: "EXTERNAL_RELATED_TITLE_MUST_NOT_PROJECT",
+                canonicalText: "EXTERNAL_RELATED_CONTENT_MUST_NOT_PROJECT",
+              });
+              attackerRecord.id = related.id;
+              attackerRecord.contentHash = contentHashOf(attackerRecord);
+              fs.writeFileSync(attacker, JSON.stringify(attackerRecord), {
+                mode: 0o600,
+              });
+              fs.symlinkSync(attacker, leaf, "file");
+            } else {
+              fs.mkdirSync(leaf, { mode: 0o700 });
+            }
+
+            const closed = await request(
+              f.daemon,
+              "GET",
+              `/v1/owner/proposals/${proposal.id}`,
+              auth(f.ownerToken),
+            );
+            assert.eq(closed.status, 500);
+            assert.ok(
+              !closed.body
+                .toString("utf8")
+                .includes("EXTERNAL_RELATED_TITLE_MUST_NOT_PROJECT"),
+            );
+            assert.ok(
+              !closed.body
+                .toString("utf8")
+                .includes("EXTERNAL_RELATED_CONTENT_MUST_NOT_PROJECT"),
+            );
+            assert.eq(
+              fs.existsSync(quarantine)
+                ? fs.readdirSync(quarantine).sort()
+                : [],
+              quarantineBefore,
+            );
+          } finally {
+            await f.close();
+          }
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "sends owner-only related IDs to the worker only through bounded stdin",
+      async () => {
+        const f = await fixture();
+        const mutableChildProcess = createRequire(import.meta.url)(
+          "node:child_process",
+        ) as {
+          spawnSync: typeof spawnSync;
+        };
+        const originalSpawn = mutableChildProcess.spawnSync;
+        try {
+          const related = makeMemory({ vaultId: "vault_local" });
+          await f.authority.createDurableRecord(related);
+          const proposal = persistedProposal("prop_related_stdin_only", {
+            operation: "update",
+            targetMemoryId: related.id,
+          });
+          writePersistedProposal(f.root, proposal);
+          let relatedWorkerCalls = 0;
+          mutableChildProcess.spawnSync = ((
+            ...args: Parameters<typeof spawnSync>
+          ): ReturnType<typeof spawnSync> => {
+            const workerArgs = args[1];
+            if (
+              Array.isArray(workerArgs) &&
+              workerArgs.some((arg) =>
+                String(arg).includes("related-record-loader-worker"),
+              )
+            ) {
+              relatedWorkerCalls += 1;
+              assert.ok(
+                !workerArgs.some((arg) => String(arg).includes(related.id)),
+                "related memory IDs never enter the worker command line",
+              );
+              assert.ok(
+                !workerArgs.some((arg) => String(arg).includes("vault_local")),
+                "the vault ID never enters the worker command line",
+              );
+              const options = args[2] as { input?: unknown } | undefined;
+              assert.ok(Buffer.isBuffer(options?.input));
+              assert.ok(
+                (options?.input as Buffer).includes(Buffer.from(related.id)),
+                "the bounded stdin envelope carries the requested ID",
+              );
+            }
+            return originalSpawn(...args);
+          }) as typeof spawnSync;
+          syncBuiltinESMExports();
+
+          const detail = await request(
+            f.daemon,
+            "GET",
+            `/v1/owner/proposals/${proposal.id}`,
+            auth(f.ownerToken),
+          );
+          assert.eq(detail.status, 200);
+          assert.eq(relatedWorkerCalls, 1);
+        } finally {
+          mutableChildProcess.spawnSync = originalSpawn;
+          syncBuiltinESMExports();
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "fails detail closed when the bound related-memory parent is swapped",
+      async () => {
+        if (process.platform === "win32" || !fs.constants.O_DIRECTORY) return;
+        const f = await fixture();
+        const mutableFs = createRequire(import.meta.url)("node:fs") as {
+          openSync: typeof fs.openSync;
+        };
+        const originalOpen = mutableFs.openSync;
+        try {
+          const related = makeMemory({ vaultId: "vault_local" });
+          await f.authority.createDurableRecord(related);
+          const proposal = persistedProposal("prop_related_parent_swap", {
+            operation: "update",
+            targetMemoryId: related.id,
+          });
+          writePersistedProposal(f.root, proposal);
+          const memories = vaultPaths(f.root).memories;
+          const attacker = path.join(f.base, "related-memory-swap-attacker");
+          fs.mkdirSync(attacker, { mode: 0o700 });
+          const attackerRecord = makeMemory({
+            vaultId: "vault_local",
+            title: "ATTACKER_RELATED_SWAP_MUST_NOT_PROJECT",
+          });
+          attackerRecord.id = related.id;
+          attackerRecord.contentHash = contentHashOf(attackerRecord);
+          fs.writeFileSync(
+            path.join(attacker, `${related.id}.md`),
+            JSON.stringify(attackerRecord),
+            { mode: 0o600 },
+          );
+          const quarantine = vaultPaths(f.root).quarantine;
+          const quarantineBefore = fs.existsSync(quarantine)
+            ? fs.readdirSync(quarantine).sort()
+            : [];
+          let injected = false;
+          mutableFs.openSync = ((file, flags, mode) => {
+            const descriptor = originalOpen(file, flags, mode);
+            if (
+              !injected &&
+              String(file) === memories &&
+              typeof flags === "number" &&
+              (flags & fs.constants.O_DIRECTORY) !== 0
+            ) {
+              injected = true;
+              fs.renameSync(memories, `${memories}-original`);
+              fs.symlinkSync(attacker, memories, "dir");
+            }
+            return descriptor;
+          }) as typeof fs.openSync;
+          syncBuiltinESMExports();
+
+          const closed = await request(
+            f.daemon,
+            "GET",
+            `/v1/owner/proposals/${proposal.id}`,
+            auth(f.ownerToken),
+          );
+          assert.ok(injected);
+          assert.eq(closed.status, 500);
+          assert.ok(
+            !closed.body
+              .toString("utf8")
+              .includes("ATTACKER_RELATED_SWAP_MUST_NOT_PROJECT"),
+          );
+          assert.eq(
+            fs.existsSync(quarantine) ? fs.readdirSync(quarantine).sort() : [],
+            quarantineBefore,
+          );
+        } finally {
+          mutableFs.openSync = originalOpen;
+          syncBuiltinESMExports();
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "serves a strict read-only owner proposal inbox without assistant leakage",
+      async () => {
+        const f = await fixture();
+        try {
+          const related = makeMemory({
+            vaultId: "vault_local",
+            title: "Related owner memory",
+            canonicalText: "RELATED_MEMORY_CANONICAL_SECRET",
+          });
+          await f.authority.createDurableRecord(related);
+          const proposal = persistedProposal("prop_owner_inbox", {
+            operation: "update",
+            targetMemoryId: related.id,
+            duplicateCandidateIds: [related.id, "mem_missing_owner"],
+            conflictCandidateIds: ["mem_conflict_owner"],
+            sensitivityFlags: ["private"],
+          });
+          writePersistedProposal(f.root, proposal);
+
+          const list = await request(
+            f.daemon,
+            "GET",
+            "/v1/owner/proposals",
+            auth(f.ownerToken),
+          );
+          assert.eq(list.status, 200);
+          assert.eq(list.headers["cache-control"], "no-store");
+          const listBody = jsonBody(list);
+          assert.eq(listBody.kind, "owner_proposal_list");
+          assert.eq(listBody.schema, "memori-owner-proposals/1");
+          assert.eq(listBody.total, 1);
+          assert.eq(listBody.truncated, false);
+          assert.eq(listBody.contentIncluded, false);
+          assert.eq(
+            (listBody.proposals as Array<Record<string, unknown>>)[0]?.id,
+            proposal.id,
+          );
+          const serializedList = list.body.toString("utf8");
+          for (const secret of [
+            proposal.candidate.canonicalText,
+            proposal.rationale,
+            proposal.source.excerpt!,
+            proposal.source.sourceHash!,
+          ])
+            assert.ok(!serializedList.includes(secret));
+          assert.ok(!serializedList.includes("canonicalText"));
+          assert.ok(!serializedList.includes("sourceHash"));
+
+          const detail = await request(
+            f.daemon,
+            "GET",
+            `/v1/owner/proposals/${proposal.id}`,
+            auth(f.ownerToken),
+          );
+          assert.eq(detail.status, 200);
+          const detailBody = jsonBody(detail);
+          assert.eq(detailBody.kind, "owner_proposal_detail");
+          assert.eq(detailBody.schema, "memori-owner-proposal-detail/1");
+          assert.eq(detailBody.contentIncluded, true);
+          assert.eq(
+            (detailBody.proposal as Record<string, unknown>).canonicalText,
+            undefined,
+            "proposal content remains nested in the full candidate DTO",
+          );
+          assert.eq(
+            (
+              (detailBody.proposal as Record<string, unknown>)
+                .candidate as Record<string, unknown>
+            ).canonicalText,
+            proposal.candidate.canonicalText,
+          );
+          assert.eq(detailBody.relatedMemoryTotal, 3);
+          assert.eq(detailBody.relatedMemoryTruncated, false);
+          assert.eq(
+            (
+              detailBody.relatedMemorySummaries as Array<
+                Record<string, unknown>
+              >
+            ).length,
+            1,
+          );
+          assert.eq(detailBody.missingMemoryIds, [
+            "mem_missing_owner",
+            "mem_conflict_owner",
+          ]);
+          const serializedDetail = detail.body.toString("utf8");
+          assert.ok(
+            !serializedDetail.includes("RELATED_MEMORY_CANONICAL_SECRET"),
+          );
+          assert.ok(!serializedDetail.includes("provenance"));
+
+          const unauthenticated = await request(
+            f.daemon,
+            "GET",
+            "/v1/owner/proposals",
+          );
+          assert.eq(unauthenticated.status, 401);
+          const assistantExisting = await request(
+            f.daemon,
+            "GET",
+            `/v1/owner/proposals/${proposal.id}`,
+            auth(f.assistantToken),
+          );
+          const assistantMissing = await request(
+            f.daemon,
+            "GET",
+            "/v1/owner/proposals/prop_does_not_exist",
+            auth(f.assistantToken),
+          );
+          const assistantMalformed = await request(
+            f.daemon,
+            "GET",
+            "/v1/owner/proposals/prop!invalid",
+            auth(f.assistantToken),
+          );
+          for (const response of [
+            assistantExisting,
+            assistantMissing,
+            assistantMalformed,
+          ])
+            assert.eq(response.status, 403);
+          assert.eq(assistantExisting.body, assistantMissing.body);
+          assert.eq(assistantExisting.body, assistantMalformed.body);
+
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "GET",
+                "/v1/owner/proposals/prop_does_not_exist",
+                auth(f.ownerToken),
+              )
+            ).status,
+            404,
+          );
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "GET",
+                "/v1/owner/proposals/prop!invalid",
+                auth(f.ownerToken),
+              )
+            ).status,
+            400,
+          );
+          for (const invalidRoute of [
+            "/v1/owner/proposals/prop_owner_inbox%2Fextra",
+            "/v1/owner/proposals/prop_owner_inbox%2e",
+            "/v1/owner/proposals/prop_owner_inbox/extra",
+          ])
+            assert.eq(
+              (await request(f.daemon, "GET", invalidRoute, auth(f.ownerToken)))
+                .status,
+              404,
+            );
+          assert.eq(
+            (
+              await request(
+                f.daemon,
+                "POST",
+                "/v1/owner/proposals",
+                auth(f.ownerToken),
+                "{}",
+              )
+            ).status,
+            404,
+          );
+
+          fs.writeFileSync(
+            path.join(vaultPaths(f.root).proposals, "prop_corrupt.json"),
+            "{malformed",
+            { mode: 0o600 },
+          );
+          for (const pathname of [
+            "/v1/owner/proposals",
+            `/v1/owner/proposals/${proposal.id}`,
+          ]) {
+            const closed = await request(
+              f.daemon,
+              "GET",
+              pathname,
+              auth(f.ownerToken),
+            );
+            assert.eq(closed.status, 500);
+            assert.ok(!closed.body.toString("utf8").includes("malformed"));
+            assert.ok(!closed.body.toString("utf8").includes(proposal.id));
+          }
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "fails proposal reads closed when the bound proposal directory is swapped",
+      async () => {
+        if (process.platform === "win32" || !fs.constants.O_DIRECTORY) return;
+        const f = await fixture();
+        const mutableFs = createRequire(import.meta.url)("node:fs") as {
+          openSync: typeof fs.openSync;
+        };
+        const originalOpen = mutableFs.openSync;
+        try {
+          const proposals = vaultPaths(f.root).proposals;
+          const attacker = path.join(f.base, "proposal-attacker");
+          fs.mkdirSync(attacker, { mode: 0o700 });
+          const attackerProposal = persistedProposal("prop_swap_attacker", {
+            candidate: {
+              canonicalText: "ATTACKER_PROPOSAL_BYTES_MUST_NOT_BE_READ",
+              sensitivity: "private",
+              tags: [],
+            },
+          });
+          fs.writeFileSync(
+            path.join(attacker, `${attackerProposal.id}.json`),
+            JSON.stringify(attackerProposal),
+            { mode: 0o600 },
+          );
+          let injected = false;
+          mutableFs.openSync = ((file, flags, mode) => {
+            const descriptor = originalOpen(file, flags, mode);
+            if (
+              !injected &&
+              String(file) === proposals &&
+              typeof flags === "number" &&
+              (flags & fs.constants.O_DIRECTORY) !== 0
+            ) {
+              injected = true;
+              fs.renameSync(proposals, `${proposals}-original`);
+              fs.symlinkSync(attacker, proposals, "dir");
+            }
+            return descriptor;
+          }) as typeof fs.openSync;
+          syncBuiltinESMExports();
+
+          const closed = await request(
+            f.daemon,
+            "GET",
+            "/v1/owner/proposals",
+            auth(f.ownerToken),
+          );
+          assert.ok(injected);
+          assert.eq(closed.status, 500);
+          assert.ok(
+            !closed.body
+              .toString("utf8")
+              .includes("ATTACKER_PROPOSAL_BYTES_MUST_NOT_BE_READ"),
+          );
+        } finally {
+          mutableFs.openSync = originalOpen;
+          syncBuiltinESMExports();
           await f.close();
         }
       },

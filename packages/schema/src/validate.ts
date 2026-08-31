@@ -4,6 +4,7 @@ import {
   type AccessReceiptV1,
   type AssistantPolicyV1,
   type MemoryRecordV1,
+  type MemoryProposalV1,
   type MemoryType,
   type Sensitivity,
   type VaultManifest,
@@ -19,6 +20,7 @@ export class SchemaError extends Error {
 }
 
 export const MAX_MEMORY_RECORD_BYTES = 512 * 1024;
+export const MAX_MEMORY_PROPOSAL_BYTES = 256 * 1024;
 export const MAX_ASSISTANT_POLICY_BYTES = 256 * 1024;
 export const MAX_ACCESS_RECEIPT_BYTES = 256 * 1024;
 
@@ -77,6 +79,20 @@ const PROVENANCE_SOURCES = [
   "file",
   "migration",
 ] as const;
+const PROPOSAL_OPERATIONS = [
+  "create",
+  "update",
+  "supersede",
+  "expire",
+  "delete_request",
+] as const;
+const PROPOSAL_STATUSES = [
+  "pending",
+  "approved",
+  "edited_and_approved",
+  "rejected",
+  "merged",
+] as const;
 
 const MEMORY_ROOT_KEYS = [
   "schemaVersion",
@@ -102,6 +118,24 @@ const MEMORY_ROOT_KEYS = [
   "createdAt",
   "updatedAt",
   "createdBy",
+] as const;
+const PROPOSAL_ROOT_REQUIRED = [
+  "schemaVersion",
+  "id",
+  "operation",
+  "candidate",
+  "rationale",
+  "confidence",
+  "source",
+  "duplicateCandidateIds",
+  "conflictCandidateIds",
+  "sensitivityFlags",
+  "status",
+] as const;
+const PROPOSAL_ROOT_OPTIONAL = [
+  "targetMemoryId",
+  "decidedAt",
+  "decisionNote",
 ] as const;
 const POLICY_ROOT_REQUIRED = [
   "schemaVersion",
@@ -468,6 +502,135 @@ function validateRelations(value: unknown): void {
   exactKeys(relations, RELATION_KEYS, [], "relations");
   for (const key of RELATION_KEYS)
     resourceIdArray(relations[key], `relations.${key}`, 4096);
+}
+
+function validateProposalCandidate(value: unknown): void {
+  const candidate = objectAt(value, "candidate");
+  exactKeys(
+    candidate,
+    ["canonicalText"],
+    ["title", "type", "scope", "sensitivity", "tags"],
+    "candidate",
+  );
+  boundedText(
+    candidate.canonicalText,
+    "candidate.canonicalText",
+    32_000,
+    false,
+  );
+  if (Object.hasOwn(candidate, "title"))
+    boundedText(candidate.title, "candidate.title", 512);
+  if (Object.hasOwn(candidate, "type"))
+    member(candidate.type, MEMORY_TYPES, "candidate.type");
+  if (Object.hasOwn(candidate, "scope"))
+    validateScope(candidate.scope, "candidate.scope");
+  if (Object.hasOwn(candidate, "sensitivity"))
+    member(candidate.sensitivity, SENSITIVITIES, "candidate.sensitivity");
+  if (Object.hasOwn(candidate, "tags"))
+    textArray(candidate.tags, "candidate.tags", 256, 128);
+}
+
+function validateProposalSource(value: unknown): void {
+  const source = objectAt(value, "source");
+  exactKeys(
+    source,
+    ["assistantId", "createdAt"],
+    ["sessionId", "excerpt", "sourceHash"],
+    "source",
+  );
+  if (source.assistantId !== "owner")
+    safeResourceId(source.assistantId, "source.assistantId", 64);
+  if (Object.hasOwn(source, "sessionId"))
+    safeResourceId(source.sessionId, "source.sessionId", 256);
+  if (Object.hasOwn(source, "excerpt"))
+    boundedText(source.excerpt, "source.excerpt", 8_000);
+  if (
+    Object.hasOwn(source, "sourceHash") &&
+    (typeof source.sourceHash !== "string" ||
+      !LOWER_HEX_64.test(source.sourceHash))
+  )
+    throw new SchemaError("source.sourceHash", "must be lowercase SHA-256");
+  canonicalIso(source.createdAt, "source.createdAt");
+}
+
+/** Strict exact validation for persisted, owner-reviewed MemoryProposalV1 DTOs. */
+export function validateMemoryProposal(
+  value: unknown,
+): asserts value is MemoryProposalV1 {
+  const proposal = objectAt(value, "proposal");
+  exactKeys(
+    proposal,
+    PROPOSAL_ROOT_REQUIRED,
+    PROPOSAL_ROOT_OPTIONAL,
+    "proposal",
+  );
+  if (proposal.schemaVersion !== 1)
+    throw new SchemaError("proposal.schemaVersion", "must be 1");
+  safeResourceId(proposal.id, "proposal.id");
+  const operation = member(
+    proposal.operation,
+    PROPOSAL_OPERATIONS,
+    "proposal.operation",
+  );
+  const hasTarget = Object.hasOwn(proposal, "targetMemoryId");
+  if (operation === "create" && hasTarget)
+    throw new SchemaError(
+      "proposal.targetMemoryId",
+      "must be absent for create proposals",
+    );
+  if (operation !== "create" && !hasTarget)
+    throw new SchemaError(
+      "proposal.targetMemoryId",
+      "is required for non-create proposals",
+    );
+  if (hasTarget)
+    safeResourceId(proposal.targetMemoryId, "proposal.targetMemoryId");
+  validateProposalCandidate(proposal.candidate);
+  boundedText(proposal.rationale, "proposal.rationale", 8_000, false);
+  finiteUnit(proposal.confidence, "proposal.confidence");
+  validateProposalSource(proposal.source);
+  resourceIdArray(
+    proposal.duplicateCandidateIds,
+    "proposal.duplicateCandidateIds",
+    256,
+  );
+  resourceIdArray(
+    proposal.conflictCandidateIds,
+    "proposal.conflictCandidateIds",
+    256,
+  );
+  textArray(proposal.sensitivityFlags, "proposal.sensitivityFlags", 64, 256);
+  const status = member(proposal.status, PROPOSAL_STATUSES, "proposal.status");
+  const hasDecisionAt = Object.hasOwn(proposal, "decidedAt");
+  const hasDecisionNote = Object.hasOwn(proposal, "decisionNote");
+  if (status === "pending") {
+    if (hasDecisionAt || hasDecisionNote)
+      throw new SchemaError(
+        "proposal.status",
+        "pending proposals must not contain a decision",
+      );
+  } else {
+    if (!hasDecisionAt)
+      throw new SchemaError(
+        "proposal.decidedAt",
+        "is required for decided proposals",
+      );
+    canonicalIso(proposal.decidedAt, "proposal.decidedAt");
+    if (hasDecisionNote)
+      boundedText(proposal.decisionNote, "proposal.decisionNote", 4_000, false);
+  }
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(proposal);
+  } catch {
+    throw new SchemaError("proposal", "must be serializable JSON data");
+  }
+  if (Buffer.byteLength(serialized, "utf8") > MAX_MEMORY_PROPOSAL_BYTES)
+    throw new SchemaError(
+      "proposal",
+      "exceeds the maximum serialized byte length",
+    );
 }
 
 /** Strict exact structural validation for the persisted MemoryRecordV1 DTO. */
