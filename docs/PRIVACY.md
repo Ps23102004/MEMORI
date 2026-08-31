@@ -30,15 +30,20 @@ browser, plugin, or third-party integrations.
 
 P0-WEB-F1 keeps health credential-free and adds inline owner Unlock/Lock plus
 bounded owner status. F2A adds exact bounded owner-only proposal list/detail
-GETs to the browser client, but no Review Inbox UI or decision mutation. List
-responses contain bounded metadata and `contentIncluded:false`; detail
-intentionally returns the full proposal to the authenticated owner. Related
-memory summaries include bounded title/type/scope/status metadata while omitting
-canonical text and provenance. The bearer field clears on submit and the bearer is
-held only by one private in-memory session; it is not placed in a URL, build
-input, storage, service worker, log, telemetry, rendered status, or page state.
-Presentation preferences alone may use local storage. The daemon address is not
-persisted as a connection claim. Product workflows and the Privacy Center remain
+GETs to the browser client. F2B renders them as a read-only Review Inbox; no
+decision mutation is exposed. List responses and rows contain bounded metadata
+and `contentIncluded:false`; detail intentionally returns and renders the full
+proposal only after explicit authenticated owner selection. Related memory
+summaries include bounded title/type/scope/status metadata while omitting
+canonical text and provenance. Proposal data is retained only in JavaScript
+objects and the current DOM. Lock, authentication rejection, address change,
+lifecycle close, service-worker control, and asynchronous session close abort
+requests and synchronously purge those objects and rendered nodes; late results
+are discarded. The bearer field clears on submit and the bearer is held only by
+one private in-memory session; it is not placed in a URL, build input, storage,
+service worker, log, telemetry, rendered status, or page state. Presentation
+preferences alone may use local storage. The daemon address is not persisted as
+a connection claim. Other product workflows and the Privacy Center remain
 unimplemented.
 
 Owner browser calls require the same textual HTTP loopback host as the page,
@@ -53,7 +58,13 @@ bracketed IPv6 CSP sources.
 
 Proposal reads are bodyless GETs and carry no CSRF token. Owner authentication
 rejection still hard-locks the memory-only browser session, and neither client
-retries a rejected or malformed proposal read.
+retries a rejected or malformed proposal read. Proposal fields use text-only DOM
+sinks; HTML-like content cannot create links, images, or executable markup.
+
+The maintained browser regression gate creates only disposable synthetic vault
+content and private temporary credentials, redacts process diagnostics, and
+removes its temporary root during cleanup. It makes no external request and
+persists no proposal data in browser storage.
 
 ## Logs and errors
 

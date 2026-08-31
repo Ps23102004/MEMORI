@@ -33,8 +33,8 @@
    state binds token digest, exact Origin, credential digest, and expiry;
    duplicate cookie/header forms, mismatch, replay, expiry, and eviction reject.
    Web F1 exposes no product mutation; internal verify proves the boundary. F2A
-   adds exact GET-only owner proposal reads, with no CSRF-bearing proposal
-   decision action.
+   adds exact GET-only owner proposal reads, and F2B consumes only those reads in
+   a read-only Review Inbox, with no CSRF-bearing proposal decision action.
 7. **Request/response ambiguity and leakage** — request bodies have Content-Length and
    streaming caps, fatal UTF-8/JSON decoding, strict operation schemas, and an input
    deadline before mutation dispatch. Responses are serialized and capped before
@@ -48,6 +48,10 @@
    change, explicit Lock, idle close, `pagehide`, BFCache restore, and service-
    worker controller change hard-lock or abort. Native Fetch still collapses
    redirect/network/Origin rejection into one honest opaque failure class.
+   F2B also aborts list/detail requests and synchronously clears retained
+   proposal objects and DOM on every authority-loss path. Epoch, session,
+   selection, snapshot, and vault-revision guards reject late results before
+   rendering.
 9. **MCP protocol corruption** — production uses the official SDK stdio lifecycle,
    bounds input and serialized tool output, propagates cancellation, keeps stdout
    protocol-only, and emits only fixed diagnostics to stderr.
@@ -68,10 +72,12 @@
     tombstone history before records; cache, vector, and durable FTS surfaces
     remain outside this claim.
 12. **Supply-chain/build ambiguity** — pnpm uses a pinned lockfile with strict peer
-    dependencies; esbuild, Prettier, and MCP SDK versions are exact. The build emits a
-    deterministic sorted artifact manifest and rejects local repository paths in
-    bundles. This does not establish cross-platform reproducible-build equivalence or
-    third-party package provenance.
+    dependencies; esbuild, Prettier, MCP SDK, Playwright, and axe versions are
+    exact. The browser binary is provisioned explicitly with
+    `pnpm setup:browsers`. The build emits a deterministic sorted artifact
+    manifest and rejects local repository paths in bundles. This does not
+    establish cross-platform reproducible-build equivalence or third-party
+    package provenance.
 13. **Malformed canonical records or policies** — P0-1 requires bounded no-follow
     regular-file reads, fatal UTF-8, exact nested DTO validation, canonical
     timestamps and enums, complete-record SHA-256 verification, and record
@@ -96,6 +102,13 @@
     summaries omit canonical text and provenance. Tombstones become missing
     references, strict reads never invoke quarantine, and exact owner routes plus
     Node/browser parsers repeat endpoint, shape, identifier, and aggregate caps.
+15. **Hostile proposal content and browser lifetime** — F2B renders proposal and
+    related-record fields through text-only sinks, never constructs links or images
+    from proposal data, and fetches detail only after explicit selection. Its
+    maintained Playwright/axe gate proves exact query-free GETs, no prefetch,
+    hostile-text inertness, held-response suppression, explicit Lock and real 401
+    purges, safe focus restoration, responsive layout, and zero axe violations at
+    five viewports.
 
 ## Residual risk and honest limitations
 
@@ -134,8 +147,9 @@
   input, configured private roots, explicit plaintext approval, exact hashes,
   durable status/recovery, and no assistant MCP expansion. Web workflows,
   archive extraction, official portable-memory conformance, automatic secret
-  scanning, the Review Inbox UI and decision lifecycle, accessibility, and
-  optional model integration are not implemented. Strict local `.mbak`
+  scanning, the Review Inbox decision lifecycle, remaining product screens, and
+  optional model integration are not implemented. The read-only Review Inbox and
+  its maintained browser/axe regression gate are implemented. Strict local `.mbak`
   publication and isolated restore are
   plaintext and require cooperatively
   controlled same-user paths because Node lacks descriptor-relative pathname
@@ -144,10 +158,11 @@
   displaced parent.
 - The web F1 browser boundary proves credential-free health plus inline
   memory-only owner Unlock/Lock/status and internal protected verify transport.
-  F2A adds strict read-only owner proposal routes and clients, but no Review
-  Inbox product UI or decision lifecycle. A durable automated axe/Playwright
-  suite remains absent; one-shot real Chrome/Playwright release evidence is not
-  a maintained regression suite.
+  F2A adds strict read-only owner proposal routes and clients. F2B adds the
+  responsive read-only Review Inbox and a maintained five-viewport
+  Playwright/axe suite. No proposal decision lifecycle or other owner product
+  screen is implemented; the earlier F1 one-shot browser evidence remains
+  historical rather than a maintained F1-specific suite.
 - Plain HTTP cannot authenticate the listener: a hostile local process may spoof
   a port or receive a bearer. Same-origin XSS, extensions, and DevTools can see
   or use the in-memory bearer. Close aborts in-flight work and drops the

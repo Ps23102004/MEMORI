@@ -11,6 +11,7 @@
     "dev": "pnpm --parallel --filter @memori/daemon --filter @memori/web run dev",
     "dev:web": "pnpm --filter @memori/web run dev",
     "dev:daemon": "pnpm --filter @memori/daemon run dev",
+    "setup:browsers": "playwright install chromium",
     "build": "node scripts/build.mjs",
     "start": "pnpm --filter @memori/daemon start",
     "typecheck": "tsc -p tsconfig.check.json && tsc -p apps/web/tsconfig.json",
@@ -21,15 +22,20 @@
     "test:unit": "node --conditions=source --experimental-strip-types scripts/run-tests.mjs unit",
     "test:integration": "node --conditions=source --experimental-strip-types scripts/run-tests.mjs integration",
     "test:security": "node --conditions=source --experimental-strip-types scripts/run-tests.mjs security",
-    "test:e2e": "pnpm build && node scripts/smoke-built.mjs",
+    "test:e2e": "pnpm build && pnpm test:e2e:built",
+    "test:e2e:built": "node scripts/smoke-built.mjs && pnpm test:e2e:web-review:built",
+    "test:e2e:web-review": "pnpm --filter @memori/daemon build && pnpm --filter @memori/web build && pnpm test:e2e:web-review:built",
+    "test:e2e:web-review:built": "node scripts/web-review-e2e.mjs",
     "test:a11y": "node --conditions=source --experimental-strip-types scripts/run-tests.mjs a11y",
     "benchmark": "node --experimental-strip-types scripts/benchmark.ts",
-    "verify": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm build && pnpm test && pnpm test:a11y && pnpm test:e2e"
+    "verify": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm build && pnpm test && pnpm test:a11y && pnpm test:e2e:built"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.13.0",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@types/node": "22.10.2",
     "esbuild": "0.28.2",
+    "playwright": "1.62.1",
     "prettier": "3.9.6",
     "typescript": "5.7.3"
   },

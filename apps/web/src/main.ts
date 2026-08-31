@@ -8,6 +8,11 @@ import {
 import {
   openBrowserOwnerSession,
   type BrowserOwnerErrorCode,
+  type BrowserOwnerProposal,
+  type BrowserOwnerProposalDetail,
+  type BrowserOwnerProposalList,
+  type BrowserOwnerProposalMemorySummary,
+  type BrowserOwnerProposalSummary,
   type BrowserOwnerSession,
   type BrowserOwnerStatus,
 } from "@memori/api-client/browser-owner";
@@ -46,6 +51,26 @@ type OwnerSessionState =
   | "malformed"
   | "cancelled"
   | "unknown";
+
+type ReviewFailureState =
+  | "authentication-rejected"
+  | "request-rejected"
+  | "unreachable"
+  | "timeout"
+  | "too-large"
+  | "malformed"
+  | "cancelled";
+
+type ReviewInboxState =
+  | "locked"
+  | "vault-unavailable"
+  | "loading"
+  | "empty"
+  | "ready"
+  | ReviewFailureState;
+
+type ProposalDetailState =
+  "idle" | "loading" | "ready" | "stale" | ReviewFailureState;
 
 interface AppearancePreferences {
   theme: "system" | "light" | "dark";
@@ -88,6 +113,21 @@ const ownerLock = required<HTMLButtonElement>("#owner-lock");
 const ownerSessionSummary = required<HTMLElement>("#owner-session-summary");
 const ownerSessionStatus = required<HTMLElement>("#owner-session-status");
 const ownerWorkflowSession = required<HTMLElement>("#owner-workflow-session");
+const reviewNav = required<HTMLAnchorElement>("#review-nav");
+const reviewInbox = required<HTMLElement>("#review-inbox");
+const reviewStatus = required<HTMLElement>("#review-status");
+const reviewStatusTitle = required<HTMLElement>("#review-status-title");
+const reviewStatusDetail = required<HTMLElement>("#review-status-detail");
+const reviewListMeta = required<HTMLElement>("#review-list-meta");
+const reviewListRetry = required<HTMLButtonElement>("#review-list-retry");
+const reviewQueue = required<HTMLElement>(".review-queue");
+const proposalList = required<HTMLUListElement>("#proposal-list");
+const proposalDetailPanel = required<HTMLElement>("#proposal-detail-panel");
+const proposalDetailTitle = required<HTMLElement>("#proposal-detail-title");
+const proposalDetailMeta = required<HTMLElement>("#proposal-detail-meta");
+const reviewDetailBack = required<HTMLButtonElement>("#review-detail-back");
+const reviewDetailRetry = required<HTMLButtonElement>("#review-detail-retry");
+const proposalDetailContent = required<HTMLElement>("#proposal-detail-content");
 
 const theme = required<HTMLSelectElement>("#theme");
 const highContrast = required<HTMLInputElement>("#high-contrast");
@@ -99,6 +139,12 @@ let activeOwnerRequest: AbortController | undefined;
 let ownerSession: BrowserOwnerSession | undefined;
 let ownerSessionCloseUnsubscribe: (() => void) | undefined;
 let lastVerifiedHealthBase: string | undefined;
+let activeReviewListRequest: AbortController | undefined;
+let activeReviewDetailRequest: AbortController | undefined;
+let reviewListSnapshot: BrowserOwnerProposalList | undefined;
+let selectedProposalId: string | undefined;
+let selectedProposalButton: HTMLButtonElement | undefined;
+let reviewEpoch = 0;
 
 function resetLedger(): void {
   providerValue.textContent = "Not verified";
@@ -169,9 +215,12 @@ function ownerSessionCopy(
         title: "Owner session unlocked",
         detail:
           status?.vault.available === false
-            ? "The daemon accepted the owner credential, but the owner status says the vault is unavailable. Product workflows stay unavailable here."
-            : "The daemon accepted the owner credential for this route. Product workflows stay unavailable in this web slice.",
-        workflow: "Unlocked; workflows unavailable",
+            ? "The daemon accepted the owner credential, but the owner status says the vault is unavailable. The Review Inbox was not requested."
+            : "The daemon accepted the owner credential for this route. The read-only Review Inbox is available; proposal decisions remain unavailable.",
+        workflow:
+          status?.vault.available === false
+            ? "Unlocked; vault unavailable"
+            : "Unlocked; review read-only",
       };
     case "invalid-address":
       return {
@@ -294,9 +343,701 @@ function renderOwnerState(
     ownerSession === undefined && activeOwnerRequest === undefined;
 }
 
+function readableToken(value: string): string {
+  const spaced = value.replaceAll("_", " ");
+  return `${spaced.slice(0, 1).toUpperCase()}${spaced.slice(1)}`;
+}
+
+function textElement<K extends keyof HTMLElementTagNameMap>(
+  name: K,
+  className: string,
+  value: string,
+): HTMLElementTagNameMap[K] {
+  const element = document.createElement(name);
+  element.className = className;
+  element.textContent = value;
+  return element;
+}
+
+function appendDefinition(
+  list: HTMLDListElement,
+  term: string,
+  value: string,
+): void {
+  const row = document.createElement("div");
+  row.append(
+    textElement("dt", "proposal-term", term),
+    textElement("dd", "proposal-value", value),
+  );
+  list.append(row);
+}
+
+function scopeValue(scope: {
+  kind: string;
+  id?: string;
+  label?: string;
+}): string {
+  return [readableToken(scope.kind), scope.id, scope.label]
+    .filter((value): value is string => value !== undefined)
+    .join(" · ");
+}
+
+function countLine(summary: BrowserOwnerProposalSummary): string {
+  return [
+    `${String(summary.duplicateCandidateCount)} duplicate candidate${summary.duplicateCandidateCount === 1 ? "" : "s"}`,
+    `${String(summary.conflictCandidateCount)} conflict candidate${summary.conflictCandidateCount === 1 ? "" : "s"}`,
+    `${String(summary.sensitivityFlagCount)} sensitivity flag${summary.sensitivityFlagCount === 1 ? "" : "s"}`,
+  ].join(" · ");
+}
+
+function renderProposalSummaries(
+  summaries: BrowserOwnerProposalSummary[],
+): void {
+  const fragment = document.createDocumentFragment();
+  for (const summary of summaries) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "proposal-row";
+
+    const heading = document.createElement("span");
+    heading.className = "proposal-row-heading";
+    heading.append(
+      textElement(
+        "strong",
+        "proposal-operation",
+        readableToken(summary.operation),
+      ),
+      textElement("span", "proposal-status", readableToken(summary.status)),
+    );
+
+    const metadata = document.createElement("span");
+    metadata.className = "proposal-row-metadata";
+    const candidateMetadata = [
+      summary.candidate.type === undefined
+        ? undefined
+        : `Type ${readableToken(summary.candidate.type)}`,
+      summary.candidate.scope === undefined
+        ? undefined
+        : `Scope ${scopeValue(summary.candidate.scope)}`,
+      summary.candidate.sensitivity === undefined
+        ? undefined
+        : `Sensitivity ${readableToken(summary.candidate.sensitivity)}`,
+    ].filter((value): value is string => value !== undefined);
+    metadata.textContent =
+      candidateMetadata.length === 0
+        ? "Candidate metadata not supplied"
+        : candidateMetadata.join(" · ");
+
+    button.append(
+      heading,
+      textElement("code", "proposal-id", summary.id),
+      metadata,
+      textElement(
+        "span",
+        "proposal-source",
+        `From ${summary.source.assistantId} · ${summary.source.createdAt}`,
+      ),
+      textElement(
+        "span",
+        "proposal-confidence",
+        `Confidence ${String(summary.confidence)}`,
+      ),
+      textElement("span", "proposal-counts", countLine(summary)),
+      textElement("span", "proposal-row-action", "View details"),
+    );
+    if (summary.targetMemoryId !== undefined)
+      button.append(
+        textElement(
+          "span",
+          "proposal-target",
+          `Target memory ${summary.targetMemoryId}`,
+        ),
+      );
+
+    button.addEventListener("click", () => {
+      if (selectedProposalButton !== button) {
+        selectedProposalButton?.removeAttribute("aria-current");
+        selectedProposalButton = button;
+        button.setAttribute("aria-current", "true");
+      }
+      selectedProposalId = summary.id;
+      void loadProposalDetail(summary.id);
+    });
+    item.append(button);
+    fragment.append(item);
+  }
+  proposalList.replaceChildren(fragment);
+}
+
+function renderStringList(
+  heading: string,
+  values: string[],
+): HTMLElement | undefined {
+  if (values.length === 0) return;
+  const group = document.createElement("div");
+  group.className = "proposal-list-group";
+  group.append(textElement("h5", "proposal-subheading", heading));
+  const list = document.createElement("ul");
+  for (const value of values) {
+    const item = document.createElement("li");
+    item.textContent = value;
+    list.append(item);
+  }
+  group.append(list);
+  return group;
+}
+
+function renderRelatedMemory(
+  summary: BrowserOwnerProposalMemorySummary,
+): HTMLLIElement {
+  const item = document.createElement("li");
+  item.className = "related-memory";
+  item.append(
+    textElement("h5", "related-memory-title", summary.title),
+    textElement("code", "related-memory-id", summary.id),
+  );
+  const metadata = document.createElement("dl");
+  metadata.className = "related-memory-metadata";
+  appendDefinition(metadata, "Type", readableToken(summary.type));
+  appendDefinition(metadata, "Status", readableToken(summary.status));
+  appendDefinition(metadata, "Scope", scopeValue(summary.scope));
+  appendDefinition(metadata, "Sensitivity", readableToken(summary.sensitivity));
+  appendDefinition(metadata, "Confidence", String(summary.confidence));
+  appendDefinition(metadata, "Version", String(summary.version));
+  appendDefinition(metadata, "Updated", summary.updatedAt);
+  item.append(metadata);
+  return item;
+}
+
+function proposalMetadata(proposal: BrowserOwnerProposal): HTMLDListElement {
+  const metadata = document.createElement("dl");
+  metadata.className = "proposal-metadata";
+  appendDefinition(metadata, "Proposal ID", proposal.id);
+  appendDefinition(metadata, "Operation", readableToken(proposal.operation));
+  appendDefinition(metadata, "Status", readableToken(proposal.status));
+  appendDefinition(metadata, "Confidence", String(proposal.confidence));
+  if (proposal.targetMemoryId !== undefined)
+    appendDefinition(metadata, "Target memory", proposal.targetMemoryId);
+  if (proposal.candidate.title !== undefined)
+    appendDefinition(metadata, "Candidate title", proposal.candidate.title);
+  if (proposal.candidate.type !== undefined)
+    appendDefinition(
+      metadata,
+      "Candidate type",
+      readableToken(proposal.candidate.type),
+    );
+  if (proposal.candidate.scope !== undefined)
+    appendDefinition(
+      metadata,
+      "Candidate scope",
+      scopeValue(proposal.candidate.scope),
+    );
+  if (proposal.candidate.sensitivity !== undefined)
+    appendDefinition(
+      metadata,
+      "Candidate sensitivity",
+      readableToken(proposal.candidate.sensitivity),
+    );
+  return metadata;
+}
+
+function renderProposalDetail(detail: BrowserOwnerProposalDetail): void {
+  const proposal = detail.proposal;
+  const fragment = document.createDocumentFragment();
+
+  const candidate = document.createElement("section");
+  candidate.className = "proposal-detail-section";
+  candidate.append(
+    textElement("h4", "proposal-section-title", "Candidate content"),
+    proposalMetadata(proposal),
+    textElement(
+      "pre",
+      "proposal-canonical-text",
+      proposal.candidate.canonicalText,
+    ),
+  );
+  const tags = renderStringList(
+    "Candidate tags",
+    proposal.candidate.tags ?? [],
+  );
+  if (tags !== undefined) candidate.append(tags);
+  fragment.append(candidate);
+
+  const rationale = document.createElement("section");
+  rationale.className = "proposal-detail-section";
+  rationale.append(
+    textElement("h4", "proposal-section-title", "Proposal rationale"),
+    textElement("p", "proposal-rationale", proposal.rationale),
+  );
+  fragment.append(rationale);
+
+  const provenance = document.createElement("section");
+  provenance.className = "proposal-detail-section";
+  provenance.append(
+    textElement("h4", "proposal-section-title", "Source record"),
+  );
+  const sourceMetadata = document.createElement("dl");
+  sourceMetadata.className = "proposal-metadata";
+  appendDefinition(sourceMetadata, "Assistant", proposal.source.assistantId);
+  appendDefinition(sourceMetadata, "Created", proposal.source.createdAt);
+  if (proposal.source.sessionId !== undefined)
+    appendDefinition(sourceMetadata, "Session", proposal.source.sessionId);
+  if (proposal.source.sourceHash !== undefined)
+    appendDefinition(sourceMetadata, "Source hash", proposal.source.sourceHash);
+  provenance.append(sourceMetadata);
+  if (proposal.source.excerpt !== undefined)
+    provenance.append(
+      textElement("pre", "proposal-source-excerpt", proposal.source.excerpt),
+    );
+  fragment.append(provenance);
+
+  const reviewSignals = document.createElement("section");
+  reviewSignals.className = "proposal-detail-section";
+  reviewSignals.append(
+    textElement("h4", "proposal-section-title", "Review signals"),
+  );
+  for (const group of [
+    renderStringList("Duplicate candidates", proposal.duplicateCandidateIds),
+    renderStringList("Conflict candidates", proposal.conflictCandidateIds),
+    renderStringList("Sensitivity flags", proposal.sensitivityFlags),
+  ])
+    if (group !== undefined) reviewSignals.append(group);
+  if (
+    proposal.duplicateCandidateIds.length === 0 &&
+    proposal.conflictCandidateIds.length === 0 &&
+    proposal.sensitivityFlags.length === 0
+  )
+    reviewSignals.append(
+      textElement("p", "proposal-empty-note", "No review signals reported."),
+    );
+  fragment.append(reviewSignals);
+
+  if (proposal.decidedAt !== undefined || proposal.decisionNote !== undefined) {
+    const decisionRecord = document.createElement("section");
+    decisionRecord.className = "proposal-detail-section";
+    decisionRecord.append(
+      textElement("h4", "proposal-section-title", "Recorded decision metadata"),
+    );
+    const decisionMetadata = document.createElement("dl");
+    decisionMetadata.className = "proposal-metadata";
+    if (proposal.decidedAt !== undefined)
+      appendDefinition(decisionMetadata, "Decided", proposal.decidedAt);
+    if (proposal.decisionNote !== undefined)
+      appendDefinition(
+        decisionMetadata,
+        "Decision note",
+        proposal.decisionNote,
+      );
+    decisionRecord.append(decisionMetadata);
+    fragment.append(decisionRecord);
+  }
+
+  const related = document.createElement("section");
+  related.className = "proposal-detail-section";
+  related.append(
+    textElement("h4", "proposal-section-title", "Related memory metadata"),
+    textElement(
+      "p",
+      "proposal-section-note",
+      detail.relatedMemoryTruncated
+        ? `Showing ${String(detail.relatedMemorySummaries.length + detail.missingMemoryIds.length)} of ${String(detail.relatedMemoryTotal)} related references. Memory content is not included.`
+        : `${String(detail.relatedMemoryTotal)} related reference${detail.relatedMemoryTotal === 1 ? "" : "s"}. Memory content is not included.`,
+    ),
+  );
+  if (detail.relatedMemorySummaries.length > 0) {
+    const relatedList = document.createElement("ul");
+    relatedList.className = "related-memory-list";
+    for (const summary of detail.relatedMemorySummaries)
+      relatedList.append(renderRelatedMemory(summary));
+    related.append(relatedList);
+  }
+  const missing = renderStringList(
+    "Unavailable related memory IDs",
+    detail.missingMemoryIds,
+  );
+  if (missing !== undefined) related.append(missing);
+  if (detail.relatedMemoryTotal === 0)
+    related.append(
+      textElement("p", "proposal-empty-note", "No related memories reported."),
+    );
+  fragment.append(related);
+
+  proposalDetailContent.replaceChildren(fragment);
+  proposalDetailMeta.textContent = `Vault revision ${detail.vaultRevision} · full authenticated owner detail`;
+  reviewInbox.dataset.detailOpen = "true";
+  proposalDetailPanel.dataset.detailState = "ready";
+  proposalDetailPanel.setAttribute("aria-busy", "false");
+  reviewDetailBack.hidden = false;
+  reviewDetailRetry.hidden = true;
+}
+
+function reviewFailureFromError(
+  code: BrowserOwnerErrorCode,
+): ReviewFailureState {
+  if (code === "authentication_rejected") return "authentication-rejected";
+  if (code === "timeout") return "timeout";
+  if (code === "aborted" || code === "session_closed") return "cancelled";
+  if (code === "response_too_large") return "too-large";
+  if (code === "malformed_response" || code === "invalid_options")
+    return "malformed";
+  if (code === "unreachable_or_origin_not_configured") return "unreachable";
+  return "request-rejected";
+}
+
+function reviewStateCopy(state: ReviewInboxState): {
+  title: string;
+  detail: string;
+} {
+  switch (state) {
+    case "vault-unavailable":
+      return {
+        title: "Review Inbox unavailable",
+        detail:
+          "The authenticated owner status says the vault is unavailable. No proposal request was sent.",
+      };
+    case "loading":
+      return {
+        title: "Loading proposal summaries",
+        detail:
+          "MEMORI is requesting one bounded, content-free list from the authenticated owner session.",
+      };
+    case "empty":
+      return {
+        title: "Review Inbox empty",
+        detail:
+          "The authenticated daemon returned a valid proposal list with no rows.",
+      };
+    case "ready":
+      return {
+        title: "Proposal summaries ready",
+        detail:
+          "Select one content-free row to request its full owner-only detail. No decision controls are available.",
+      };
+    case "authentication-rejected":
+      return {
+        title: "Owner authentication rejected",
+        detail:
+          "The owner session was locked and all proposal data was cleared. Unlock again to retry.",
+      };
+    case "request-rejected":
+      return {
+        title: "Proposal list rejected",
+        detail:
+          "The daemon rejected the read-only list request. No proposal data was retained; retry explicitly if appropriate.",
+      };
+    case "unreachable":
+      return {
+        title: "No proposal response",
+        detail:
+          "The daemon may be unreachable or this exact origin may not be configured. No proposal data was retained.",
+      };
+    case "timeout":
+      return {
+        title: "Proposal list timed out",
+        detail:
+          "The bounded read exceeded its time limit. No proposal data was retained; retry is explicit.",
+      };
+    case "too-large":
+      return {
+        title: "Proposal list refused",
+        detail:
+          "The response exceeded the safe size limit. No proposal data was retained.",
+      };
+    case "malformed":
+      return {
+        title: "Proposal list refused",
+        detail:
+          "The response did not match the exact content-free proposal-list contract. No proposal data was retained.",
+      };
+    case "cancelled":
+      return {
+        title: "Proposal read cancelled",
+        detail:
+          "The in-flight read was cancelled and its result was discarded.",
+      };
+    case "locked":
+    default:
+      return {
+        title: "Owner session required",
+        detail:
+          "Unlock the private owner session above to load real proposal summaries. This interface does not persist proposal data.",
+      };
+  }
+}
+
+function renderReviewState(state: ReviewInboxState): void {
+  const copy = reviewStateCopy(state);
+  reviewInbox.dataset.reviewState = state;
+  reviewStatus.dataset.reviewState = state;
+  reviewStatusTitle.textContent = copy.title;
+  reviewStatusDetail.textContent = copy.detail;
+  reviewStatus.setAttribute("aria-busy", String(state === "loading"));
+  reviewQueue.setAttribute("aria-busy", String(state === "loading"));
+  reviewNav.textContent =
+    state === "ready" || state === "empty"
+      ? "Review Inbox · read-only"
+      : state === "loading"
+        ? "Review Inbox · loading"
+        : state === "vault-unavailable"
+          ? "Review Inbox · unavailable"
+          : state === "locked" || state === "authentication-rejected"
+            ? "Review Inbox · locked"
+            : "Review Inbox · retry required";
+  const retryable =
+    state === "request-rejected" ||
+    state === "unreachable" ||
+    state === "timeout" ||
+    state === "too-large" ||
+    state === "malformed";
+  reviewListRetry.hidden = !retryable;
+  reviewListRetry.disabled = !retryable || ownerSession === undefined;
+  if (state === "locked" || state === "vault-unavailable")
+    reviewListMeta.textContent = "No owner data loaded";
+  else if (state === "loading") reviewListMeta.textContent = "Loading…";
+  else if (retryable || state === "cancelled")
+    reviewListMeta.textContent = "No proposal data retained";
+}
+
+function detailStateCopy(state: ProposalDetailState): string {
+  switch (state) {
+    case "loading":
+      return "Loading one selected proposal detail…";
+    case "stale":
+      return "The vault changed after the list loaded. Refresh the proposal list before opening detail.";
+    case "authentication-rejected":
+      return "Owner authentication was rejected. The session and proposal data were cleared.";
+    case "request-rejected":
+      return "The daemon rejected this read-only detail request. Retry is explicit.";
+    case "unreachable":
+      return "No detail response was available. Check the daemon or exact configured origin, then retry explicitly.";
+    case "timeout":
+      return "The bounded detail read exceeded its time limit. Retry is explicit.";
+    case "too-large":
+      return "The detail response exceeded the safe size limit and was refused.";
+    case "malformed":
+      return "The response did not match the exact owner proposal-detail contract and was refused.";
+    case "cancelled":
+      return "The detail read was cancelled and its result was discarded.";
+    case "idle":
+    default:
+      return "Select a content-free proposal row after unlocking to inspect its full authenticated detail.";
+  }
+}
+
+function renderProposalDetailState(state: ProposalDetailState): void {
+  reviewInbox.dataset.detailOpen = String(state !== "idle");
+  proposalDetailPanel.dataset.detailState = state;
+  proposalDetailPanel.setAttribute("aria-busy", String(state === "loading"));
+  if (state === "ready") {
+    reviewDetailBack.hidden = false;
+    reviewDetailRetry.hidden = true;
+    return;
+  }
+  proposalDetailMeta.textContent =
+    state === "loading" ? "Bounded owner read in progress" : "No detail loaded";
+  proposalDetailContent.replaceChildren(
+    textElement("p", "review-placeholder", detailStateCopy(state)),
+  );
+  const retryable =
+    state === "request-rejected" ||
+    state === "unreachable" ||
+    state === "timeout" ||
+    state === "too-large" ||
+    state === "malformed";
+  reviewDetailRetry.hidden =
+    !retryable ||
+    selectedProposalId === undefined ||
+    ownerSession === undefined;
+  reviewDetailRetry.disabled = reviewDetailRetry.hidden;
+  reviewDetailBack.hidden = state === "idle";
+}
+
+function clearReviewInbox(state: ReviewInboxState = "locked"): void {
+  reviewEpoch += 1;
+  activeReviewListRequest?.abort();
+  activeReviewDetailRequest?.abort();
+  activeReviewListRequest = undefined;
+  activeReviewDetailRequest = undefined;
+  reviewListSnapshot = undefined;
+  selectedProposalId = undefined;
+  selectedProposalButton = undefined;
+  proposalList.replaceChildren();
+  reviewListMeta.textContent = "No owner data loaded";
+  renderProposalDetailState("idle");
+  renderReviewState(state);
+}
+
+function discardProposalDetail(
+  state: ProposalDetailState = "idle",
+  restoreFocus = false,
+): void {
+  const previousButton = selectedProposalButton;
+  reviewEpoch += 1;
+  activeReviewDetailRequest?.abort();
+  activeReviewDetailRequest = undefined;
+  selectedProposalId = undefined;
+  selectedProposalButton?.removeAttribute("aria-current");
+  selectedProposalButton = undefined;
+  renderProposalDetailState(state);
+  if (restoreFocus && previousButton?.isConnected)
+    previousButton.focus({ preventScroll: true });
+}
+
+async function loadProposalList(): Promise<void> {
+  const session = ownerSession;
+  if (session === undefined || session.closed) {
+    clearReviewInbox("locked");
+    return;
+  }
+
+  const epoch = reviewEpoch + 1;
+  reviewEpoch = epoch;
+  activeReviewListRequest?.abort();
+  activeReviewDetailRequest?.abort();
+  const request = new AbortController();
+  activeReviewListRequest = request;
+  activeReviewDetailRequest = undefined;
+  reviewListSnapshot = undefined;
+  selectedProposalId = undefined;
+  selectedProposalButton = undefined;
+  proposalList.replaceChildren();
+  renderProposalDetailState("idle");
+  renderReviewState("loading");
+
+  const result = await session.proposalList({ signal: request.signal });
+  if (
+    !result.ok &&
+    result.error.code === "authentication_rejected" &&
+    settleOwnerAuthenticationRejection(session)
+  )
+    return;
+  if (
+    activeReviewListRequest !== request ||
+    reviewEpoch !== epoch ||
+    ownerSession !== session ||
+    session.closed
+  )
+    return;
+  activeReviewListRequest = undefined;
+
+  if (!result.ok) {
+    const failureState = reviewFailureFromError(result.error.code);
+    proposalList.replaceChildren();
+    reviewListSnapshot = undefined;
+    renderProposalDetailState("idle");
+    if (
+      result.error.code === "authentication_rejected" ||
+      result.error.code === "session_closed"
+    ) {
+      clearReviewInbox(
+        result.error.code === "authentication_rejected"
+          ? "authentication-rejected"
+          : "locked",
+      );
+      return;
+    }
+    renderReviewState(failureState);
+    return;
+  }
+
+  reviewListSnapshot = result.value;
+  renderProposalSummaries(result.value.proposals);
+  reviewListMeta.textContent = result.value.truncated
+    ? `Showing ${String(result.value.proposals.length)} of ${String(result.value.total)} summaries · vault revision ${result.value.vaultRevision}`
+    : `${String(result.value.total)} proposal summar${result.value.total === 1 ? "y" : "ies"} · vault revision ${result.value.vaultRevision}`;
+  renderReviewState(result.value.total === 0 ? "empty" : "ready");
+}
+
+async function loadProposalDetail(proposalId: string): Promise<void> {
+  const session = ownerSession;
+  const snapshot = reviewListSnapshot;
+  if (session === undefined || session.closed || snapshot === undefined) {
+    discardProposalDetail("cancelled");
+    return;
+  }
+
+  const epoch = reviewEpoch + 1;
+  reviewEpoch = epoch;
+  activeReviewDetailRequest?.abort();
+  const request = new AbortController();
+  activeReviewDetailRequest = request;
+  renderProposalDetailState("loading");
+  proposalDetailTitle.focus({ preventScroll: true });
+
+  const result = await session.proposalDetail(proposalId, {
+    signal: request.signal,
+  });
+  if (
+    !result.ok &&
+    result.error.code === "authentication_rejected" &&
+    settleOwnerAuthenticationRejection(session)
+  )
+    return;
+  if (
+    activeReviewDetailRequest !== request ||
+    reviewEpoch !== epoch ||
+    ownerSession !== session ||
+    session.closed ||
+    selectedProposalId !== proposalId ||
+    reviewListSnapshot !== snapshot
+  )
+    return;
+  activeReviewDetailRequest = undefined;
+
+  if (!result.ok) {
+    const failureState = reviewFailureFromError(result.error.code);
+    if (
+      result.error.code === "authentication_rejected" ||
+      result.error.code === "session_closed"
+    ) {
+      clearReviewInbox(
+        result.error.code === "authentication_rejected"
+          ? "authentication-rejected"
+          : "locked",
+      );
+      return;
+    }
+    renderProposalDetailState(failureState);
+    proposalDetailTitle.focus({ preventScroll: true });
+    return;
+  }
+
+  if (
+    result.value.vaultId !== snapshot.vaultId ||
+    result.value.vaultRevision !== snapshot.vaultRevision
+  ) {
+    renderProposalDetailState("stale");
+    reviewListRetry.hidden = false;
+    reviewListRetry.disabled = false;
+    proposalDetailTitle.focus({ preventScroll: true });
+    return;
+  }
+
+  renderProposalDetail(result.value);
+  proposalDetailTitle.focus({ preventScroll: true });
+}
+
 function clearOwnerCloseListener(): void {
   ownerSessionCloseUnsubscribe?.();
   ownerSessionCloseUnsubscribe = undefined;
+}
+
+function settleOwnerAuthenticationRejection(
+  session: BrowserOwnerSession,
+): boolean {
+  if (
+    !session.closed ||
+    (ownerSession !== undefined && ownerSession !== session) ||
+    lastVerifiedHealthBase !== session.baseUrl
+  )
+    return false;
+  clearReviewInbox("authentication-rejected");
+  ownerSession = undefined;
+  clearOwnerCloseListener();
+  renderOwnerState("authentication-rejected");
+  ownerCredential.focus({ preventScroll: true });
+  return true;
 }
 
 function lockOwnerSession(state: OwnerSessionState = "locked"): void {
@@ -304,6 +1045,9 @@ function lockOwnerSession(state: OwnerSessionState = "locked"): void {
   activeOwnerRequest?.abort();
   activeOwnerRequest = undefined;
   const session = ownerSession;
+  clearReviewInbox(
+    state === "authentication-rejected" ? "authentication-rejected" : "locked",
+  );
   ownerSession = undefined;
   clearOwnerCloseListener();
   session?.close();
@@ -411,6 +1155,9 @@ function renderState(
 
 async function checkHealth(): Promise<void> {
   activeRequest?.abort();
+  if (ownerSession !== undefined || activeOwnerRequest !== undefined)
+    lockOwnerSession("health-required");
+  else clearReviewInbox("locked");
   const request = new AbortController();
   activeRequest = request;
   const submittedAddress = address.value;
@@ -475,6 +1222,7 @@ async function openOwnerSession(): Promise<void> {
   }
 
   activeOwnerRequest?.abort();
+  clearReviewInbox("locked");
   ownerSession?.close();
   clearOwnerCloseListener();
   ownerSession = undefined;
@@ -504,11 +1252,18 @@ async function openOwnerSession(): Promise<void> {
   ownerSession = session;
   ownerSessionCloseUnsubscribe = session.onClose(() => {
     if (ownerSession !== session) return;
+    const restoreOwnerFocus =
+      ownerForm.contains(document.activeElement) ||
+      reviewInbox.contains(document.activeElement);
+    clearReviewInbox("locked");
     ownerSession = undefined;
     ownerSessionCloseUnsubscribe = undefined;
     renderOwnerState("locked");
+    if (restoreOwnerFocus) ownerCredential.focus({ preventScroll: true });
   });
   renderOwnerState("unlocked", result.value.status);
+  if (result.value.status.vault.available) void loadProposalList();
+  else clearReviewInbox("vault-unavailable");
   ownerLock.focus({ preventScroll: true });
 }
 
@@ -588,6 +1343,21 @@ ownerCredential.addEventListener("keydown", (event) => {
 ownerLock.addEventListener("click", () => {
   lockOwnerSession("locked");
   ownerCredential.focus();
+});
+reviewListRetry.addEventListener("click", () => {
+  void loadProposalList();
+});
+reviewDetailRetry.addEventListener("click", () => {
+  if (selectedProposalId !== undefined)
+    void loadProposalDetail(selectedProposalId);
+});
+reviewDetailBack.addEventListener("click", () => {
+  discardProposalDetail("idle", true);
+});
+proposalDetailPanel.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || selectedProposalId === undefined) return;
+  event.preventDefault();
+  discardProposalDetail("idle", true);
 });
 address.addEventListener("input", () => {
   activeRequest?.abort();

@@ -13,13 +13,14 @@
 - P0-4C checkpoint: `3af2aab`
 - P0-4D checkpoint: `7be311d`
 - P0-WEB-F1 checkpoint: `cf2dfb4`
-- P0-WEB-F2A checkpoint base: `cf2dfb4`
+- P0-WEB-F2A checkpoint: `38738f0`
+- P0-WEB-F2B checkpoint base: `38738f0`
 - Baseline audit date: 2026-08-30
 
 ## Working tree
 
-- This state records the independently reviewed P0-WEB-F2A strict read-only
-  owner proposal contract and its current verification.
+- This state records the independently reviewed P0-WEB-F2B read-only Review
+  Inbox and its current verification.
 - No reset, clean, branch switch, push, or destructive operation performed.
 
 ## Model-routing override
@@ -70,20 +71,27 @@ proof. It exposes no product workflow or owner mutation. Both independent cloud
 reviews (release and security) returned PASS with no findings.
 P0-WEB-F2A adds exact persisted-proposal validation, bounded owner-only list and
 detail GETs, strict Node and browser-owner clients, and descriptor-bound proposal
-and related-record workers. It adds no Review Inbox UI, decision mutation, CLI
-command, or MCP tool. Final independent cloud reviewers
+and related-record workers. It adds no decision mutation, CLI command, or MCP
+tool. Final independent cloud reviewers
 `f2a_release_rereview` and `f2a_security_rereview` both returned PASS; the
 security focused run passed 73/73.
+P0-WEB-F2B renders those exact GETs as a responsive read-only Review Inbox. The
+queue remains content-free; full proposal text appears only after explicit
+selection; related records remain metadata-only; and every authority-loss path
+purges proposal state and prevents late-result repopulation. A maintained
+Playwright/axe gate covers five viewports, exact routes, hostile text, focus,
+Lock, real authentication rejection, and zero violations. Final independent
+cloud release and security reviewers both returned PASS with no P0-P2 findings.
 P0-4D independent review initially found only a noncanonical macOS temp fixture;
 production correctly failed closed, the fixture was fixed, and the fresh review
 returned PASS.
 
 ## Active task
 
-`P0-WEB-F2A` — complete and independently cloud-reviewed. Strict proposal
-validation and bounded owner-only list/detail APIs exist in the daemon, Node
-client, and browser-owner client. The shipped UI remains F1-only and exposes no
-Review Inbox or decision/mutation control.
+`P0-WEB-F2B` — complete and independently cloud-reviewed. The shipped UI exposes
+the strict read-only Review Inbox and no proposal decision or mutation control.
+The next bounded slice is the decision lifecycle, which still requires its own
+backend contracts, audit/history evidence, UI, adversarial review, and gates.
 
 ## Task board
 
@@ -108,6 +116,7 @@ Review Inbox or decision/mutation control.
 | P0-WEB-F0            | Ship truthful read-only browser health foundation                                  | Codex root plus delegated implementation and impeccable review   | implementer      | browser API client, Meter Bridge web source, build/server/gates, health/a11y tests, screenshots, design/truth-state docs                | PASS   | Independent impeccable finish and adversarial reviewers       | final finish PASS after contrast, first-viewport ledger, failure-copy, and mobile-route corrections; adversarial correction covers every accepted `ok`/vault combination, Fetch-opaque redirect classification, and unique formatter counts; exact credential-free loopback GET /health only; exact-Origin real-browser proof; no owner authority or mutation; 1440/1280/390/360 evidence; typecheck/lint/142-unique-file format/diff PASS; unit 126/126; integration 176/176; security 239/239; full 282/282; a11y 9/9; 23 tests; deterministic eight-artifact verify/built E2E PASS                                                                                                  |
 | P0-WEB-F1            | Add bounded memory-only browser owner-session transport                            | Cloud GPT/Codex only; Qwen 3.8 27B explicitly skipped            | implementer      | daemon CSRF cookie boundary, browser owner client, inline Unlock/Lock/status UI, focused tests/screenshots, durable docs                | PASS   | Independent cloud release and security reviewers              | both reviews PASS with no findings; exact same-textual-host loopback admission; fresh CSRF before serialized verify POST; hard/lifecycle/SW locks; no owner product action; shipped IPv6 uses localhost over an `::1` listener; one-shot real Chrome evidence; unit 138/138; integration 189/189; security 252/252; full 301/301; a11y 15/15; 24 test files; final verify and identical two-build eight-artifact manifest PASS                                                                                                                                                                                                                                                         |
 | P0-WEB-F2A           | Add strict read-only owner proposal list/detail contracts                          | Cloud GPT/Codex only; no local model; Qwen 3.8 27B skipped       | implementer      | proposal schema/wire, daemon strict workers and HTTP, Node/browser-owner clients, focused tests/build/docs                              | PASS   | `f2a_release_rereview` and `f2a_security_rereview`            | both final independent reviews PASS; security focused run 73/73; exact owner-only GETs; 256-KiB proposal and 512-KiB endpoint caps; descriptor-bound proposal/related-record workers; no UI/decision/MCP expansion; unit 142/142; integration 199/199; security 265/265; full 314/314; a11y 15/15; 24 tests; 150-file format; verify/built E2E and identical ten-artifact builds PASS                                                                                                                                                                                                                                                                                                  |
+| P0-WEB-F2B           | Render the strict owner reads as a responsive read-only Review Inbox               | Cloud GPT/Codex only; no local model; Qwen 3.8 27B skipped       | implementer      | web source/design brief/product brief, static/a11y tests, Playwright/axe gate, setup/build scripts, screenshots, durable docs           | PASS   | `f2a_release_rereview` and `f2a_security_rereview`            | both final independent reviews PASS with no P0-P2 findings; content-free queue; explicit detail; text-only hostile data; synchronous authority-loss purge; late-result suppression; safe focus; five viewports; 15 axe scans with zero violations; 19 exact review routes; no decision or MCP expansion; unit 142/142; integration 199/199; security 265/265; full 324/324; a11y 25/25; 24 tests; 152-file format; verify/built E2E and identical ten-artifact builds PASS                                                                                                                                                                                                             |
 | P5A-1                | Recover coherent shared wire contract and consumers                                | GPT 5.6 Terra                                                    | implementer      | schema wire types, API contract, daemon response/authority, CLI/MCP adapters, two tests                                                 | PASS   | GPT 5.6 Sol plus GPT 5.6 Sol fallback for unavailable Kimi K3 | typecheck 0; unit 35/35; integration 21/21; security 9/9; full 49/49                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | P5A-2                | Repair TypeScript and test infrastructure                                          | GPT 5.6 Terra (fallback for unavailable Qwen3.8 27B and GLM 5.2) | implementer      | `tsconfig.check.json`, test runner, filtered-run cleanup test tag                                                                       | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                      | effective 17 aliases; exact 10-file discovery; typecheck 0; unit 35/35; integration 21/21; security 10/10 with empty isolated temp root; full 49/49; empty E2E/a11y exit 1; invalid filter exit 2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | P5A-3                | Harden the API client                                                              | GPT 5.6 Terra (fallback for unavailable GLM 5.2 and Kimi K3)     | implementer      | API-client source/tests and only necessary production caller adaptations                                                                | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                      | initial CHANGES_REQUIRED on redirect escape; C1 PASS with redirect target 0 requests; typecheck 0; unit 37/37; integration 31/31; security 22/22 with empty isolated temp root; full 61/61                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -124,7 +133,10 @@ Review Inbox or decision/mutation control.
 - `Kimi K3`, `GLM 5.3`, and `Omni Gemini 3.6 Flash` are not callable model labels in this harness. Their completed tasks used explicit recorded fallbacks; no response was simulated.
 - P5A-1 restored a clean typecheck and the current nonempty unit/integration/security/full suites.
 - P5A-2 made all 17 aliases effective, made discovery deterministic and symlink-safe, made invalid/empty selections fail, and proved security-only cleanup under an isolated temporary root.
-- Root build and format gates are now meaningful. The built E2E is nonempty; accessibility alone remains honestly unavailable because no web source or accessibility fixture exists.
+- Root build and format gates are meaningful. The built artifact smoke and
+  maintained Playwright/axe Review Inbox gate are nonempty; accessibility remains
+  partial because later product routes and human assistive-technology testing do
+  not yet exist.
 - P5A-3 now enforces exact loopback bases, secure token-file-only production construction, cancellation/timeouts, bounded fatal UTF-8 response decoding, sanitized errors, and redirect refusal with no body resend.
 - P5A-4A now uses 256-bit credentials, exact POSIX 0700/0600 storage, digest-only fixed-length constant-time resolution, duplicate-secret denial, fresh caller copies, and tested reload-based rotation.
 - P5A-4B now enforces exact loopback/Host/Origin handling, owner-only bounded single-use CSRF, shared path-safe filesystem identifiers, bounded fatal-UTF-8 input, response caps, sanitized status mapping, canonical-only owner startup/rotation, and bounded idempotent shutdown with clean-marker/listener/port-release evidence.
@@ -197,26 +209,26 @@ Review Inbox or decision/mutation control.
 
 ## Current verification
 
-- P0-WEB-F2A: test discovery — exactly 24 sorted `*.test.ts` files.
-- P0-WEB-F2A: `pnpm test:unit` — PASS, 142/142.
-- P0-WEB-F2A: `pnpm test:integration` — PASS, 199/199.
-- P0-WEB-F2A: `pnpm test:security` — PASS, 265/265.
-- P0-WEB-F2A: `pnpm test` — PASS, 314/314 unique assertions.
-- P0-WEB-F2A: `pnpm test:a11y` — PASS, 15/15 accessibility/truth contracts;
-  durable automated axe/Playwright remains unimplemented.
-- One-shot real Chrome/Playwright evidence covers 127→127,
-  localhost→localhost, an `::1` listener through localhost,
-  mismatch-before-fetch, real cookie/preflight/replay behavior, lifecycle and
-  service-worker locks, storage cleanliness, and responsive geometry. It is not
-  a durable suite. Both independent cloud reviews returned PASS with no findings.
-- P0-WEB-F2A: `pnpm verify` — PASS, including typecheck, narrow lint, 150-file
-  format check, build, 314/314 full tests, 15/15 a11y contracts, and built E2E.
-  Its two builds emitted identical ten-artifact byte/hash manifests; the exact
-  values are recorded in `docs/BUILD_STATE.md`.
+- P0-WEB-F2B: test discovery — exactly 24 sorted `*.test.ts` files.
+- P0-WEB-F2B: `pnpm test:unit` — PASS, 142/142.
+- P0-WEB-F2B: `pnpm test:integration` — PASS, 199/199.
+- P0-WEB-F2B: `pnpm test:security` — PASS, 265/265.
+- P0-WEB-F2B: `pnpm test` — PASS, 324/324 unique assertions.
+- P0-WEB-F2B: `pnpm test:a11y` — PASS, 25/25 accessibility/truth contracts.
+- The maintained Playwright/axe gate passes at five viewports with 15 axe scans,
+  zero violations, and 19 exact review GETs. It covers no-prefetch, hostile-text
+  inertness, responsive focus, late-result suppression, Lock, and real 401
+  session close. Both independent cloud reviewers returned PASS.
+- P0-WEB-F2B: `pnpm verify` — PASS, including typecheck, narrow lint, 152-file
+  format check, build, 324/324 full tests, 25/25 a11y contracts, substantive
+  built artifact smoke, and the maintained browser gate. Two consecutive builds
+  emitted identical ten-artifact byte/hash manifests; exact values are recorded
+  in `docs/BUILD_STATE.md`.
 
 ## Exact next action
 
-Checkpoint P0-WEB-F2A. Next implement `P0-WEB-F2B`: a UI-only read-only Review
-Inbox that consumes the strict list/detail clients. Add no decision or mutation
-controls. Keep durable automated axe/Playwright, benchmark correction, and
-release hardening visible.
+Checkpoint P0-WEB-F2B. Next implement `P0-WEB-F3`: the proposal decision
+lifecycle (approve, edit, reject, merge, supersede, and expire) with canonical
+audit/history authority, strict owner-only mutation routes, UI controls, tests,
+and independent adversarial review. Keep benchmark correction and release
+hardening visible.

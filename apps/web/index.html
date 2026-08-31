@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Local daemon health and inline owner-session entry for MEMORI."
+      content="Local daemon health, private owner entry, and read-only proposal review for MEMORI."
     />
     <meta name="color-scheme" content="light dark" />
     <title>Vault status — MEMORI</title>
@@ -16,7 +16,7 @@
     <!--
 THESIS: One visible local route runs browser to daemon to vault; this surface refuses the generic card-grid dashboard.
 OWN-WORLD: Signal Patchbay uses a mineral aluminum field, graphite meter bridge, cobalt signal, amber warnings, disciplined studio dividers and ports, and restrained smoked instrument glass.
-STORY: The user sees whether the local daemon and vault are reachable, understands the exact failure class, retries, and may open a memory-only owner session while owner workflows remain unavailable.
+STORY: The user verifies the local route, opens a memory-only owner session, and inspects real proposal summaries and one full proposal detail without receiving decision controls.
 FIRST VIEWPORT: A low navigation strip sits above a dominant horizontal signal bridge, with the real health ledger beneath it and Retry plus owner session entry on the bridge.
 FORM: Meter Bridge, ordered option 2, seed 8566ec1a.
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md
@@ -36,8 +36,8 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       </a>
       <nav aria-label="Primary">
         <a href="#signal-bridge" aria-current="page">Vault status</a>
-        <span class="nav-locked" aria-label="Owner workflows unavailable"
-          >Owner workflows · unavailable</span
+        <a id="review-nav" class="nav-locked" href="#review-inbox"
+          >Review Inbox · locked</a
         >
       </nav>
       <details class="appearance-menu">
@@ -267,26 +267,101 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         </dl>
       </section>
 
-      <section class="owner-lockout" aria-labelledby="owner-title">
-        <div class="owner-lockout-copy">
-          <svg aria-hidden="true" viewBox="0 0 32 32" width="28" height="28">
-            <rect x="7" y="14" width="18" height="14" rx="3" />
-            <path d="M11 14v-3a5 5 0 0 1 10 0v3" />
-          </svg>
+      <section
+        id="review-inbox"
+        class="review-inbox"
+        aria-labelledby="review-title"
+        data-review-state="locked"
+      >
+        <header class="review-heading">
           <div>
-            <h2 id="owner-title">Owner workflows stay locked</h2>
+            <h2 id="review-title">Review Inbox</h2>
             <p>
-              Unlocking proves owner status only for this tab. Memory review,
-              assistant access, and backup controls remain unavailable here.
+              Proposal rows stay content-free. Selecting one intentionally
+              reveals its full proposal to the authenticated owner; related
+              memories remain metadata-only.
+            </p>
+          </div>
+          <p class="review-boundary" role="note">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
+              <path d="M3 12s3.5-5 9-5 9 5 9 5-3.5 5-9 5-9-5-9-5Z" />
+              <circle cx="12" cy="12" r="2.5" />
+            </svg>
+            Read-only boundary · no proposal decisions
+          </p>
+        </header>
+
+        <div
+          id="review-status"
+          class="review-status"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          <span class="review-status-shape" aria-hidden="true"></span>
+          <div>
+            <h3 id="review-status-title">Owner session required</h3>
+            <p id="review-status-detail">
+              Unlock the private owner session above to load real proposal
+              summaries. This interface does not persist proposal data.
             </p>
           </div>
         </div>
-        <ul aria-label="Unavailable owner workflows">
-          <li>Owner session <span id="owner-workflow-session">Locked</span></li>
-          <li>Memory review <span>Still unavailable</span></li>
-          <li>Assistant access <span>Still unavailable</span></li>
-          <li>Backup and restore <span>Still unavailable</span></li>
-        </ul>
+
+        <div class="review-workspace">
+          <section
+            class="review-queue"
+            aria-labelledby="review-queue-title"
+            aria-busy="false"
+          >
+            <div class="review-pane-heading">
+              <div>
+                <h3 id="review-queue-title">Proposal queue</h3>
+                <p id="review-list-meta">No owner data loaded</p>
+              </div>
+              <button id="review-list-retry" type="button" hidden>
+                Refresh list
+              </button>
+            </div>
+            <ul id="proposal-list" aria-label="Owner proposal summaries"></ul>
+          </section>
+
+          <article
+            id="proposal-detail-panel"
+            class="proposal-detail-panel"
+            aria-labelledby="proposal-detail-title"
+            aria-busy="false"
+            data-detail-state="idle"
+            tabindex="-1"
+          >
+            <div class="review-pane-heading">
+              <div>
+                <h3 id="proposal-detail-title" tabindex="-1">
+                  Proposal detail
+                </h3>
+                <p id="proposal-detail-meta">No proposal selected</p>
+              </div>
+              <div class="review-detail-actions">
+                <button id="review-detail-back" type="button" hidden>
+                  Back to proposal queue
+                </button>
+                <button id="review-detail-retry" type="button" hidden>
+                  Retry detail
+                </button>
+              </div>
+            </div>
+            <div id="proposal-detail-content" class="proposal-detail-content">
+              <p id="proposal-detail-placeholder" class="review-placeholder">
+                Select a content-free proposal row after unlocking to inspect
+                its full authenticated detail.
+              </p>
+            </div>
+          </article>
+        </div>
+
+        <p class="review-session-line">
+          Owner session <span id="owner-workflow-session">Locked</span>
+        </p>
       </section>
     </main>
 
@@ -295,7 +370,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       <p>
         Health sends no credentials. Owner bearer entry is explicit, cleared on
         submit, never rendered, and held only inside the private browser
-        session.
+        session. Review data is cleared whenever that session closes.
       </p>
     </footer>
   </body>

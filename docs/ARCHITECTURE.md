@@ -29,9 +29,11 @@ web owner session ── bearer status + proposal GETs + verify proof ─┘
 - The **web** app is a static browser bundle and exact-loopback server. Health
   remains a credential-free `GET /health`. Its browser-only owner client supports
   inline memory-only Unlock/Lock, bounded `/status`, and strict owner proposal
-  list/detail GETs; the F2A read methods are not yet rendered as a product screen.
-  The internal `/v1/verify` POST exists only to prove protected transport. No
-  proposal decision or other owner mutation is exposed.
+  list/detail GETs. F2B renders those reads as a responsive, read-only Review
+  Inbox: the queue contains content-free summaries, full proposal text appears
+  only after explicit selection, and related records remain metadata-only. The
+  internal `/v1/verify` POST exists only to prove protected transport. No proposal
+  decision or other owner mutation is exposed.
 
 ## Browser health boundary
 
@@ -97,8 +99,12 @@ shape and byte ceilings and never retry a rejected or malformed read.
   `GET /v1/owner/proposals/:proposalId`. Lists contain at most 128 deterministic
   content-free rows. Detail returns one full proposal plus at most 64 bounded
   related-memory metadata summaries; it never returns related canonical text or
-  provenance. There is no decision route, web product screen, CLI command, or MCP
-  expansion in this slice.
+  provenance. F2B consumes only those GETs and retains proposal data only in the
+  current page session. It discards stale asynchronous results and synchronously
+  clears proposal objects and rendered content on Lock, authentication rejection,
+  address change, lifecycle close, service-worker control, or session close. All
+  untrusted proposal fields are rendered as text. There is no decision route, CLI
+  command, MCP expansion, or persistence of proposal data in this slice.
 - Context Passports admit only complete items under both the token budget and the
   40,000-byte UTF-8 cap; Markdown, structured items, omission evidence, token counts,
   and hashes describe the same admitted set.
@@ -197,6 +203,15 @@ exercises proposal list/detail and a related-memory summary, and runs the execut
 CLI and official MCP SDK client including active-handoff worker delivery. It then
 proves signal shutdown, port release, and cleanup of all three daemon workers.
 
+The maintained Playwright/axe Review Inbox gate starts a disposable daemon and
+web server with synthetic proposals and runs five viewports: 1440x900, 1280x800,
+768x1024, 390x844, and 360x800. It proves query-free exact owner GET routes, no
+detail prefetch, hostile proposal text remains inert, queue/detail responsive and
+focus behavior, held late-result suppression, explicit Lock purge, real 401
+session-close purge, no mutation controls, no horizontal overflow, and zero axe
+violations across 15 scans. The package-pinned Chromium revision is provisioned
+explicitly with `pnpm setup:browsers`.
+
 ## Deliberate residual boundaries
 
 - The lexical projection is not yet a durable SQLite/FTS implementation.
@@ -204,12 +219,12 @@ proves signal shutdown, port release, and cleanup of all three daemon workers.
   partial hash contract; no automatic legacy migration exists yet.
 - Complete deletion propagation through cache/vector/durable FTS, a web backup
   and restore workflow, `.mem` archive conformance, Review Inbox decision
-  lifecycle, owner read/review product UI, durable automated axe/Playwright
-  coverage, Ollama integration, and packaging as a desktop application remain
-  future work. Truthful browser health, memory-only owner session admission,
-  strict read-only owner proposal APIs/clients, strict local `.mbak` publication,
-  isolated absent-destination restore, and owner HTTP/API-client/CLI workflows
-  exist.
+  lifecycle, remaining owner product screens, Ollama integration, and packaging
+  as a desktop application remain future work. Truthful browser health,
+  memory-only owner session admission, strict read-only owner proposal
+  APIs/clients, a responsive read-only Review Inbox with a durable browser/axe
+  regression gate, strict local `.mbak` publication, isolated absent-destination
+  restore, and owner HTTP/API-client/CLI workflows exist.
 - Plain HTTP provides no listener authenticity; a hostile local process can
   spoof a port or receive a bearer. Same-origin XSS, extensions, and DevTools can
   observe or use the bearer. Session close aborts and drops the JavaScript

@@ -24,8 +24,10 @@ gate and has passed two independent C2 reviews. It does not make the remaining
 Phase 0 areas complete; deletion propagation is the next audited dependency.
 
 ## Quick start
+
 ```sh
 pnpm install
+pnpm setup:browsers # installs the pinned Chromium used by mandatory verify
 pnpm typecheck
 pnpm test        # nonempty unit + security + integration suite
 pnpm benchmark   # writes docs/benchmark-results.json

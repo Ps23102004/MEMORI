@@ -48,6 +48,13 @@ related-record workers. It adds no Review Inbox UI, proposal decision mutation,
 CLI command, or assistant MCP tool. Both final independent cloud reviews
 (`f2a_release_rereview` and `f2a_security_rereview`) returned **PASS**; the
 security review's focused run passed 73/73.
+`P0-WEB-F2B` renders those exact reads as a responsive read-only Review Inbox.
+The queue contains content-free summaries, full proposal content loads only on
+explicit selection, related records stay metadata-only, and every authority-loss
+path synchronously purges proposal objects and DOM while stale-result guards
+prevent repopulation. It adds no proposal decision route or mutation control. A
+maintained Playwright/axe gate covers five viewports and final independent cloud
+release and security reviews both returned **PASS** with no P0-P2 findings.
 
 ## Current revision and working tree
 
@@ -63,10 +70,54 @@ security review's focused run passed 73/73.
 - P0-4C checkpoint: `3af2aab`
 - P0-4D checkpoint: `7be311d`
 - P0-WEB-F1 checkpoint: `cf2dfb4`
-- P0-WEB-F2A checkpoint base: `cf2dfb4`
-- This document records the independently reviewed P0-WEB-F2A implementation and
+- P0-WEB-F2A checkpoint: `38738f0`
+- P0-WEB-F2B checkpoint base: `38738f0`
+- This document records the independently reviewed P0-WEB-F2B implementation and
   current gates.
   Generated `dist` artifacts remain ignored.
+
+## P0-WEB-F2B read-only Review Inbox / independent cloud review PASS
+
+- The shipped web surface renders only the strict F2A owner list/detail GETs.
+  Queue rows are deterministic content-free summaries; detail is fetched only
+  after explicit selection and contains the full proposal plus metadata-only
+  related-memory summaries. No approve, edit, reject, merge, supersede, expire,
+  or other decision control exists.
+- Review state is page-memory only. Lock, authentication rejection, address
+  change, lifecycle close, service-worker control, and asynchronous session close
+  abort requests and synchronously clear retained proposal objects, rows, detail,
+  count, and revision metadata. Epoch, session, selection, snapshot, and vault-
+  revision guards reject late list/detail results before they can render.
+- Proposal fields use text-only DOM sinks. Hostile HTML-like text creates no
+  image, link, or executable node. At 820 pixels and below, only the active queue
+  or detail pane is displayed; detail heading, Back/Escape restoration, Lock,
+  and authority-loss focus behavior are explicit and tested.
+- `playwright@1.62.1` and `@axe-core/playwright@4.13.0` are pinned. The explicit
+  `pnpm setup:browsers` command installs the matching Chromium revision. The
+  standalone focused gate rebuilds current artifacts; the internal built variant
+  lets `pnpm verify` build once.
+- The maintained gate starts a real disposable daemon and web server with
+  synthetic proposals. It covers 1440x900, 1280x800, 768x1024, 390x844, and
+  360x800; exact query-free GETs; no prefetch; hostile-text inertness; held late-
+  result suppression; Lock and real 401/session-close purge; safe focus; no
+  decision controls; no horizontal overflow; 19 review routes; and 15 axe scans
+  with zero violations. Temporary credentials are private and redacted, child
+  processes are terminated on readiness or test failure, and the temporary root
+  is removed.
+- Curated synthetic release screenshots are stored in
+  `docs/screenshots/web-f2b/`: desktop queue/detail at 1440x900 and mobile
+  queue/detail at 390x844. Their SHA-256 values are
+  `dfac140c3bf155596da445f2d1541b6dd1674fb36603e531331f1e4c9126bc1e`,
+  `e33b3f582533cefd9aae9433118b9a05931d48812ea3ceade8c6e3a66f7f7de5`,
+  `d53e430b7cf5bc193c689787852910e7a9cf41c303343a471d88ef456b0dd2a4`,
+  and `bdf2ccbac2a5e88a1c344037be3f014d77e5eac4e017256f073334dc35bc4d4e`
+  respectively.
+- `pnpm test:a11y` passes 25/25 static semantic, focus, responsive, state,
+  privacy, and truth contracts. Both final cloud reviewers returned PASS: the
+  release review found no P0/P1 issues and independently reran the focused gate;
+  the security review found no P0-P2 issues.
+- Implementation and review used cloud GPT/Codex only. No local model was used,
+  and Qwen 3.8 27B was explicitly skipped.
 
 ## P0-WEB-F2A read-only owner proposal contract / independent cloud review PASS
 
@@ -518,7 +569,8 @@ security review's focused run passed 73/73.
   tombstone-aware, non-mutating, and omit canonical text and provenance.
 - Node and browser-owner proposal clients enforce exact GET routes, identifiers,
   response shapes, endpoint and proposal aggregate caps, and no retries. No
-  decision route, Review Inbox UI, CLI operation, or MCP tool was added.
+  decision route, CLI operation, or MCP tool was added. F2B consumes only these
+  reads in the shipped Review Inbox.
 - Daemon strict request schemas reject public `nowIso` fail-closed.
 - Production API-client construction uses credential files only; exact loopback URL validation includes bracketed IPv6 and refuses redirects before a second request or body resend.
 - API-client timeout/cancellation classification, descriptor-checked token files, bounded streaming UTF-8 decoding, response caps, malformed-envelope rejection, sanitized errors, and no automatic mutation retry are independently verified.
@@ -578,31 +630,30 @@ security review's focused run passed 73/73.
   automatic secret checks, encryption, backup, cross-vault rewrite, and official
   conformance do not exist.
 - Benchmark: runs 200 records and 50 queries with four reported zero floors, but several metrics/floors are incomplete or hard-coded and the command rewrites a tracked artifact.
-- Web P0 is still partial beyond F2A: the reviewed memory-only owner ceremony,
-  protected internal verify transport, and bounded strict owner proposal
-  list/detail API clients exist, but there is no Review Inbox UI, proposal
-  decision lifecycle, memory/policy/handoff screen, or durable automated
-  axe/Playwright suite.
+- Web P0 is still partial beyond F2B: the reviewed memory-only owner ceremony,
+  protected internal verify transport, bounded strict owner proposal list/detail
+  clients, responsive read-only Review Inbox, and maintained Playwright/axe gate
+  exist, but there is no proposal decision lifecycle or memory/policy/handoff
+  product screen.
 
 ### FAIL
 
-- No new P0-WEB-F2A gate fails. This is not a whole-product release claim; the
+- No new P0-WEB-F2B gate fails. This is not a whole-product release claim; the
   remaining P0 items below still block release.
 
 ### UNKNOWN / not implemented
 
 - Review Inbox decision lifecycle.
-- Owner product screens, including the read-only Review Inbox UI.
-- Automated axe and Playwright browser gates; the current nonempty a11y suite is
-  static/contract coverage plus inspected browser behavior, not axe.
+- Remaining owner product screens beyond the read-only Review Inbox.
+- Automated and human accessibility coverage for future product routes.
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
 
-## Current P0-WEB-F2A command evidence
+## Current P0-WEB-F2B command evidence
 
 - `pnpm typecheck` — **PASS**.
 - `pnpm lint` — exit 0; the narrow custom source-pattern scan remains **PARTIAL** rather than a general lint claim.
-- Authoritative format — **PASS**, 150 maintained files. `git diff --check` —
+- Authoritative format — **PASS**, 152 maintained files. `git diff --check` —
   **PASS**. The unrelated untracked `apps/mcp/src/bridge.ts` was quarantined,
   restored, and remained byte-identical at SHA-256
   `46acc5993e7f28689b525a1f6f37b6818f8f9a5104dfad4e97817d3be46a9df8`.
@@ -610,12 +661,15 @@ security review's focused run passed 73/73.
 - `pnpm test:unit` — **PASS**, 142/142.
 - `pnpm test:integration` — **PASS**, 199/199.
 - `pnpm test:security` — **PASS**, 265/265.
-- `pnpm test` — **PASS**, 314/314 unique assertions.
-- `pnpm test:a11y` — **PASS**, 15/15 nonempty accessibility/truth
-  contracts. Automated axe remains unimplemented and is not claimed.
-- `pnpm verify` — **PASS**: typecheck, lint, 150-file format check, build,
-  314/314 full tests, 15/15 a11y contracts, and the substantive built E2E.
-- The two builds inside the final verify emitted this identical sorted manifest:
+- `pnpm test` — **PASS**, 324/324 unique assertions.
+- `pnpm test:a11y` — **PASS**, 25/25 nonempty accessibility/truth contracts.
+- Maintained Playwright/axe gate — **PASS** at five viewports with 19 exact
+  review routes and 15 axe scans reporting zero violations.
+- `pnpm verify` — **PASS**: typecheck, lint, 152-file format check, build,
+  324/324 full tests, 25/25 a11y contracts, substantive built artifact smoke,
+  and the maintained browser gate.
+- The verify build and the immediately following second build emitted this
+  identical sorted manifest:
   - `apps/cli/dist/index.js` — 86,199 bytes —
     `fc3d638641bbb305df4b674d260c856200a15659a17f4343edfd64ba2e3a5a7d`
   - `apps/daemon/dist/handoff-loader-worker.js` — 19,548 bytes —
@@ -630,12 +684,12 @@ security review's focused run passed 73/73.
     `c27ef4cee90a7cc57eba15fcf5b9d7513a1563c1b14459bfb1e5bcc06c8e7602`
   - `apps/mcp/dist/index.js` — 1,326,121 bytes —
     `e41c9dc176f0e0216c7d4ee2aa90d1a5b4b87a820e1499b512386a2a1fa6774b`
-  - `apps/web/dist/assets/index.css` — 19,253 bytes —
-    `ef26d1f4d3c0a2bff98348e3d13f4754e1507ced1a91a519ea4b87afcfd00267`
-  - `apps/web/dist/assets/index.js` — 63,090 bytes —
-    `813d2d2c9627d95f19d364e7f9ba11060496f9d57ba850b2606cc28168ba75ae`
-  - `apps/web/dist/index.html` — 11,308 bytes —
-    `82f8f6d2e03607646e0a57933bd155ae633979c3ea5006d7306e2fdddc51b6a7`
+  - `apps/web/dist/assets/index.css` — 26,059 bytes —
+    `b2008b3bfc4b6e034ab9ac1d3c24097faf5014205f32095a4956dd1ccd65a821`
+  - `apps/web/dist/assets/index.js` — 89,074 bytes —
+    `b342fae608b1b71476e1a182f4c401dbc16a6ec485dc402491ccc49257d7b3b6`
+  - `apps/web/dist/index.html` — 13,806 bytes —
+    `0bac3409ba33e3e02aec2845eab70846077682a1ecda13417bb38f01d5c46b6c`
 
 The built E2E covers web, daemon, CLI, API client, official MCP, backup,
 restore, strict owner proposal list/detail, related-memory summaries, and all
@@ -661,17 +715,18 @@ three daemon workers.
   portable file operations require a trusted, cooperatively controlled directory.
 - No P0 claim of encrypted backup, physical flash erasure, third-party log deletion, or official Portable Memory conformance is supported.
 
-## Files changed in the current P0-WEB-F2A tree
+## Files changed in the current P0-WEB-F2B tree
 
-P0-WEB-F2A changes the proposal schema and owner wire, daemon authority/HTTP and
-the two strict worker boundaries, Node and browser-owner clients, four focused
-test files, build/smoke scripts, and directly relevant durable docs. It changes
-no web UI source and does not inspect or claim unrelated workspace files.
+P0-WEB-F2B changes the web source, product/surface briefs, static accessibility
+contracts, package-pinned browser dependencies and scripts, the maintained
+Playwright/axe gate, and directly relevant durable docs. It does not change the
+F2A proposal schema, owner wire, daemon, decision authority, CLI, or MCP surface,
+and it does not inspect or claim unrelated workspace files.
 
 ## Exact next implementation action
 
-Checkpoint the independently reviewed and fully verified P0-WEB-F2A slice. Next
-implement `P0-WEB-F2B`, a UI-only read-only Review Inbox that consumes the strict
-list/detail clients. Add no approve, edit, reject, merge, supersede, expire, or
-other decision/mutation control. Keep durable automated axe/Playwright coverage,
-benchmark correction, and release hardening visible.
+Checkpoint the independently reviewed and fully verified P0-WEB-F2B slice. Next
+implement `P0-WEB-F3`, the proposal decision lifecycle: approve, edit, reject,
+merge, supersede, and expire with canonical audit/history authority, strict
+owner-only mutation routes, UI controls, tests, and independent adversarial
+review. Keep benchmark correction and release hardening visible.
