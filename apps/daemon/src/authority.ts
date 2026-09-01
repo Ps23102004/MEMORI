@@ -6,7 +6,12 @@ import type {
   AssistantPolicyV1,
   HandoffCapsuleV1,
   MemoryProposalV1,
+  OwnerProposalDecisionApplied,
+  OwnerProposalDecisionKind,
+  OwnerProposalDecisionRequest,
+  OwnerProposalDecisionResult,
   OwnerProposalDetailResult,
+  OwnerProposalEdit,
   OwnerProposalListResult,
   OwnerProposalMemorySummary,
   OwnerProposalSummary,
@@ -145,6 +150,19 @@ const OWNER_POLICY_ID = "__owner__";
 export { MAX_OWNER_PROPOSAL_AGGREGATE_BYTES, MAX_OWNER_PROPOSAL_COUNT };
 export const MAX_OWNER_PROPOSAL_LIST_ITEMS = 128;
 export const MAX_OWNER_PROPOSAL_RELATED_MEMORIES = 64;
+/** Merge decisions link at most this many persisted duplicate candidates. */
+export const MAX_PROPOSAL_MERGE_DUPLICATES = 16;
+
+function boundedDecisionNote(value: string): string | null {
+  if (
+    value.length === 0 ||
+    value.length > 4000 ||
+    value.includes("\0") ||
+    hasUnpairedSurrogate(value)
+  )
+    return null;
+  return value;
+}
 
 function isSafeMemoryId(value: string): boolean {
   if (
@@ -1811,6 +1829,595 @@ export class Authority {
         contentIncluded: true,
       };
     });
+  }
+
+  // ---- owner-only proposal decision lifecycle ----------------------------
+
+  private static decisionStatus(
+    decision: OwnerProposalDecisionKind,
+  ): MemoryProposalV1["status"] {
+    if (decision === "approve") return "approved";
+    if (decision === "edit_and_approve") return "edited_and_approved";
+    if (decision === "reject") return "rejected";
+    return "merged";
+  }
+
+  private static statusImpliesDecision(
+    status: MemoryProposalV1["status"],
+  ): OwnerProposalDecisionKind | undefined {
+    if (status === "approved") return "approve";
+    if (status === "edited_and_approved") return "edit_and_approve";
+    if (status === "rejected") return "reject";
+    if (status === "merged") return "merge";
+    return undefined;
+  }
+
+  /**
+   * Strict, quarantine-free read of one durable target record for a decision.
+   * Corrupt or hash-mismatched targets close the decision instead of mutating.
+   */
+  private strictProposalTarget(memoryId: string): MemoryRecordV1 {
+    const target = path.join(vaultPaths(this.root).memories, `${memoryId}.md`);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(target);
+    } catch {
+      throw new AuthorityError(
+        "proposal_target_unavailable",
+        "the proposal target no longer exists",
+      );
+    }
+    if (!stat.isFile() || stat.isSymbolicLink())
+      throw new AuthorityError(
+        "proposal_target_unavailable",
+        "the proposal target no longer exists",
+      );
+    try {
+      const recovered: unknown = JSON.parse(
+        bodyOf(readBoundedRegularUtf8(target, MAX_MEMORY_RECORD_BYTES)),
+      );
+      validateMemoryRecord(recovered);
+      verifyMemoryRecordHash(recovered);
+      if (recovered.id !== memoryId || recovered.vaultId !== this.vaultId)
+        throw new SchemaError("id", "record binding mismatch");
+      return recovered;
+    } catch {
+      throw new AuthorityError(
+        "proposal_unavailable",
+        "the proposal target could not be verified",
+      );
+    }
+  }
+
+  /** Normalize a proposal candidate scope into a record scope shape. */
+  private scopeForRecord(scope: {
+    kind: ScopeKind;
+    id?: string;
+    label?: string;
+  }): MemoryRecordV1["scope"] {
+    if (scope.kind === "global") return { kind: "global" };
+    const id = scope.id ?? "";
+    return scope.label === undefined
+      ? { kind: scope.kind, id }
+      : { kind: scope.kind, id, label: scope.label };
+  }
+
+  private titleForCandidate(
+    candidate: OwnerProposalEdit | MemoryProposalV1["candidate"],
+  ): string {
+    const text = candidate.canonicalText;
+    const explicit = candidate.title;
+    if (explicit !== undefined && explicit.length > 0) return explicit;
+    const firstLine = text.split("\n", 1)[0] ?? "";
+    const derived = firstLine.trim().slice(0, 80);
+    if (derived.length > 0) return derived;
+    return text.slice(0, 80);
+  }
+
+  /**
+   * Build a fresh durable record from a proposal candidate. The record
+   * defaults to propose-only posture: verification is assistant_proposed,
+   * sharing denies by default, and provenance cites the proposal source plus
+   * the owner's approving decision.
+   */
+  private recordFromProposalCandidate(
+    proposal: MemoryProposalV1,
+    candidate: OwnerProposalEdit | MemoryProposalV1["candidate"],
+    extraRelations: Partial<MemoryRecordV1["relations"]>,
+  ): MemoryRecordV1 {
+    const nowIso = this.clock();
+    const provenance: MemoryRecordV1["provenance"] = [];
+    if (proposal.source.assistantId !== "owner")
+      provenance.push({
+        sourceType: "assistant",
+        observedAt: proposal.source.createdAt,
+        assistantId: proposal.source.assistantId,
+        ...(proposal.source.sessionId === undefined
+          ? {}
+          : { sessionId: proposal.source.sessionId }),
+        ...(proposal.source.sourceHash === undefined
+          ? {}
+          : { sourceHash: proposal.source.sourceHash }),
+      });
+    provenance.push({ sourceType: "manual", observedAt: nowIso });
+    const relations: MemoryRecordV1["relations"] = {
+      supersedes: [],
+      supersededBy: [],
+      contradicts: [],
+      duplicates: [],
+      derivedFrom: [],
+      related: [],
+      ...extraRelations,
+    };
+    const record: MemoryRecordV1 = {
+      schemaVersion: 1,
+      id: newId("mem"),
+      vaultId: this.vaultId,
+      title: this.titleForCandidate(candidate),
+      canonicalText: candidate.canonicalText,
+      type: candidate.type ?? "reference",
+      status: "active",
+      scope:
+        candidate.scope === undefined
+          ? { kind: "global" }
+          : this.scopeForRecord(candidate.scope),
+      tags: candidate.tags ?? [],
+      sensitivity: candidate.sensitivity ?? "private",
+      sensitivityReasons: [...proposal.sensitivityFlags].slice(0, 256),
+      importance: 0.5,
+      confidence: proposal.confidence,
+      verification: "assistant_proposed",
+      provenance: provenance.slice(-256),
+      validity: { lastReviewedAt: nowIso },
+      sharing: {
+        defaultDecision: "deny",
+        allowedAssistantIds: [],
+        deniedAssistantIds: [],
+        allowedPurposes: [],
+        deniedPurposes: [],
+        allowedProjectIds: [],
+      },
+      relations,
+      contentHash: "0".repeat(64),
+      version: 1,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      createdBy: "assistant_proposal",
+    };
+    validateMemoryRecord(record);
+    return record;
+  }
+
+  /** Overlay a proposal candidate onto a verified existing target record. */
+  private overlayCandidate(
+    target: MemoryRecordV1,
+    candidate: OwnerProposalEdit | MemoryProposalV1["candidate"],
+    extra: {
+      status?: MemoryRecordV1["status"];
+      lastReviewedAt?: boolean;
+      keepTargetContent?: boolean;
+      relationPatch?: (
+        relations: MemoryRecordV1["relations"],
+      ) => MemoryRecordV1["relations"];
+    },
+  ): MemoryRecordV1 {
+    const nowIso = this.clock();
+    const provenance = [
+      ...target.provenance,
+      { sourceType: "manual" as const, observedAt: nowIso },
+    ].slice(-256);
+    let relations: MemoryRecordV1["relations"] = {
+      supersedes: [...target.relations.supersedes],
+      supersededBy: [...target.relations.supersededBy],
+      contradicts: [...target.relations.contradicts],
+      duplicates: [...target.relations.duplicates],
+      derivedFrom: [...target.relations.derivedFrom],
+      related: [...target.relations.related],
+    };
+    if (extra.relationPatch !== undefined)
+      relations = extra.relationPatch(relations);
+    const next: MemoryRecordV1 = {
+      ...target,
+      title: extra.keepTargetContent
+        ? target.title
+        : candidate.title !== undefined && candidate.title.length > 0
+          ? candidate.title
+          : target.title,
+      canonicalText: extra.keepTargetContent
+        ? target.canonicalText
+        : candidate.canonicalText,
+      ...(candidate.type === undefined ? {} : { type: candidate.type }),
+      ...(candidate.scope === undefined
+        ? {}
+        : { scope: this.scopeForRecord(candidate.scope) }),
+      ...(candidate.tags === undefined ? {} : { tags: candidate.tags }),
+      ...(candidate.sensitivity === undefined
+        ? {}
+        : { sensitivity: candidate.sensitivity }),
+      ...(extra.status === undefined ? {} : { status: extra.status }),
+      provenance,
+      relations,
+      validity: {
+        ...target.validity,
+        ...(extra.lastReviewedAt ? { lastReviewedAt: nowIso } : {}),
+      },
+      contentHash: "0".repeat(64),
+      updatedAt: nowIso,
+    };
+    validateMemoryRecord(next);
+    return next;
+  }
+
+  private appliedFromEvent(
+    row: Record<string, unknown> | undefined,
+  ): OwnerProposalDecisionApplied {
+    const applied: OwnerProposalDecisionApplied = { duplicateIds: [] };
+    if (row === undefined) return applied;
+    if (
+      typeof row.memoryId === "string" &&
+      row.memoryId.length > 0 &&
+      row.memoryId.length <= 128
+    )
+      applied.memoryId = row.memoryId;
+    if (
+      typeof row.version === "number" &&
+      Number.isSafeInteger(row.version) &&
+      row.version >= 1
+    )
+      applied.version = row.version;
+    if (
+      typeof row.contentHash === "string" &&
+      /^[0-9a-f]{64}$/.test(row.contentHash)
+    )
+      applied.contentHash = row.contentHash;
+    if (typeof row.deleted === "boolean") applied.deleted = row.deleted;
+    if (Array.isArray(row.duplicateIds))
+      applied.duplicateIds = row.duplicateIds.filter(
+        (id): id is string =>
+          typeof id === "string" && id.length > 0 && id.length <= 128,
+      );
+    return applied;
+  }
+
+  /**
+   * The owner-only proposal decision transaction. Exactly one pending
+   * proposal is decided; any canonical effect is applied before the decided
+   * proposal is persisted, so a failed application leaves the proposal
+   * pending. An identical re-decision replays idempotently; a different
+   * re-decision is refused with proposal_already_decided.
+   */
+  async ownerDecideProposal(
+    caller: Caller,
+    req: OwnerProposalDecisionRequest,
+  ): Promise<OwnerProposalDecisionResult> {
+    this.assertOwner(caller);
+    this.assertPortableAvailable();
+    return this.serializeMemoryMutation(() =>
+      this.performOwnerDecideProposal(req),
+    );
+  }
+
+  private async performOwnerDecideProposal(
+    req: OwnerProposalDecisionRequest,
+  ): Promise<OwnerProposalDecisionResult> {
+    if (
+      !isSafeMemoryId(req.proposalId) ||
+      typeof req.decision !== "string" ||
+      !["approve", "edit_and_approve", "reject", "merge"].includes(req.decision)
+    )
+      throw new AuthorityError("invalid_request", "decision is invalid");
+    const decisionNote =
+      req.decisionNote === undefined
+        ? undefined
+        : boundedDecisionNote(req.decisionNote);
+    if (decisionNote === null)
+      throw new AuthorityError("invalid_request", "decision is invalid");
+    if (
+      (req.decision === "edit_and_approve") !==
+      (req.editedCandidate !== undefined)
+    )
+      throw new AuthorityError("invalid_request", "decision is invalid");
+
+    const proposals = this.loadOwnerProposalsStrict();
+    const proposal = proposals.find(
+      (candidate) => candidate.id === req.proposalId,
+    );
+    if (proposal === undefined)
+      throw new AuthorityError("not_found", "proposal is unavailable");
+
+    if (proposal.status !== "pending") {
+      const implied = Authority.statusImpliesDecision(proposal.status);
+      if (implied === req.decision) {
+        const rows: Record<string, unknown>[] = await eventLog(
+          this.root,
+        ).readAll();
+        let recorded: Record<string, unknown> | undefined;
+        for (let index = rows.length - 1; index >= 0; index -= 1) {
+          const row: Record<string, unknown> | undefined = rows[index];
+          if (row === undefined) continue;
+          if (
+            row.event === "proposal_decision" &&
+            row.proposalId === proposal.id &&
+            row.decision === req.decision
+          ) {
+            recorded = row;
+            break;
+          }
+        }
+        return {
+          kind: "owner_proposal_decision",
+          schema: "memori-owner-proposal-decision/1",
+          vaultId: this.vaultId,
+          vaultRevision: this.vaultRevision,
+          proposalId: proposal.id,
+          operation: proposal.operation,
+          proposalStatus: proposal.status,
+          decision: req.decision,
+          decidedAt:
+            proposal.decidedAt === undefined
+              ? this.clock()
+              : proposal.decidedAt,
+          replay: true,
+          applied: this.appliedFromEvent(recorded),
+        };
+      }
+      throw new AuthorityError(
+        "proposal_already_decided",
+        "the proposal already carries a different recorded decision",
+      );
+    }
+
+    if (req.decision === "merge") {
+      if (proposal.operation !== "create" && proposal.operation !== "update")
+        throw new AuthorityError(
+          "invalid_request",
+          "merge decisions require a create or update proposal",
+        );
+      if (proposal.duplicateCandidateIds.length === 0)
+        throw new AuthorityError(
+          "invalid_request",
+          "merge decisions require at least one duplicate candidate",
+        );
+      if (proposal.duplicateCandidateIds.length > MAX_PROPOSAL_MERGE_DUPLICATES)
+        throw new AuthorityError(
+          "invalid_request",
+          "merge decisions support at most " +
+            String(MAX_PROPOSAL_MERGE_DUPLICATES) +
+            " duplicate candidates",
+        );
+    }
+
+    const candidate: OwnerProposalEdit | MemoryProposalV1["candidate"] =
+      req.editedCandidate ?? proposal.candidate;
+    if (req.editedCandidate !== undefined) {
+      const probe: MemoryProposalV1 = {
+        ...proposal,
+        candidate: req.editedCandidate,
+      };
+      try {
+        validateMemoryProposal(probe);
+      } catch {
+        throw new AuthorityError(
+          "invalid_request",
+          "edited candidate is invalid",
+        );
+      }
+    }
+
+    const nowIso = this.clock();
+    const applied: OwnerProposalDecisionApplied = { duplicateIds: [] };
+    let originalCanonicalHash: string | undefined;
+    if (
+      req.decision === "edit_and_approve" &&
+      proposal.candidate.canonicalText !== req.editedCandidate?.canonicalText
+    )
+      originalCanonicalHash = sha256(proposal.candidate.canonicalText);
+
+    const targetId = proposal.targetMemoryId;
+    if (req.decision !== "reject") {
+      if (proposal.operation === "create") {
+        const record = this.recordFromProposalCandidate(
+          proposal,
+          candidate,
+          req.decision === "merge"
+            ? { duplicates: [...proposal.duplicateCandidateIds] }
+            : {},
+        );
+        const written = await this.performCreateDurableRecord(record);
+        applied.memoryId = written.id;
+        applied.version = written.version;
+        applied.contentHash = written.contentHash;
+        if (req.decision === "merge") {
+          const duplicateIds: string[] = [];
+          for (const duplicateId of proposal.duplicateCandidateIds) {
+            const duplicateTarget = this.strictProposalTarget(duplicateId);
+            // A merge link keeps the duplicate's own content; only the
+            // symmetric duplicate relation moves.
+            const linked = this.overlayCandidate(
+              duplicateTarget,
+              duplicateTarget,
+              {
+                keepTargetContent: true,
+                relationPatch: (relations) => ({
+                  ...relations,
+                  duplicates: Array.from(
+                    new Set([...relations.duplicates, written.id]),
+                  ),
+                }),
+              },
+            );
+            const writtenDuplicate =
+              await this.performCreateDurableRecord(linked);
+            if (writtenDuplicate.version > duplicateTarget.version)
+              duplicateIds.push(duplicateId);
+          }
+          applied.duplicateIds = duplicateIds;
+        }
+      } else {
+        if (targetId === undefined)
+          throw new AuthorityError(
+            "proposal_target_unavailable",
+            "the proposal target no longer exists",
+          );
+        const tombstones = await this.strictTombstones();
+        this.assertRecordNotTombstoned(targetId, tombstones);
+        const target = this.strictProposalTarget(targetId);
+        if (proposal.operation === "update") {
+          const updated = this.overlayCandidate(target, candidate, {
+            lastReviewedAt: true,
+            ...(req.decision === "merge"
+              ? {
+                  relationPatch: (relations) => ({
+                    ...relations,
+                    duplicates: Array.from(
+                      new Set([
+                        ...relations.duplicates,
+                        ...proposal.duplicateCandidateIds,
+                      ]),
+                    ),
+                  }),
+                }
+              : {}),
+          });
+          const written = await this.performCreateDurableRecord(updated);
+          applied.memoryId = written.id;
+          applied.version = written.version;
+          applied.contentHash = written.contentHash;
+          if (req.decision === "merge") {
+            const duplicateIds: string[] = [];
+            for (const duplicateId of proposal.duplicateCandidateIds) {
+              if (duplicateId === targetId) continue;
+              const duplicateTarget = this.strictProposalTarget(duplicateId);
+              const linked = this.overlayCandidate(
+                duplicateTarget,
+                duplicateTarget,
+                {
+                  keepTargetContent: true,
+                  relationPatch: (relations) => ({
+                    ...relations,
+                    duplicates: Array.from(
+                      new Set([...relations.duplicates, targetId]),
+                    ),
+                  }),
+                },
+              );
+              const writtenDuplicate =
+                await this.performCreateDurableRecord(linked);
+              if (writtenDuplicate.version > duplicateTarget.version)
+                duplicateIds.push(duplicateId);
+            }
+            applied.duplicateIds = duplicateIds;
+          }
+        } else if (proposal.operation === "supersede") {
+          const replacement = this.recordFromProposalCandidate(
+            proposal,
+            candidate,
+            { supersedes: [targetId] },
+          );
+          const writtenReplacement =
+            await this.performCreateDurableRecord(replacement);
+          const supersededTarget = this.overlayCandidate(target, target, {
+            keepTargetContent: true,
+            status: "superseded",
+            lastReviewedAt: true,
+            relationPatch: (relations) => ({
+              ...relations,
+              supersededBy: Array.from(
+                new Set([...relations.supersededBy, writtenReplacement.id]),
+              ),
+            }),
+          });
+          await this.performCreateDurableRecord(supersededTarget);
+          applied.memoryId = writtenReplacement.id;
+          applied.version = writtenReplacement.version;
+          applied.contentHash = writtenReplacement.contentHash;
+        } else if (proposal.operation === "expire") {
+          const expired = this.overlayCandidate(target, target, {
+            keepTargetContent: true,
+            status: "expired",
+            lastReviewedAt: true,
+          });
+          const written = await this.performCreateDurableRecord(expired);
+          applied.memoryId = written.id;
+          applied.version = written.version;
+          applied.contentHash = written.contentHash;
+        } else {
+          // delete_request: reuse the accepted deletion service unchanged.
+          const reason =
+            `owner-approved deletion proposal ${proposal.id}: ${proposal.rationale}`.slice(
+              0,
+              2000,
+            );
+          await this.performDeleteMemory(targetId, reason);
+          applied.memoryId = targetId;
+          applied.deleted = true;
+        }
+      }
+    }
+
+    const decided: MemoryProposalV1 = {
+      ...proposal,
+      ...(req.editedCandidate === undefined
+        ? {}
+        : { candidate: req.editedCandidate }),
+      status: Authority.decisionStatus(req.decision),
+      decidedAt: nowIso,
+      ...(decisionNote === undefined ? {} : { decisionNote }),
+    };
+    try {
+      validateMemoryProposal(decided);
+    } catch {
+      throw new AuthorityError(
+        "proposal_unavailable",
+        "the decided proposal could not be validated",
+      );
+    }
+    await atomicWrite(
+      path.join(vaultPaths(this.root).proposals, `${proposal.id}.json`),
+      JSON.stringify(decided, null, 2),
+    );
+
+    try {
+      await eventLog(this.root).append({
+        event: "proposal_decision",
+        at: nowIso,
+        proposalId: proposal.id,
+        decision: req.decision,
+        operation: proposal.operation,
+        status: decided.status,
+        ...(applied.memoryId === undefined
+          ? {}
+          : { memoryId: applied.memoryId }),
+        ...(applied.version === undefined ? {} : { version: applied.version }),
+        ...(applied.contentHash === undefined
+          ? {}
+          : { contentHash: applied.contentHash }),
+        ...(applied.deleted === undefined ? {} : { deleted: applied.deleted }),
+        ...(applied.duplicateIds.length === 0
+          ? {}
+          : { duplicateIds: applied.duplicateIds }),
+        ...(originalCanonicalHash === undefined
+          ? {}
+          : { originalCanonicalHash }),
+        decisionNotePresent: decisionNote !== undefined,
+      });
+    } catch {
+      // The persisted decided proposal remains the authoritative record.
+    }
+
+    return {
+      kind: "owner_proposal_decision",
+      schema: "memori-owner-proposal-decision/1",
+      vaultId: this.vaultId,
+      vaultRevision: this.vaultRevision,
+      proposalId: proposal.id,
+      operation: proposal.operation,
+      proposalStatus: decided.status,
+      decision: req.decision,
+      decidedAt: nowIso,
+      replay: false,
+      applied,
+    };
   }
 
   // ---- owner-only durable writes ----------------------------------------

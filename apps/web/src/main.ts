@@ -9,6 +9,9 @@ import {
   openBrowserOwnerSession,
   type BrowserOwnerErrorCode,
   type BrowserOwnerProposal,
+  type BrowserOwnerDecisionEdit,
+  type BrowserOwnerProposalDecision,
+  type BrowserOwnerDecisionKind,
   type BrowserOwnerProposalDetail,
   type BrowserOwnerProposalList,
   type BrowserOwnerProposalMemorySummary,
@@ -128,6 +131,20 @@ const proposalDetailMeta = required<HTMLElement>("#proposal-detail-meta");
 const reviewDetailBack = required<HTMLButtonElement>("#review-detail-back");
 const reviewDetailRetry = required<HTMLButtonElement>("#review-detail-retry");
 const proposalDetailContent = required<HTMLElement>("#proposal-detail-content");
+const proposalDecisionPanel = required<HTMLElement>("#proposal-decision-panel");
+const proposalDecisionStatus = required<HTMLElement>(
+  "#proposal-decision-status",
+);
+const decisionApprove = required<HTMLButtonElement>("#decision-approve");
+const decisionEdit = required<HTMLButtonElement>("#decision-edit");
+const decisionReject = required<HTMLButtonElement>("#decision-reject");
+const decisionMerge = required<HTMLButtonElement>("#decision-merge");
+const decisionForm = required<HTMLFormElement>("#proposal-decision-form");
+const decisionEditText = required<HTMLTextAreaElement>("#decision-edit-text");
+const decisionEditTitle = required<HTMLInputElement>("#decision-edit-title");
+const decisionNote = required<HTMLInputElement>("#decision-note");
+const decisionSubmit = required<HTMLButtonElement>("#decision-submit");
+const decisionCancel = required<HTMLButtonElement>("#decision-cancel");
 
 const theme = required<HTMLSelectElement>("#theme");
 const highContrast = required<HTMLInputElement>("#high-contrast");
@@ -145,6 +162,11 @@ let reviewListSnapshot: BrowserOwnerProposalList | undefined;
 let selectedProposalId: string | undefined;
 let selectedProposalButton: HTMLButtonElement | undefined;
 let reviewEpoch = 0;
+let activeDecisionRequest: AbortController | undefined;
+let decisionArmed:
+  "approve" | "edit_and_approve" | "reject" | "merge" | undefined;
+let decisionArmTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
+let decisionDetail: BrowserOwnerProposalDetail | undefined;
 
 function resetLedger(): void {
   providerValue.textContent = "Not verified";
@@ -216,11 +238,11 @@ function ownerSessionCopy(
         detail:
           status?.vault.available === false
             ? "The daemon accepted the owner credential, but the owner status says the vault is unavailable. The Review Inbox was not requested."
-            : "The daemon accepted the owner credential for this route. The read-only Review Inbox is available; proposal decisions remain unavailable.",
+            : "The daemon accepted the owner credential for this route. The Review Inbox and its owner decision controls are available.",
         workflow:
           status?.vault.available === false
             ? "Unlocked; vault unavailable"
-            : "Unlocked; review read-only",
+            : "Unlocked; review decisions",
       };
     case "invalid-address":
       return {
@@ -665,6 +687,7 @@ function renderProposalDetail(detail: BrowserOwnerProposalDetail): void {
 
   proposalDetailContent.replaceChildren(fragment);
   proposalDetailMeta.textContent = `Vault revision ${detail.vaultRevision} · full authenticated owner detail`;
+  renderDecisionPanel(detail);
   reviewInbox.dataset.detailOpen = "true";
   proposalDetailPanel.dataset.detailState = "ready";
   proposalDetailPanel.setAttribute("aria-busy", "false");
@@ -864,6 +887,7 @@ function clearReviewInbox(state: ReviewInboxState = "locked"): void {
   selectedProposalButton = undefined;
   proposalList.replaceChildren();
   reviewListMeta.textContent = "No owner data loaded";
+  resetDecisionUi();
   renderProposalDetailState("idle");
   renderReviewState(state);
 }
@@ -879,6 +903,7 @@ function discardProposalDetail(
   selectedProposalId = undefined;
   selectedProposalButton?.removeAttribute("aria-current");
   selectedProposalButton = undefined;
+  resetDecisionUi();
   renderProposalDetailState(state);
   if (restoreFocus && previousButton?.isConnected)
     previousButton.focus({ preventScroll: true });
@@ -895,6 +920,7 @@ async function loadProposalList(): Promise<void> {
   reviewEpoch = epoch;
   activeReviewListRequest?.abort();
   activeReviewDetailRequest?.abort();
+  resetDecisionUi();
   const request = new AbortController();
   activeReviewListRequest = request;
   activeReviewDetailRequest = undefined;
@@ -1016,6 +1042,280 @@ async function loadProposalDetail(proposalId: string): Promise<void> {
 
   renderProposalDetail(result.value);
   proposalDetailTitle.focus({ preventScroll: true });
+}
+
+const DECISION_ARM_WINDOW_MS = 10_000;
+
+function resetDecisionUi(): void {
+  if (decisionArmTimer !== undefined) globalThis.clearTimeout(decisionArmTimer);
+  decisionArmTimer = undefined;
+  decisionArmed = undefined;
+  activeDecisionRequest?.abort();
+  activeDecisionRequest = undefined;
+  decisionDetail = undefined;
+  proposalDecisionPanel.hidden = true;
+  decisionForm.hidden = true;
+  decisionApprove.disabled = false;
+  decisionEdit.disabled = false;
+  decisionReject.disabled = false;
+  decisionMerge.disabled = false;
+  decisionApprove.textContent = "Approve";
+  decisionReject.textContent = "Reject";
+  decisionMerge.textContent = "Merge duplicates";
+  decisionEditText.value = "";
+  decisionEditTitle.value = "";
+  decisionNote.value = "";
+  proposalDecisionStatus.textContent = "";
+}
+
+function setDecisionBusy(busy: boolean): void {
+  decisionApprove.disabled = busy;
+  decisionEdit.disabled = busy;
+  decisionReject.disabled = busy;
+  decisionMerge.disabled = busy;
+  decisionSubmit.disabled = busy;
+  decisionCancel.disabled = busy;
+}
+
+function disarmDecision(): void {
+  if (decisionArmTimer !== undefined) globalThis.clearTimeout(decisionArmTimer);
+  decisionArmTimer = undefined;
+  decisionArmed = undefined;
+  decisionApprove.textContent = "Approve";
+  decisionReject.textContent = "Reject";
+  decisionMerge.textContent = "Merge duplicates";
+}
+
+function armDecision(
+  kind: Exclude<BrowserOwnerDecisionKind, "edit_and_approve">,
+): void {
+  if (decisionArmed === kind) return;
+  disarmDecision();
+  decisionArmed = kind;
+  if (kind === "approve")
+    decisionApprove.textContent =
+      decisionDetail?.proposal.operation === "delete_request"
+        ? "Confirm deletion approval"
+        : "Confirm approval";
+  else if (kind === "reject") decisionReject.textContent = "Confirm rejection";
+  else decisionMerge.textContent = "Confirm merge";
+  decisionArmTimer = globalThis.setTimeout(
+    () => disarmDecision(),
+    DECISION_ARM_WINDOW_MS,
+  );
+  (decisionArmTimer as unknown as { unref?: () => void }).unref?.();
+}
+
+function renderDecisionPanel(detail: BrowserOwnerProposalDetail): void {
+  decisionDetail = detail;
+  const proposal = detail.proposal;
+  if (proposal.status !== "pending") {
+    resetDecisionUi();
+    decisionDetail = detail;
+    proposalDecisionPanel.hidden = false;
+    proposalDecisionStatus.textContent = `Decision recorded: ${proposal.status} at ${proposal.decidedAt ?? "an unavailable time"}.`;
+    for (const button of [
+      decisionApprove,
+      decisionEdit,
+      decisionReject,
+      decisionMerge,
+    ])
+      button.hidden = true;
+    return;
+  }
+  for (const button of [
+    decisionApprove,
+    decisionEdit,
+    decisionReject,
+    decisionMerge,
+  ])
+    button.hidden = false;
+  decisionApprove.textContent =
+    proposal.operation === "delete_request" ? "Approve deletion" : "Approve";
+  const mergeEligible =
+    (proposal.operation === "create" || proposal.operation === "update") &&
+    proposal.duplicateCandidateIds.length > 0 &&
+    proposal.duplicateCandidateIds.length <= 16;
+  decisionMerge.hidden = !mergeEligible;
+  decisionMerge.textContent =
+    proposal.duplicateCandidateIds.length > 16
+      ? "Merge unavailable"
+      : "Merge duplicates";
+  decisionMerge.disabled = !mergeEligible;
+  decisionForm.hidden = true;
+  proposalDecisionPanel.hidden = false;
+  proposalDecisionStatus.textContent =
+    "Two-step confirmation: select a decision, then confirm it within ten seconds.";
+}
+
+function decisionOutcomeCopy(result: BrowserOwnerProposalDecision): string {
+  const base = result.replay
+    ? "This decision was already recorded; the recorded outcome was returned again."
+    : "Decision recorded.";
+  if (result.decision === "reject")
+    return `${base} The proposal stays propose-only; no memory content changed.`;
+  const applied = result.applied;
+  if (applied.deleted === true)
+    return `${base} The target memory was deleted through the audited deletion service.`;
+  if (applied.memoryId !== undefined)
+    return `${base} Memory ${applied.memoryId}${
+      applied.version === undefined ? "" : ` version ${String(applied.version)}`
+    } now carries the approved content.${
+      applied.duplicateIds.length === 0
+        ? ""
+        : ` Duplicate links were written to ${String(applied.duplicateIds.length)} related memor${applied.duplicateIds.length === 1 ? "y" : "ies"}.`
+    }`;
+  return base;
+}
+
+async function submitDecision(
+  kind: BrowserOwnerDecisionKind,
+  editedCandidate?: BrowserOwnerDecisionEdit,
+): Promise<void> {
+  const session = ownerSession;
+  const detail = decisionDetail;
+  const proposalId = detail?.proposal.id;
+  if (session === undefined || session.closed || proposalId === undefined) {
+    resetDecisionUi();
+    return;
+  }
+  disarmDecision();
+  setDecisionBusy(true);
+  proposalDecisionStatus.textContent = "Sending the owner decision…";
+  const request = new AbortController();
+  activeDecisionRequest = request;
+  const note = decisionNote.value.length > 0 ? decisionNote.value : undefined;
+  const result = await session.proposalDecision(
+    proposalId,
+    {
+      decision: kind,
+      ...(note === undefined ? {} : { decisionNote: note }),
+      ...(editedCandidate === undefined ? {} : { editedCandidate }),
+    },
+    { signal: request.signal },
+  );
+  if (
+    !result.ok &&
+    result.error.code === "authentication_rejected" &&
+    settleOwnerAuthenticationRejection(session)
+  )
+    return;
+  if (activeDecisionRequest !== request || ownerSession !== session) {
+    setDecisionBusy(false);
+    return;
+  }
+  activeDecisionRequest = undefined;
+  setDecisionBusy(false);
+  if (!result.ok) {
+    const code = result.error.code;
+    if (code === "session_closed") {
+      resetDecisionUi();
+      return;
+    }
+    if (code === "outcome_unknown") {
+      proposalDecisionStatus.textContent =
+        "The decision was sent, but its outcome could not be confirmed. It was not retried. Use Refresh to check the recorded proposal status.";
+      return;
+    }
+    if (code === "request_rejected") {
+      proposalDecisionStatus.textContent =
+        "The daemon refused the decision (for example, the proposal was already decided differently). Use Refresh to check the recorded proposal status.";
+      return;
+    }
+    proposalDecisionStatus.textContent =
+      code === "timeout"
+        ? "The decision request timed out. It was not retried; use Refresh to check the recorded proposal status."
+        : "The decision request failed. It was not retried; use Refresh to check the recorded proposal status.";
+    return;
+  }
+  const outcomeText = decisionOutcomeCopy(result.value);
+  decisionNote.value = "";
+  decisionEditText.value = "";
+  decisionEditTitle.value = "";
+  decisionForm.hidden = true;
+  await refreshDecisionDetail(proposalId, outcomeText);
+}
+
+/**
+ * After a decision, re-read the same proposal detail directly and render the
+ * recorded decision state. The queue row stays until the owner refreshes the
+ * list; the Refresh button is surfaced explicitly.
+ */
+async function refreshDecisionDetail(
+  proposalId: string,
+  outcomeText: string,
+): Promise<void> {
+  const session = ownerSession;
+  if (session === undefined || session.closed) {
+    resetDecisionUi();
+    return;
+  }
+  proposalDecisionStatus.textContent = outcomeText;
+  reviewListRetry.hidden = false;
+  reviewListRetry.disabled = false;
+  const request = new AbortController();
+  activeDecisionRequest = request;
+  const result = await session.proposalDetail(proposalId, {
+    signal: request.signal,
+  });
+  if (activeDecisionRequest !== request || ownerSession !== session) return;
+  activeDecisionRequest = undefined;
+  if (!result.ok || result.value.proposal.id !== proposalId) {
+    proposalDecisionStatus.textContent = `${outcomeText} Refresh the queue to load the recorded status.`;
+    return;
+  }
+  renderDecisionPanel(result.value);
+  const recorded = proposalDecisionStatus.textContent ?? "";
+  proposalDecisionStatus.textContent = `${recorded} ${outcomeText}`.trim();
+  proposalDetailMeta.textContent = `Vault revision ${result.value.vaultRevision} · full authenticated owner detail`;
+}
+
+function wireDecisionControls(): void {
+  decisionApprove.addEventListener("click", () => {
+    if (decisionArmed === "approve") void submitDecision("approve");
+    else armDecision("approve");
+  });
+  decisionReject.addEventListener("click", () => {
+    if (decisionArmed === "reject") void submitDecision("reject");
+    else armDecision("reject");
+  });
+  decisionMerge.addEventListener("click", () => {
+    if (decisionArmed === "merge") void submitDecision("merge");
+    else armDecision("merge");
+  });
+  decisionEdit.addEventListener("click", () => {
+    disarmDecision();
+    const proposal = decisionDetail?.proposal;
+    if (proposal === undefined) return;
+    decisionEditText.value = proposal.candidate.canonicalText;
+    decisionEditTitle.value = proposal.candidate.title ?? "";
+    decisionForm.hidden = false;
+    decisionSubmit.textContent =
+      proposal.operation === "delete_request"
+        ? "Confirm edited deletion approval"
+        : "Confirm edited approval";
+    decisionEditText.focus();
+  });
+  decisionCancel.addEventListener("click", () => {
+    decisionForm.hidden = true;
+    decisionEditText.value = "";
+    decisionEditTitle.value = "";
+  });
+  decisionForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = decisionEditText.value;
+    if (text.length === 0) {
+      proposalDecisionStatus.textContent =
+        "Edited canonical text is required before confirming.";
+      return;
+    }
+    const title = decisionEditTitle.value;
+    const editedCandidate: BrowserOwnerDecisionEdit = {
+      canonicalText: text,
+      ...(title.length === 0 ? {} : { title }),
+    };
+    void submitDecision("edit_and_approve", editedCandidate);
+  });
 }
 
 function clearOwnerCloseListener(): void {
@@ -1354,6 +1654,7 @@ reviewDetailRetry.addEventListener("click", () => {
 reviewDetailBack.addEventListener("click", () => {
   discardProposalDetail("idle", true);
 });
+wireDecisionControls();
 proposalDetailPanel.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || selectedProposalId === undefined) return;
   event.preventDefault();

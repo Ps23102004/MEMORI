@@ -383,20 +383,39 @@ describe(
       assert.ok(html.includes("Retry detail"));
     });
 
-    it("has no proposal decision controls or persistence surface", () => {
-      const forbiddenControl =
-        /<button[^>]*>\s*(?:Approve|Accept|Apply|Save|Submit|Edit|Reject|Merge|Resolve|Dismiss|Supersede|Expire|Delete|Restore|Undo|Confirm)\b/i;
-      assert.ok(!forbiddenControl.test(html));
+    it("gates proposal decision controls behind the owner session with no persistence surface", () => {
+      // The F3 decision controls exist, but only inside a panel that starts
+      // hidden and is purged whenever the owner session closes.
+      assert.ok(html.includes('id="proposal-decision-panel"'));
+      assert.ok(
+        /<section[^>]*id="proposal-decision-panel"[^>]*\n\s*hidden/.test(html),
+      );
+      for (const required of [
+        'id="decision-approve"',
+        'id="decision-edit"',
+        'id="decision-reject"',
+        'id="decision-merge"',
+        'id="proposal-decision-form"',
+      ])
+        assert.ok(
+          html.includes(required),
+          `missing decision control: ${required}`,
+        );
+      for (const required of [
+        "function resetDecisionUi(): void {",
+        "clearReviewInbox",
+        "Two-step confirmation: select a decision, then confirm it within ten seconds.",
+        "was not retried",
+      ])
+        assert.ok(
+          main.includes(required),
+          `missing decision guard: ${required}`,
+        );
       for (const forbidden of [
-        "approveProposal",
-        "rejectProposal",
-        "mergeProposal",
-        "supersedeProposal",
-        "expireProposal",
-        "deleteProposal",
         "clipboard",
         "history.pushState",
         "location.hash =",
+        "sessionStorage",
       ])
         assert.ok(
           !main.includes(forbidden),

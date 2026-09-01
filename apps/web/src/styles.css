@@ -1000,6 +1000,83 @@ body[data-health-state="cancelled"] .status-announcement {
   border-top: 1px solid var(--line);
 }
 
+.proposal-decision-panel {
+  margin-top: 4px;
+  padding: 18px 0 6px;
+  border-top: 2px solid var(--ink);
+}
+
+.proposal-decision-panel h4 {
+  margin: 0 0 10px;
+  font-size: 0.96rem;
+}
+
+.proposal-decision-status {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+  min-height: 1.2em;
+}
+
+.proposal-decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.proposal-decision-actions button {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.proposal-decision-actions button:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--field);
+}
+
+.proposal-decision-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+#proposal-decision-form {
+  display: grid;
+  gap: 8px;
+  padding: 14px 0 4px;
+  border-top: 1px solid var(--line);
+}
+
+#proposal-decision-form label {
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+#decision-edit-text,
+#decision-edit-title,
+#decision-note {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+}
+
+#decision-edit-text {
+  min-height: 132px;
+  resize: vertical;
+}
+
 .proposal-section-title,
 .proposal-subheading,
 .related-memory-title {

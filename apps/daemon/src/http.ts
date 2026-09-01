@@ -492,6 +492,30 @@ const proposeBody = z
   })
   .strict();
 
+const decisionBody = z
+  .object({
+    decision: z.enum(["approve", "edit_and_approve", "reject", "merge"]),
+    decisionNote: z.string().min(1).max(4000).optional(),
+    editedCandidate: z
+      .object({
+        canonicalText: z.string().min(1).max(32000),
+        title: z.string().max(512).optional(),
+        type: typeEnum.optional(),
+        scope: scopeSchema.optional(),
+        sensitivity: sensitivityEnum.optional(),
+        tags: z.array(z.string().min(1).max(256)).max(128).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      (value.decision === "edit_and_approve") ===
+      (value.editedCandidate !== undefined),
+    { message: "editedCandidate is required exactly for edit_and_approve" },
+  );
+
 const assistantIdSchema = z
   .string()
   .min(1)
@@ -1590,6 +1614,10 @@ function authorityFailure(error: unknown): { status: number; code: string } {
       return { status: 409, code: "conflict" };
     case "propose_only_violation":
       return { status: 409, code: "propose_only_violation" };
+    case "proposal_already_decided":
+      return { status: 409, code: "proposal_already_decided" };
+    case "proposal_target_unavailable":
+      return { status: 409, code: "proposal_target_unavailable" };
     case "upstream_timeout":
       return { status: 504, code: "upstream_timeout" };
     case "backup_failed":
@@ -1656,6 +1684,7 @@ function ownerRoute(pathname: string): boolean {
     pathname === "/v1/receipts" ||
     pathname === "/v1/owner/proposals" ||
     ownerProposalDetailId(pathname) !== undefined ||
+    ownerProposalDecisionTarget(pathname) !== undefined ||
     pathname === "/v1/verify" ||
     pathname === "/v1/rebuild" ||
     pathname === "/v1/admin/policy" ||
@@ -1666,6 +1695,26 @@ function ownerRoute(pathname: string): boolean {
     pathname.startsWith("/v1/admin/restore/") ||
     pathname.startsWith("/v1/admin/portable/")
   );
+}
+
+/** Exact owner proposal decision route; no wildcard dispatch. */
+function ownerProposalDecisionTarget(pathname: string): string | undefined {
+  const prefix = "/v1/owner/proposals/";
+  const suffix = "/decision";
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return;
+  const proposalId = pathname.slice(
+    prefix.length,
+    pathname.length - suffix.length,
+  );
+  if (
+    proposalId.length === 0 ||
+    proposalId.includes("/") ||
+    proposalId.includes("%") ||
+    proposalId === "." ||
+    proposalId === ".."
+  )
+    return;
+  return proposalId;
 }
 
 /** Exact one-segment owner proposal detail route; no wildcard dispatch. */
@@ -1862,6 +1911,23 @@ async function handleRequest(
         await runtime.authority.ownerProposalDetail(caller, proposalId),
         responseConfig,
       );
+    const decisionProposalId = ownerProposalDecisionTarget(pathname);
+    if (decisionProposalId !== undefined && method === "POST") {
+      const parsed = decisionBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "invalid_request", responseConfig);
+      const out = await runtime.authority.ownerDecideProposal(caller, {
+        proposalId: decisionProposalId,
+        decision: parsed.data.decision,
+        ...(parsed.data.decisionNote === undefined
+          ? {}
+          : { decisionNote: parsed.data.decisionNote }),
+        ...(parsed.data.editedCandidate === undefined
+          ? {}
+          : { editedCandidate: parsed.data.editedCandidate }),
+      });
+      return send(res, 200, out, responseConfig);
+    }
     if (pathname === "/v1/verify" && method === "POST") {
       if (!emptyBody.safeParse(body).success)
         return fail(res, 400, "invalid_request", responseConfig);

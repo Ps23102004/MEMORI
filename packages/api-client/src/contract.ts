@@ -16,6 +16,9 @@ import type {
   IsolatedRestoreOutcomeResult,
   IsolatedRestorePlanSummary,
   IsolatedRestorePreviewRequest,
+  OwnerProposalDecisionKind,
+  OwnerProposalDecisionRequest,
+  OwnerProposalDecisionResult,
   OwnerProposalDetailResult,
   OwnerProposalListResult,
   ProposalResult,
@@ -48,6 +51,10 @@ export type {
   IsolatedRestorePlanSummary,
   IsolatedRestorePreviewRequest,
   IsolatedRestoreResultMetadata,
+  OwnerProposalDecisionApplied,
+  OwnerProposalDecisionKind,
+  OwnerProposalDecisionRequest,
+  OwnerProposalDecisionResult,
   OwnerProposalDetailResult,
   OwnerProposalListResult,
   PassportPreview,
@@ -204,11 +211,18 @@ export interface DaemonClient {
   ): Promise<PortableOutcomeStatus>;
 }
 
-/** Read-only owner Review Inbox extension; no proposal decision mutation exists. */
+/**
+ * Owner Review Inbox extension, including the proposal decision lifecycle.
+ * Decisions are the only inbox mutations; each maps to one exact owner route.
+ */
 export interface OwnerReviewDaemonClient extends DaemonClient {
   ownerProposalList(options?: RequestOptions): Promise<OwnerProposalListResult>;
   ownerProposalDetail(
     proposalId: string,
     options?: RequestOptions,
   ): Promise<OwnerProposalDetailResult>;
+  ownerDecideProposal(
+    request: OwnerProposalDecisionRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerProposalDecisionResult>;
 }

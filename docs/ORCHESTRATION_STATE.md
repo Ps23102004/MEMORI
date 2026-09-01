@@ -16,13 +16,15 @@
 - P0-WEB-F2A checkpoint: `38738f0`
 - P0-WEB-F2B checkpoint base: `38738f0`
 - P0-RETRIEVAL checkpoint: `6480f6a`
-- Clean-verification correction checkpoint: this commit
+- Clean-verification correction checkpoint: `0884b17`
+- P0-WEB-F3 decision-lifecycle checkpoint: this commit
 - Baseline audit date: 2026-08-30
 
 ## Working tree
 
-- This state records the independently re-verified P0-RETRIEVAL FTS5 checkpoint
-  `6480f6a`, the clean-worktree verification, and this correction checkpoint.
+- This state records the shipped P0-WEB-F3 proposal decision lifecycle on top
+  of the independently re-verified P0-RETRIEVAL checkpoint `6480f6a` and its
+  correction checkpoint `0884b17`.
 - The untracked legacy `apps/mcp/src/bridge.ts` was moved byte-identically into
   the ignored `quarantine/` directory after full inspection; it is preserved,
   unreferenced by tracked code, syntactically invalid, and excluded from every
@@ -102,15 +104,23 @@ was independently re-verified from a clean detached worktree; that verification
 found only an acceptance-matrix formatting drift, which this correction
 checkpoint fixes together with durably quarantining the invalid untracked
 legacy bridge helper that blocked the dirty tree's typecheck.
+`P0-WEB-F3` then shipped the proposal decision lifecycle: the four owner
+decisions over all five proposal operations in one serialized authority
+transaction (canonical effect before decided-proposal persistence, idempotent
+identical replay, definitive conflict refusal, tombstone-first deletion reuse,
+merge link symmetry without content rewrites), one exact CSRF-protected owner
+route, strict Node and browser clients, and Review Inbox decision controls.
 
 ## Active task
 
-`P0-RETRIEVAL` verification/correction — complete at this checkpoint. The FTS5
-index at `6480f6a` passed every gate in a clean detached worktree except one
-acceptance-matrix formatting drift, now corrected; the built product starts,
-searches, deletes, rebuilds, and shuts down cleanly. The next bounded slice is
-`P0-WEB-F3`, the proposal decision lifecycle, which still requires its own
-backend contracts, audit/history evidence, UI, adversarial review, and gates.
+`P0-WEB-F3` — complete at this checkpoint. The four owner decisions (approve,
+edit-and-approve, reject, merge) are applied over all five proposal operations
+in one serialized authority transaction with idempotent replay and definitive
+conflict refusal, exposed through one exact owner HTTP route with browser CSRF,
+strict Node and browser clients, and Review Inbox controls with two-step
+confirmation, inert hostile-text editing, no blind retry, and purge on lock.
+All gates pass including the five-viewport real-Chromium decision flow. The
+next bounded slice is the owner memory CRUD and Quick Capture screen.
 
 ## Task board
 
@@ -138,6 +148,7 @@ backend contracts, audit/history evidence, UI, adversarial review, and gates.
 | P0-WEB-F2B           | Render the strict owner reads as a responsive read-only Review Inbox               | Cloud GPT/Codex only; no local model; Qwen 3.8 27B skipped       | implementer      | web source/design brief/product brief, static/a11y tests, Playwright/axe gate, setup/build scripts, screenshots, durable docs           | PASS   | `f2a_release_rereview` and `f2a_security_rereview`              | both final independent reviews PASS with no P0-P2 findings; content-free queue; explicit detail; text-only hostile data; synchronous authority-loss purge; late-result suppression; safe focus; five viewports; 15 axe scans with zero violations; 19 exact review routes; no decision or MCP expansion; unit 142/142; integration 199/199; security 265/265; full 324/324; a11y 25/25; 24 tests; 152-file format; verify/built E2E and identical ten-artifact builds PASS                                                                                                                                                                                                             |
 | P0-RETRIEVAL         | Ship the real disposable SQLite FTS5 lexical projection                            | Cloud GPT/Codex implementation; local solo verification          | implementer      | packages/index, daemon authority, focused tests, truth-state docs                                                                       | PASS   | Independent local clean-worktree verification (this checkpoint) | clean-checkout 142/142 unit, 215/215 integration, 281/281 security, 340/340 full, 25/25 a11y, benchmark floors zero, deterministic double build, built E2E including live FTS search/delete/rebuild proof; one acceptance-matrix format drift corrected                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | P0-VERIFY-CORRECTION | Independently verify 6480f6a clean and correct reproducibility                     | Local solo agent                                                 | implementer      | docs/BUILD_STATE, docs/ORCHESTRATION_STATE, docs/ACCEPTANCE_MATRIX, .gitignore, quarantine policy                                       | PASS   | This checkpoint                                                 | clean-worktree verification recorded; matrix reformatted; invalid untracked legacy bridge quarantined byte-identically under ignored quarantine/; benchmark artifact policy decision recorded; Node engine evidence documented; full verify PASS in corrected tree                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| P0-WEB-F3            | Ship the proposal decision lifecycle (approve, edit, reject, merge)                | Local solo agent                                                 | implementer      | schema wire, daemon authority/HTTP, Node/browser clients, web decision UI, focused tests, e2e gate, durable docs                        | PASS   | This checkpoint                                                 | serialized owner decision transaction over all five operations with idempotent replay, definitive conflicts, tombstone-reusing delete approvals, merge link symmetry; one exact CSRF owner route; strict clients with no blind retry; two-step UI confirmation, inert hostile editing, purge on lock; unit 145/145, integration 237/237, security 287/287, full 362/362, a11y 25/25, 26 tests, 155-file format, verify and deterministic double build PASS, real-Chromium decision flow viewports=5 axe 0/0 routes=23                                                                                                                                                                  |
 | P5A-1                | Recover coherent shared wire contract and consumers                                | GPT 5.6 Terra                                                    | implementer      | schema wire types, API contract, daemon response/authority, CLI/MCP adapters, two tests                                                 | PASS   | GPT 5.6 Sol plus GPT 5.6 Sol fallback for unavailable Kimi K3   | typecheck 0; unit 35/35; integration 21/21; security 9/9; full 49/49                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | P5A-2                | Repair TypeScript and test infrastructure                                          | GPT 5.6 Terra (fallback for unavailable Qwen3.8 27B and GLM 5.2) | implementer      | `tsconfig.check.json`, test runner, filtered-run cleanup test tag                                                                       | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                        | effective 17 aliases; exact 10-file discovery; typecheck 0; unit 35/35; integration 21/21; security 10/10 with empty isolated temp root; full 49/49; empty E2E/a11y exit 1; invalid filter exit 2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | P5A-3                | Harden the API client                                                              | GPT 5.6 Terra (fallback for unavailable GLM 5.2 and Kimi K3)     | implementer      | API-client source/tests and only necessary production caller adaptations                                                                | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                        | initial CHANGES_REQUIRED on redirect escape; C1 PASS with redirect target 0 requests; typecheck 0; unit 37/37; integration 31/31; security 22/22 with empty isolated temp root; full 61/61                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -230,21 +241,20 @@ backend contracts, audit/history evidence, UI, adversarial review, and gates.
 
 ## Current verification
 
-- Clean detached worktree at `6480f6a`: unit 142/142, integration 215/215,
-  security 281/281, full 340/340, a11y 25/25, benchmark floors all zero,
-  deterministic identical double build, built E2E PASS, live FTS
-  create/search/delete/rebuild proof, and a single format-check failure on
-  `docs/ACCEPTANCE_MATRIX.md`.
-- Corrected tree (this checkpoint): `pnpm typecheck`, `pnpm lint`,
-  `pnpm format:check` (154 files), `git diff --check`, and the complete
-  `pnpm verify` all PASS; two consecutive builds reproduce the identical
-  ten-artifact manifest recorded in `docs/BUILD_STATE.md`.
-- Test discovery — exactly 25 sorted `*.test.ts` files under `tests/`.
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check` (155 maintained files),
+  and `git diff --check` — PASS.
+- `pnpm test` — PASS, 362/362 full (unit 145/145, integration 237/237,
+  security 287/287, a11y 25/25) across 26 discovered `*.test.ts` files.
+- `pnpm verify` — PASS end to end including built smoke and the five-viewport
+  Playwright/axe Review Inbox gate with a real edit-and-approve decision flow
+  (`viewports=5 axeSeriousCritical=0 axeAll=0 reviewRoutes=23`).
+- Two consecutive production builds emitted the identical ten-artifact
+  manifest recorded in `docs/BUILD_STATE.md` and `docs/ACCEPTANCE_MATRIX.md`.
 
 ## Exact next action
 
-Implement `P0-WEB-F3`: the proposal decision lifecycle (approve, edit, reject,
-merge, supersede, expire, and deletion-request decisions) with canonical
-audit/history authority, strict owner-only mutation routes, UI controls,
-tests, and independent adversarial review. Keep the benchmark artifact-policy
-correction and release hardening visible.
+Implement `P0-CRUD-F1`: the owner memory CRUD and Quick Capture slice —
+bounded owner-facing record creation, inspection, edit, and delete screens over
+the existing strict owner-only routes, with the same CSRF, purge-on-lock,
+hostile-text, and two-step-confirmation posture as the decision lifecycle.
+Keep the benchmark artifact-policy correction and release hardening visible.

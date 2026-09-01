@@ -127,6 +127,49 @@ export interface OwnerProposalDetailResult {
   contentIncluded: true;
 }
 
+export type OwnerProposalDecisionKind =
+  "approve" | "edit_and_approve" | "reject" | "merge";
+
+/** Owner-supplied replacement candidate for an edit-and-approve decision. */
+export interface OwnerProposalEdit {
+  canonicalText: string;
+  title?: string;
+  type?: MemoryType;
+  scope?: { kind: ScopeKind; id?: string; label?: string };
+  sensitivity?: Sensitivity;
+  tags?: string[];
+}
+
+export interface OwnerProposalDecisionRequest {
+  proposalId: string;
+  decision: OwnerProposalDecisionKind;
+  decisionNote?: string;
+  editedCandidate?: OwnerProposalEdit;
+}
+
+/** Bounded canonical effect of an applied (non-rejected) decision. */
+export interface OwnerProposalDecisionApplied {
+  memoryId?: string;
+  version?: number;
+  contentHash?: string;
+  deleted?: boolean;
+  duplicateIds: string[];
+}
+
+export interface OwnerProposalDecisionResult {
+  kind: "owner_proposal_decision";
+  schema: "memori-owner-proposal-decision/1";
+  vaultId: string;
+  vaultRevision: string;
+  proposalId: string;
+  operation: MemoryProposalV1["operation"];
+  proposalStatus: MemoryProposalV1["status"];
+  decision: OwnerProposalDecisionKind;
+  decidedAt: string;
+  replay: boolean;
+  applied: OwnerProposalDecisionApplied;
+}
+
 export type AccessResult =
   SearchResult | ContextPreviewResult | HandoffResult | ProposalResult;
 

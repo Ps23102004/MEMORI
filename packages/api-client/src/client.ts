@@ -24,6 +24,10 @@ import {
   type IsolatedRestorePreviewRequest,
   type IsolatedRestoreResultMetadata,
   type OwnerReviewDaemonClient,
+  type OwnerProposalDecisionApplied,
+  type OwnerProposalDecisionKind,
+  type OwnerProposalDecisionRequest,
+  type OwnerProposalDecisionResult,
   type OwnerProposalDetailResult,
   type OwnerProposalListResult,
   type ProposalResult,
@@ -50,6 +54,7 @@ export const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 export const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 export const OWNER_PROPOSAL_LIST_RESPONSE_BYTES = 512 * 1024;
 export const OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_PROPOSAL_DECISION_RESPONSE_BYTES = 64 * 1024;
 
 /** Credential files are deliberately tiny; this bounds reads during races. */
 export const MAX_TOKEN_FILE_BYTES = 8 * 1024;
@@ -762,6 +767,111 @@ function ownerProposalDetail(value: unknown): OwnerProposalDetailResult {
     Number(result.vaultRevision) > 2_147_483_647 ||
     Buffer.byteLength(JSON.stringify(result), "utf8") >
       OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return result;
+}
+
+function ownerProposalDecisionApplied(
+  value: unknown,
+): OwnerProposalDecisionApplied {
+  const raw = exactRecord(
+    value,
+    ["duplicateIds"],
+    ["memoryId", "version", "contentHash", "deleted"],
+  );
+  if (!Array.isArray(raw.duplicateIds) || raw.duplicateIds.length > 256)
+    fail("invalid_response", "daemon response is invalid");
+  const duplicateIds = raw.duplicateIds.map((id) => responseOwnerId(id));
+  const applied: OwnerProposalDecisionApplied = { duplicateIds };
+  if (raw.memoryId !== undefined)
+    applied.memoryId = responseOwnerId(raw.memoryId);
+  if (raw.version !== undefined) {
+    const version = responseInteger(raw.version, 2_147_483_647);
+    if (version < 1) fail("invalid_response", "daemon response is invalid");
+    applied.version = version;
+  }
+  if (raw.contentHash !== undefined)
+    applied.contentHash = responseDigest(raw.contentHash);
+  if (raw.deleted !== undefined) {
+    if (typeof raw.deleted !== "boolean")
+      fail("invalid_response", "daemon response is invalid");
+    applied.deleted = raw.deleted;
+  }
+  return applied;
+}
+
+function ownerProposalDecision(
+  proposalId: string,
+  value: unknown,
+): OwnerProposalDecisionResult {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "proposalId",
+    "operation",
+    "proposalStatus",
+    "decision",
+    "decidedAt",
+    "replay",
+    "applied",
+  ]);
+  if (
+    row.kind !== "owner_proposal_decision" ||
+    row.schema !== "memori-owner-proposal-decision/1" ||
+    typeof row.replay !== "boolean"
+  )
+    fail("invalid_response", "daemon response is invalid");
+  if (
+    (row.operation !== "create" &&
+      row.operation !== "update" &&
+      row.operation !== "supersede" &&
+      row.operation !== "expire" &&
+      row.operation !== "delete_request") ||
+    (row.proposalStatus !== "pending" &&
+      row.proposalStatus !== "approved" &&
+      row.proposalStatus !== "edited_and_approved" &&
+      row.proposalStatus !== "rejected" &&
+      row.proposalStatus !== "merged") ||
+    (row.decision !== "approve" &&
+      row.decision !== "edit_and_approve" &&
+      row.decision !== "reject" &&
+      row.decision !== "merge")
+  )
+    fail("invalid_response", "daemon response is invalid");
+  if (
+    (row.decision === "approve" && row.proposalStatus !== "approved") ||
+    (row.decision === "edit_and_approve" &&
+      row.proposalStatus !== "edited_and_approved") ||
+    (row.decision === "reject" && row.proposalStatus !== "rejected") ||
+    (row.decision === "merge" && row.proposalStatus !== "merged")
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const result: OwnerProposalDecisionResult = {
+    kind: "owner_proposal_decision",
+    schema: "memori-owner-proposal-decision/1",
+    vaultId: responseOwnerId(row.vaultId),
+    vaultRevision: responseBoundedUtf8(row.vaultRevision, 10),
+    proposalId: responseOwnerId(row.proposalId),
+    operation: row.operation,
+    proposalStatus: row.proposalStatus,
+    decision: row.decision,
+    decidedAt: responseCanonicalIso(row.decidedAt),
+    replay: row.replay,
+    applied: ownerProposalDecisionApplied(row.applied),
+  };
+  if (result.proposalId !== proposalId)
+    fail("invalid_response", "daemon response is invalid");
+  if (
+    !/^(?:0|[1-9]\d{0,9})$/.test(result.vaultRevision) ||
+    Number(result.vaultRevision) > 2_147_483_647
+  )
+    fail("invalid_response", "daemon response is invalid");
+  if (
+    Buffer.byteLength(JSON.stringify(result), "utf8") >
+    OWNER_PROPOSAL_DECISION_RESPONSE_BYTES
   )
     fail("invalid_response", "daemon response is invalid");
   return result;
@@ -1637,6 +1747,31 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
     if (detail.proposal.id !== id)
       return fail("invalid_response", "daemon response is invalid");
     return detail;
+  }
+
+  async ownerDecideProposal(
+    request: OwnerProposalDecisionRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerProposalDecisionResult> {
+    const id = ownerProposalIdForRequest(request.proposalId);
+    const payload = await this.request<unknown>(
+      "POST",
+      `/v1/owner/proposals/${id}/decision`,
+      {
+        decision: request.decision,
+        ...(request.decisionNote === undefined
+          ? {}
+          : { decisionNote: request.decisionNote }),
+        ...(request.editedCandidate === undefined
+          ? {}
+          : { editedCandidate: request.editedCandidate }),
+      },
+      options,
+      "record",
+      true,
+      Math.min(this.maxResponseBytes, OWNER_PROPOSAL_DECISION_RESPONSE_BYTES),
+    );
+    return ownerProposalDecision(id, payload);
   }
 
   ownerCreateAssistantProfile(

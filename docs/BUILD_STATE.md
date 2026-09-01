@@ -66,6 +66,12 @@ blocking typecheck and crashing the shared formatter in any tree that contained
 it. The committed product itself never depended on that file: the clean
 checkout built, tested, searched, deleted, rebuilt, and shut down correctly
 without it.
+`P0-WEB-F3` then shipped the proposal decision lifecycle end to end: the four
+owner decisions (approve, edit-and-approve, reject, merge) over all five
+proposal operations, one exact owner HTTP route with browser CSRF, strict Node
+and browser clients, and Review Inbox decision controls with two-step
+confirmation, hostile-text-inert editing, outcome-unknown refusal to retry, and
+full purge on lock.
 
 ## Current revision and working tree
 
@@ -84,13 +90,80 @@ without it.
 - P0-WEB-F2A checkpoint: `38738f0`
 - P0-WEB-F2B checkpoint base: `38738f0`
 - P0-RETRIEVAL checkpoint: `6480f6a`
-- Clean-verification correction checkpoint: this commit
+- Clean-verification correction checkpoint: `0884b17`
+- P0-WEB-F3 decision-lifecycle checkpoint: this commit
 - This document now records the independently verified P0-RETRIEVAL state, the
   clean-worktree verification of `6480f6a`, and this correction checkpoint's
   gates; earlier sections retain their historical review evidence.
   Generated `dist` artifacts and the `quarantine/` directory remain ignored.
 
-## P0-RETRIEVAL clean verification and correction (current)
+## P0-WEB-F3 proposal decision lifecycle (current)
+
+### Scope shipped
+
+- Authority transaction `ownerDecideProposal`: owner-only, serialized on the
+  canonical mutation tail, decided proposal persisted only after the canonical
+  effect applies, so a failed effect leaves the proposal pending.
+  - `approve` over `create` writes a fresh hash-verified propose-only record
+    (verification `assistant_proposed`, sharing deny-by-default, provenance
+    citing the assistant proposal plus the owner's approving decision).
+  - `approve` over `update` overlays the candidate onto the verified target as
+    a new version with history; `supersede` creates the replacement and marks
+    the target `superseded` with symmetric `supersedes`/`supersededBy` links;
+    `expire` marks the target `expired` without rewriting its content;
+    `delete_request` reuses the audited tombstone-first deletion service.
+  - `edit_and_approve` validates and persists the owner-edited candidate (the
+    original text is retained in the decision event row only as a SHA-256).
+  - `reject` records the decision without touching canonical authority.
+  - `merge` (create/update with 1..16 persisted duplicate candidates) writes
+    symmetric duplicate links on both sides without rewriting duplicate
+    content; larger duplicate sets are refused rather than truncated.
+  - Identical re-decisions replay idempotently from the persisted decision and
+    event row; a differing re-decision is refused with `proposal_already_decided`.
+- One exact owner route `POST /v1/owner/proposals/:id/decision` (strict zod
+  body, no wildcard dispatch, owner authority before existence or parsing,
+  browser CSRF enforced, `proposal_already_decided`/`proposal_target_unavailable`
+  mapped to 409) plus wire contract
+  `memori-owner-proposal-decision/1`.
+- Strict clients: Node `ownerDecideProposal` (outcome-sensitive, exact
+  response validation) and browser-owner `proposalDecision` (fresh CSRF
+  ceremony, single-flight, `outcome_unknown` never retried, 409 surfaced as a
+  definitive request rejection).
+- Review Inbox UI: decision panel for pending proposals with two-step
+  confirmation inside a ten-second window, edit-and-approve form prefilled with
+  the candidate and rendered through text-only DOM APIs, merge offered only for
+  eligible duplicates, decided proposals render their recorded status, and the
+  panel plus edit buffer purge on every lock and list reload.
+
+### Command evidence (this checkpoint)
+
+- `pnpm typecheck` — PASS; `pnpm lint` — PASS; `pnpm format:check` — PASS,
+  155 maintained files; `git diff --check` — PASS.
+- `pnpm test` — PASS, 362/362 (unit 145/145, integration 237/237, security
+  287/287, a11y 25/25) across 26 discovered `*.test.ts` files, including the
+  new `tests/proposal-decision.test.ts` lifecycle, HTTP/CSRF, restart
+  persistence, FTS searchability, malformed-response, and browser-transport
+  suites.
+- `pnpm verify` — PASS end to end including built smoke.
+- `pnpm test:e2e:built` — PASS: the five-viewport real-Chromium Review Inbox
+  gate now drives a real edit-and-approve decision (single exact decision POST
+  only after confirmation, hostile text inert in the editor, recorded decision
+  rendered, queue refreshed to the decided status) and reports
+  `viewports=5 axeSeriousCritical=0 axeAll=0 reviewRoutes=23`.
+- Two consecutive production builds emitted an identical ten-artifact manifest
+  (current values recorded in `docs/ACCEPTANCE_MATRIX.md`).
+
+### Remaining truthful gaps
+
+- Decisions are recorded in the proposal file and the append-only event log;
+  there is not yet a dedicated owner-facing decision-history screen.
+- The queue row still shows its pre-decision status until the owner refreshes;
+  the decision panel states this explicitly and surfaces Refresh.
+- Benchmark artifact policy, the remaining owner product screens (memory CRUD
+  with Quick Capture, assistant profiles/policy, receipts, handoffs, Context
+  Passport), and release hardening remain open P0 work.
+
+## P0-RETRIEVAL clean verification and correction (historical)
 
 ### Independent clean-worktree verification of 6480f6a
 
@@ -176,26 +249,26 @@ is claimed and the bound was not changed.
   built-artifact smoke, and the maintained five-viewport Playwright/axe gate
   with zero violations.
 - Two consecutive production builds emitted this identical sorted manifest:
-  - `apps/cli/dist/index.js` — 86,199 bytes —
-    `fc3d638641bbb305df4b674d260c856200a15659a17f4343edfd64ba2e3a5a7d`
+  - `apps/cli/dist/index.js` — 90,162 bytes —
+    `fa281a45bc246e11ddcfb26c774cc1dc73149281850c4a574ff606a5c148f97f`
   - `apps/daemon/dist/handoff-loader-worker.js` — 19,548 bytes —
     `0bec80b0aaaaa291f989e7e3c374dbddcb7ea6c0f49ebe1fc7683ebe002f4bad`
-  - `apps/daemon/dist/index.js` — 1,300,058 bytes —
-    `11be6f117a59f027b908f0eaeca9baf3226234cb9d31ef8987730756fd6c2f2e`
+  - `apps/daemon/dist/index.js` — 1,320,897 bytes —
+    `68041c6ee5ca30266ac0aab9f3227c052ea1df792ecf3237a691cafe9b6118f3`
   - `apps/daemon/dist/proposal-loader-worker.js` — 17,774 bytes —
     `bc3ac82e6fd3ad7b18136602046bd57dc763eee5d4440cfd29f4a991da7ef3a7`
   - `apps/daemon/dist/related-record-loader-worker.js` — 22,478 bytes —
     `aaf69a3d2999276ded394f5ebe6dbe888e433ea86807b347c5b9dcc7cac7079f`
-  - `apps/daemon/dist/server.js` — 1,299,007 bytes —
-    `95f8afafa88edc5e767a888c17f41c3693b8fbd3871fe3c0e58ddfa9fc986d18`
-  - `apps/mcp/dist/index.js` — 1,326,121 bytes —
-    `e41d9dc176f0e0216c7d4ee2aa90d1a5b4b87a820e1499b512386a2a1fa6774b`
-  - `apps/web/dist/assets/index.css` — 26,059 bytes —
-    `b2008b3bfc4b6e034ab9ac1d3c24097faf5014205f32095a4956dd1ccd65a821`
-  - `apps/web/dist/assets/index.js` — 89,074 bytes —
-    `b342fae608b1b71476e1a182f4c401dbc16a6ec485dc402491ccc49257d7b3b6`
-  - `apps/web/dist/index.html` — 13,806 bytes —
-    `0bac3409ba33e3e02aec2845eab70846077682a1ecda13417bb38f01d5c46b6c`
+  - `apps/daemon/dist/server.js` — 1,319,846 bytes —
+    `972823c16457108f7097109705e9bc0421198566844fa133f79a74bf2b383639`
+  - `apps/mcp/dist/index.js` — 1,330,087 bytes —
+    `4dd15d3848131e5404504dfef4755146f3e2bcb3eef39dceff2d2a4597dcf61e`
+  - `apps/web/dist/assets/index.css` — 27,388 bytes —
+    `0d83bd50a29d4704de553d45ec4af8a06301b642efecb3a29d5e89039456bdb3`
+  - `apps/web/dist/assets/index.js` — 104,870 bytes —
+    `127180bb5e981be26e974b8d7538ca4489e757e567b287fadd2c497126aecc07`
+  - `apps/web/dist/index.html` — 15,671 bytes —
+    `76fc3b085367b4d478a22c48f21c3e837d657c22b342455095543e1ba8bcc615`
 
 ## P0-WEB-F2B read-only Review Inbox / independent cloud review PASS
 
@@ -751,11 +824,11 @@ is claimed and the bound was not changed.
   automatic secret checks, encryption, backup, cross-vault rewrite, and official
   conformance do not exist.
 - Benchmark: runs 200 records and 50 queries with four reported zero floors, but several metrics/floors are incomplete or hard-coded and the command rewrites a tracked artifact.
-- Web P0 is still partial beyond F2B: the reviewed memory-only owner ceremony,
-  protected internal verify transport, bounded strict owner proposal list/detail
-  clients, responsive read-only Review Inbox, and maintained Playwright/axe gate
-  exist, but there is no proposal decision lifecycle or memory/policy/handoff
-  product screen.
+- Web P0 is still partial beyond F3: the reviewed memory-only owner ceremony,
+  protected internal verify transport, bounded strict owner proposal clients,
+  the responsive Review Inbox with the full proposal decision lifecycle, and the
+  maintained Playwright/axe gate exist, but the memory/policy/handoff product
+  screens and a dedicated decision-history view do not.
 
 ### FAIL
 
@@ -764,8 +837,10 @@ is claimed and the bound was not changed.
 
 ### UNKNOWN / not implemented
 
-- Review Inbox decision lifecycle.
-- Remaining owner product screens beyond the read-only Review Inbox.
+- Remaining owner product screens beyond the Review Inbox (memory CRUD with
+  Quick Capture, assistant profiles/policy, receipts, handoffs, Context
+  Passport, decision history).
+- Deletion evidence surfacing, backup workflows UI, benchmark completion.
 - Automated and human accessibility coverage for future product routes.
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
@@ -846,9 +921,9 @@ and it does not inspect or claim unrelated workspace files.
 
 ## Exact next implementation action
 
-With `6480f6a` independently verified and its reproducibility defects
-corrected, implement `P0-WEB-F3`, the proposal decision lifecycle: approve,
-edit, reject, merge, supersede, expire, and deletion-request decisions with
-canonical audit/history authority, strict owner-only mutation routes, UI
-controls, tests, and review. Keep the benchmark artifact-policy correction and
-release hardening visible.
+With `P0-WEB-F3` complete, implement the next earliest owner product slice:
+`P0-CRUD-F1`, owner memory CRUD and Quick Capture — bounded owner-facing
+record creation/inspection/edit/delete screens over the existing strict
+owner-only routes, with the same CSRF, purge-on-lock, hostile-text, and
+two-step-confirmation posture as the decision lifecycle. Keep the benchmark
+artifact-policy correction and release hardening visible.

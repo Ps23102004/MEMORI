@@ -356,6 +356,48 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                 its full authenticated detail.
               </p>
             </div>
+            <section
+              id="proposal-decision-panel"
+              class="proposal-decision-panel"
+              hidden
+              aria-labelledby="proposal-decision-title"
+            >
+              <h4 id="proposal-decision-title">Owner decision</h4>
+              <p id="proposal-decision-status" role="status"></p>
+              <div class="proposal-decision-actions">
+                <button id="decision-approve" type="button">Approve</button>
+                <button id="decision-edit" type="button">
+                  Edit and approve
+                </button>
+                <button id="decision-reject" type="button">Reject</button>
+                <button id="decision-merge" type="button" hidden>
+                  Merge duplicates
+                </button>
+              </div>
+              <form id="proposal-decision-form" hidden novalidate>
+                <label for="decision-edit-text">Edited canonical text</label>
+                <textarea
+                  id="decision-edit-text"
+                  rows="6"
+                  spellcheck="false"
+                ></textarea>
+                <label for="decision-edit-title">Edited title (optional)</label>
+                <input id="decision-edit-title" type="text" maxlength="512" />
+                <label for="decision-note">Decision note (optional)</label>
+                <input
+                  id="decision-note"
+                  type="text"
+                  maxlength="4000"
+                  autocomplete="off"
+                />
+                <div class="proposal-decision-actions">
+                  <button id="decision-submit" type="submit">
+                    Confirm edited approval
+                  </button>
+                  <button id="decision-cancel" type="button">Cancel</button>
+                </div>
+              </form>
+            </section>
           </article>
         </div>
 

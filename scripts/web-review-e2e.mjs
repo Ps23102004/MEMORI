@@ -387,6 +387,18 @@ async function waitForText(page, selector, expected) {
   );
 }
 
+async function waitForTextIncludes(page, selector, fragment) {
+  await within(
+    page.waitForFunction(
+      ({ target, text }) =>
+        document.querySelector(target)?.textContent?.includes(text) === true,
+      { target: selector, text: fragment },
+    ),
+    5_000,
+    `${selector} state fragment`,
+  );
+}
+
 async function assertNoHorizontalOverflow(page, label) {
   const dimensions = await page.evaluate(() => ({
     documentClient: document.documentElement.clientWidth,
@@ -427,6 +439,28 @@ async function assertNoDecisionControls(page, label) {
   }
 }
 
+async function assertPendingDecisionControls(page, label) {
+  assert(
+    await page.locator("#proposal-decision-panel").isVisible(),
+    `${label} pending proposal hid the decision panel`,
+  );
+  for (const id of ["decision-approve", "decision-edit", "decision-reject"])
+    assert(
+      await page.locator(`#${id}`).isVisible(),
+      `${label} hid the ${id} control`,
+    );
+  assert(
+    !(await page.locator("#decision-merge").isVisible()),
+    `${label} offered merge without duplicate candidates`,
+  );
+  assert(
+    (await page.locator("#proposal-decision-status").textContent())?.includes(
+      "Two-step confirmation",
+    ) === true,
+    `${label} omitted the two-step confirmation copy`,
+  );
+}
+
 function proposalRequests(requests) {
   return requests.filter((request) =>
     request.pathname.startsWith("/v1/owner/proposals"),
@@ -439,13 +473,15 @@ function assertReviewRouteSequence(requests, expectedPaths, label) {
     reviewRequests.length === expectedPaths.length,
     `${label} review route count was not exact`,
   );
-  for (const [index, expectedPath] of expectedPaths.entries()) {
+  for (const [index, expected] of expectedPaths.entries()) {
     const request = reviewRequests[index];
+    const expectedMethod = expected.slice(0, expected.indexOf(" "));
+    const expectedPath = expected.slice(expected.indexOf(" ") + 1);
     assert(
-      request?.method === "GET" &&
+      request?.method === expectedMethod &&
         request.pathname === expectedPath &&
         request.search === "",
-      `${label} review route ${String(index + 1)} was not an exact query-free GET`,
+      `${label} review route ${String(index + 1)} was not the exact query-free ${expectedMethod}`,
     );
   }
   return reviewRequests.length;
@@ -713,7 +749,7 @@ async function runViewport(
       );
     }
     await assertNoHorizontalOverflow(page, `${viewport.label} detail`);
-    await assertNoDecisionControls(page, `${viewport.label} detail`);
+    await assertPendingDecisionControls(page, `${viewport.label} detail`);
     axeViolationCount += await axeScan(page, `${viewport.label} detail`);
 
     await page.getByRole("button", { name: "Back to proposal queue" }).click();
@@ -752,6 +788,84 @@ async function runViewport(
         "#review-status-title",
         "Proposal summaries ready",
       );
+
+      // ---- F3 decision lifecycle -----------------------------------------
+      // The hostile proposal is edited, inspected, and approved through the
+      // two-step owner controls; hostile text must stay inert in the editor.
+      const decisionRow = hostileRow();
+      await decisionRow.click();
+      await page
+        .locator('#proposal-detail-panel[data-detail-state="ready"]')
+        .waitFor({ state: "visible" });
+      await assertPendingDecisionControls(page, `${viewport.label} decided`);
+      const decisionRequestsBefore = proposalRequests(daemonRequests).filter(
+        (request) => request.pathname.endsWith("/decision"),
+      ).length;
+      assert(
+        decisionRequestsBefore === 0,
+        `${viewport.label} dispatched a decision before confirmation`,
+      );
+
+      await page.getByRole("button", { name: "Edit and approve" }).click();
+      assert(
+        (await page.locator("#decision-edit-text").inputValue()) ===
+          HOSTILE_CANONICAL,
+        `${viewport.label} edit form did not mirror the hostile candidate`,
+      );
+      assert(
+        (await page.locator("#proposal-decision-form img").count()) === 0 &&
+          (await page.locator("#proposal-decision-form a").count()) === 0,
+        `${viewport.label} hostile edit form created active elements`,
+      );
+      await page
+        .locator("#decision-edit-text")
+        .fill("EDITED_CANONICAL_MARKER approved by the owner");
+      await page
+        .getByRole("button", { name: "Confirm edited approval" })
+        .click();
+      await waitForTextIncludes(
+        page,
+        "#proposal-decision-status",
+        "Decision recorded. Memory",
+      );
+      await waitForTextIncludes(
+        page,
+        "#proposal-decision-panel",
+        "Decision recorded: edited_and_approved",
+      );
+      assert(
+        (
+          await page.locator("#proposal-decision-panel").textContent()
+        )?.includes("EDITED_CANONICAL_MARKER approved by the owner") !== true,
+        `${viewport.label} echoed edited memory text into the decision panel`,
+      );
+      const decisionRequests = proposalRequests(daemonRequests).filter(
+        (request) =>
+          request.pathname.endsWith("/decision") && request.method === "POST",
+      );
+      assert(
+        decisionRequests.length === 1 &&
+          decisionRequests[0]?.pathname ===
+            `/v1/owner/proposals/${HOSTILE_PROPOSAL_ID}/decision`,
+        `${viewport.label} decision route was not the single exact POST`,
+      );
+      // Narrow viewports keep the queue hidden while detail is open; return
+      // to the queue first so the refresh control is actionable.
+      await page
+        .getByRole("button", { name: "Back to proposal queue" })
+        .click();
+      await page.getByRole("button", { name: "Refresh list" }).click();
+      await waitForText(
+        page,
+        "#review-status-title",
+        "Proposal summaries ready",
+      );
+      const decidedRowText = (await hostileRow().textContent()) ?? "";
+      assert(
+        decidedRowText.includes("Edited and approved"),
+        `${viewport.label} refreshed queue did not show the decided status`,
+      );
+
       const rejectionRevisionText =
         (await page.locator("#review-list-meta").textContent()) ?? "";
       assert(
@@ -778,19 +892,23 @@ async function runViewport(
     }
 
     const expectedPaths = [
-      "/v1/owner/proposals",
-      `/v1/owner/proposals/${HOSTILE_PROPOSAL_ID}`,
+      "GET /v1/owner/proposals",
+      `GET /v1/owner/proposals/${HOSTILE_PROPOSAL_ID}`,
     ];
     if (viewport.holdDetail === true)
       expectedPaths.push(
-        "/v1/owner/proposals",
-        `/v1/owner/proposals/${HOSTILE_PROPOSAL_ID}`,
+        "GET /v1/owner/proposals",
+        `GET /v1/owner/proposals/${HOSTILE_PROPOSAL_ID}`,
       );
-    expectedPaths.push(`/v1/owner/proposals/${HOSTILE_PROPOSAL_ID}`);
+    expectedPaths.push(`GET /v1/owner/proposals/${HOSTILE_PROPOSAL_ID}`);
     if (options.finalViewport === true)
       expectedPaths.push(
-        "/v1/owner/proposals",
-        `/v1/owner/proposals/${SECOND_PROPOSAL_ID}`,
+        "GET /v1/owner/proposals",
+        `GET /v1/owner/proposals/${HOSTILE_PROPOSAL_ID}`,
+        `POST /v1/owner/proposals/${HOSTILE_PROPOSAL_ID}/decision`,
+        `GET /v1/owner/proposals/${HOSTILE_PROPOSAL_ID}`,
+        "GET /v1/owner/proposals",
+        `GET /v1/owner/proposals/${SECOND_PROPOSAL_ID}`,
       );
     const reviewRouteCount = assertReviewRouteSequence(
       daemonRequests,

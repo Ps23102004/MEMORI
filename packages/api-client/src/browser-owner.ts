@@ -15,6 +15,7 @@ export const MAX_BROWSER_OWNER_CREDENTIAL_BYTES = 1_024;
 const STATUS_RESPONSE_BYTES = 64 * 1024;
 const CSRF_RESPONSE_BYTES = 4 * 1024;
 const VERIFY_RESPONSE_BYTES = 256 * 1024;
+const OWNER_PROPOSAL_DECISION_RESPONSE_BYTES = 64 * 1024;
 const OWNER_PROPOSAL_LIST_RESPONSE_BYTES = 512 * 1024;
 const OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES = 512 * 1024;
 const MAX_OWNER_PROPOSAL_SERIALIZED_BYTES = 256 * 1024;
@@ -31,6 +32,46 @@ export interface BrowserOwnerStatus {
   };
   provider: { id: string; ok: boolean };
   loopback: true;
+}
+
+export type BrowserOwnerDecisionKind =
+  "approve" | "edit_and_approve" | "reject" | "merge";
+
+export interface BrowserOwnerDecisionEdit {
+  canonicalText: string;
+  title?: string;
+  type?: BrowserOwnerMemoryType;
+  scope?: { kind: BrowserOwnerScopeKind; id?: string; label?: string };
+  sensitivity?: BrowserOwnerSensitivity;
+  tags?: string[];
+}
+
+export interface BrowserOwnerDecisionRequest {
+  decision: BrowserOwnerDecisionKind;
+  decisionNote?: string;
+  editedCandidate?: BrowserOwnerDecisionEdit;
+}
+
+export interface BrowserOwnerDecisionApplied {
+  memoryId?: string;
+  version?: number;
+  contentHash?: string;
+  deleted?: boolean;
+  duplicateIds: string[];
+}
+
+export interface BrowserOwnerProposalDecision {
+  kind: "owner_proposal_decision";
+  schema: "memori-owner-proposal-decision/1";
+  vaultId: string;
+  vaultRevision: string;
+  proposalId: string;
+  operation: BrowserOwnerProposalOperation;
+  proposalStatus: BrowserOwnerProposalStatus;
+  decision: BrowserOwnerDecisionKind;
+  decidedAt: string;
+  replay: boolean;
+  applied: BrowserOwnerDecisionApplied;
 }
 
 export interface BrowserOwnerVerifyReport {
@@ -214,6 +255,16 @@ export interface BrowserOwnerSession {
     proposalId: string,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerProposalDetail>>;
+  /**
+   * Decide one pending proposal (approve, edit-and-approve, reject, merge).
+   * A protected CSRF POST: the outcome is never retried blindly; an
+   * unconfirmable outcome returns outcome_unknown for explicit resolution.
+   */
+  proposalDecision(
+    proposalId: string,
+    request: BrowserOwnerDecisionRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerProposalDecision>>;
   /** Observe automatic idle/authentication locks without receiving authority. */
   onClose(listener: () => void): () => void;
   /** Drops the bearer reference and aborts in-flight work; it does not rotate it. */
@@ -1060,6 +1111,125 @@ function parseProposalDetail(
   };
 }
 
+function parseDecisionApplied(
+  value: unknown,
+): BrowserOwnerDecisionApplied | undefined {
+  const row = exactRecord(
+    value,
+    ["duplicateIds"],
+    ["memoryId", "version", "contentHash", "deleted"],
+  );
+  if (row === undefined || !Array.isArray(row.duplicateIds)) return;
+  if (row.duplicateIds.length > 256) return;
+  const duplicateIds = row.duplicateIds.map((id) => proposalId(id));
+  if (duplicateIds.some((id) => id === undefined)) return;
+  const memoryId =
+    row.memoryId === undefined ? undefined : proposalId(row.memoryId);
+  const version =
+    row.version === undefined ? undefined : nonnegativeInteger(row.version);
+  const contentHash =
+    row.contentHash !== undefined &&
+    typeof row.contentHash === "string" &&
+    /^[0-9a-f]{64}$/.test(row.contentHash)
+      ? row.contentHash
+      : undefined;
+  if (
+    (row.contentHash !== undefined && contentHash === undefined) ||
+    (row.memoryId !== undefined && memoryId === undefined) ||
+    (row.version !== undefined && (version === undefined || version < 1)) ||
+    (row.deleted !== undefined && typeof row.deleted !== "boolean")
+  )
+    return;
+  return {
+    ...(memoryId === undefined ? {} : { memoryId }),
+    ...(version === undefined ? {} : { version }),
+    ...(contentHash === undefined ? {} : { contentHash }),
+    ...(row.deleted === undefined ? {} : { deleted: row.deleted }),
+    duplicateIds: duplicateIds as string[],
+  };
+}
+
+function parseProposalDecision(
+  value: unknown,
+  expectedProposalId: string,
+): BrowserOwnerProposalDecision | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "proposalId",
+    "operation",
+    "proposalStatus",
+    "decision",
+    "decidedAt",
+    "replay",
+    "applied",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_proposal_decision" ||
+    row.schema !== "memori-owner-proposal-decision/1" ||
+    typeof row.replay !== "boolean"
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 10);
+  const proposalIdParsed = proposalId(row.proposalId);
+  const decidedAt = canonicalIso(row.decidedAt);
+  const applied = parseDecisionApplied(row.applied);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    proposalIdParsed !== expectedProposalId ||
+    decidedAt === undefined ||
+    applied === undefined ||
+    !/^(?:0|[1-9]\d{0,9})$/.test(vaultRevision) ||
+    Number(vaultRevision) > 2_147_483_647
+  )
+    return;
+  const operation = row.operation;
+  const proposalStatus = row.proposalStatus;
+  const decision = row.decision;
+  if (
+    (operation !== "create" &&
+      operation !== "update" &&
+      operation !== "supersede" &&
+      operation !== "expire" &&
+      operation !== "delete_request") ||
+    (proposalStatus !== "approved" &&
+      proposalStatus !== "edited_and_approved" &&
+      proposalStatus !== "rejected" &&
+      proposalStatus !== "merged") ||
+    (decision !== "approve" &&
+      decision !== "edit_and_approve" &&
+      decision !== "reject" &&
+      decision !== "merge")
+  )
+    return;
+  if (
+    (decision === "approve" && proposalStatus !== "approved") ||
+    (decision === "edit_and_approve" &&
+      proposalStatus !== "edited_and_approved") ||
+    (decision === "reject" && proposalStatus !== "rejected") ||
+    (decision === "merge" && proposalStatus !== "merged")
+  )
+    return;
+  return {
+    kind: "owner_proposal_decision",
+    schema: "memori-owner-proposal-decision/1",
+    vaultId,
+    vaultRevision,
+    proposalId: proposalIdParsed,
+    operation,
+    proposalStatus,
+    decision,
+    decidedAt,
+    replay: row.replay,
+    applied,
+  };
+}
+
 function parseCsrf(value: unknown): string | undefined {
   const row = exactRecord(value, ["csrfToken"]);
   return row !== undefined &&
@@ -1251,6 +1421,73 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     return result;
   }
 
+  async proposalDecision(
+    proposalIdInput: string,
+    request: BrowserOwnerDecisionRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerProposalDecision>> {
+    const id = proposalId(proposalIdInput);
+    if (id === undefined) return failure("invalid_options");
+    if (
+      !isRecord(request) ||
+      (request.decision !== "approve" &&
+        request.decision !== "edit_and_approve" &&
+        request.decision !== "reject" &&
+        request.decision !== "merge") ||
+      (request.decision === "edit_and_approve") !==
+        (request.editedCandidate !== undefined) ||
+      (request.decisionNote !== undefined &&
+        (typeof request.decisionNote !== "string" ||
+          request.decisionNote.length === 0 ||
+          request.decisionNote.length > 4_000)) ||
+      (request.editedCandidate !== undefined &&
+        (!isRecord(request.editedCandidate) ||
+          typeof request.editedCandidate.canonicalText !== "string" ||
+          request.editedCandidate.canonicalText.length === 0 ||
+          new TextEncoder().encode(request.editedCandidate.canonicalText)
+            .byteLength > 32_000))
+    )
+      return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const body = {
+        decision: request.decision,
+        ...(request.decisionNote === undefined
+          ? {}
+          : { decisionNote: request.decisionNote }),
+        ...(request.editedCandidate === undefined
+          ? {}
+          : { editedCandidate: request.editedCandidate }),
+      };
+      const result = await this.#request(
+        "POST",
+        `/v1/owner/proposals/${id}/decision`,
+        body,
+        OWNER_PROPOSAL_DECISION_RESPONSE_BYTES,
+        (value: unknown) => parseProposalDecision(value, id),
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
   async verify(
     options: BrowserOwnerRequestOptions = {},
   ): Promise<BrowserOwnerResult<BrowserOwnerVerifyReport>> {
@@ -1302,7 +1539,8 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | "/v1/csrf"
       | "/v1/verify"
       | "/v1/owner/proposals"
-      | `/v1/owner/proposals/${string}`,
+      | `/v1/owner/proposals/${string}`
+      | `/v1/owner/proposals/${string}/decision`,
     body: unknown,
     maximumResponseBytes: number,
     parser: ResponseParser<T>,
@@ -1428,7 +1666,9 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
           this.close();
           return failure("authentication_rejected");
         }
-        const knownRejection = [400, 403, 404, 408, 413].includes(
+        // 409 is a definitive refusal that did not mutate; exposing it as a
+        // request rejection lets owners resolve conflicts by status check.
+        const knownRejection = [400, 403, 404, 408, 409, 413].includes(
           response.status,
         );
         if (remoteCode === undefined)
