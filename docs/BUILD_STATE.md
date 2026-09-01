@@ -55,6 +55,17 @@ path synchronously purges proposal objects and DOM while stale-result guards
 prevent repopulation. It adds no proposal decision route or mutation control. A
 maintained Playwright/axe gate covers five viewports and final independent cloud
 release and security reviews both returned **PASS** with no P0-P2 findings.
+`P0-RETRIEVAL` at `6480f6a` replaced the thin in-memory re-export with the real
+disposable SQLite FTS5 projection, worker-race, deletion-proof, and
+schema-rebuild safety, and it has now been independently re-verified from a
+clean temporary Git worktree. That clean verification exposed two
+reproducibility defects that this correction checkpoint fixes: the committed
+`docs/ACCEPTANCE_MATRIX.md` row drifted from the authoritative formatter, and a
+never-tracked, syntactically invalid `apps/mcp/src/bridge.ts` legacy helper was
+blocking typecheck and crashing the shared formatter in any tree that contained
+it. The committed product itself never depended on that file: the clean
+checkout built, tested, searched, deleted, rebuilt, and shut down correctly
+without it.
 
 ## Current revision and working tree
 
@@ -72,9 +83,119 @@ release and security reviews both returned **PASS** with no P0-P2 findings.
 - P0-WEB-F1 checkpoint: `cf2dfb4`
 - P0-WEB-F2A checkpoint: `38738f0`
 - P0-WEB-F2B checkpoint base: `38738f0`
-- This document records the independently reviewed P0-WEB-F2B implementation and
-  current gates.
-  Generated `dist` artifacts remain ignored.
+- P0-RETRIEVAL checkpoint: `6480f6a`
+- Clean-verification correction checkpoint: this commit
+- This document now records the independently verified P0-RETRIEVAL state, the
+  clean-worktree verification of `6480f6a`, and this correction checkpoint's
+  gates; earlier sections retain their historical review evidence.
+  Generated `dist` artifacts and the `quarantine/` directory remain ignored.
+
+## P0-RETRIEVAL clean verification and correction (current)
+
+### Independent clean-worktree verification of 6480f6a
+
+A detached temporary Git worktree was created from `6480f6a` and verified
+without either workspace-resident file (the `docs/benchmark-results.json`
+working-tree change and the untracked `apps/mcp/src/bridge.ts`):
+
+- `pnpm install --frozen-lockfile --offline` — PASS.
+- `pnpm typecheck` and `pnpm lint` — PASS.
+- `pnpm test:unit` — PASS, 142/142. `pnpm test:integration` — PASS, 215/215.
+  `pnpm test:security` — PASS, 281/281. `pnpm test` — PASS, 340/340.
+  `pnpm test:a11y` — PASS, 25/25. Exactly 25 `*.test.ts` files are discovered.
+- `pnpm benchmark` — PASS with all four security floors at zero.
+- `pnpm build` — PASS, and two consecutive builds emitted the identical
+  ten-artifact manifest recorded below.
+- `pnpm test:e2e:built` — PASS: the built web, daemon, CLI, API client,
+  official MCP, backup/restore, and all three daemon workers, plus the
+  maintained five-viewport Review Inbox gate reporting
+  `viewports=5 axeSeriousCritical=0 axeAll=0 reviewRoutes=19`.
+- A live built-artifact FTS proof against a fresh disposable daemon with a
+  spaces-and-Unicode vault path proved owner record creation, assistant FTS
+  retrieval through `index/projection.sqlite`, owner deletion removing the
+  record from FTS, deletion of the index file followed by owner rebuild
+  restoring equivalent retrieval, no WAL/SHM/journal sidecars at any point,
+  clean SIGTERM shutdown with port release, and no memory-text or token
+  leakage in daemon stderr.
+- `pnpm verify` — FAILED only at `pnpm format:check`: the "Deterministic
+  retrieval" row committed by `6480f6a` in `docs/ACCEPTANCE_MATRIX.md` exceeded
+  the table's column widths and required re-padding by the authoritative
+  formatter. This was the only clean-checkout defect.
+
+### Corrections in this checkpoint
+
+- `docs/ACCEPTANCE_MATRIX.md` was reformatted by the authoritative formatter;
+  its content is unchanged.
+- The never-tracked `apps/mcp/src/bridge.ts` (340 lines, SHA-256
+  `46acc5993e7f28689b525a1f6f37b6818f8f9a5104dfad4e97817d3be46a9df8`) was
+  inspected in full. No tracked source, test, script, build entry, or tsconfig
+  path imports or references it; `tests/mcp-bridge.test.ts` launches
+  `apps/mcp/src/index.ts` (official SDK) instead; the file self-describes as a
+  non-production JSON-RPC dispatch helper retained for in-process unit testing,
+  yet no tracked test uses it; and it is syntactically invalid TypeScript
+  (TS1128 at line 340), so it cannot compile, cannot be formatted, and cannot
+  be imported. The committed product does not require it. It was moved
+  byte-identically into the ignored `quarantine/` directory as
+  `quarantine/apps-mcp-src-bridge.ts`, so the maintained tree typechecks and
+  formats without the previous ad-hoc quarantine/restore dance. It is
+  preserved, remains untracked and ignored, is excluded from every gate, and is
+  not deleted; it is not product code.
+- `.gitignore` now ignores `quarantine/`.
+
+### docs/benchmark-results.json decision
+
+`docs/benchmark-results.json` is tracked, not untracked. The working-tree
+modification present before this checkpoint is regenerated output from a real
+local `pnpm benchmark` run (fresh `generatedAt`, hit@5 0.52, precision@5 0.104,
+p50 about 6.0 ms, p95 about 7.7 ms) and reproduces under the same command. It
+contains machine-specific latency measurements and a generation timestamp, so
+it is not staged in this checkpoint: the committed HEAD copy remains the
+recorded evidence, the working-tree copy is left as regenerated output, and
+the open benchmark work item remains to stop the command from rewriting a
+tracked artifact (write to an ignored path or require explicit reviewed
+staging) together with computing the remaining hard floors.
+
+### Node engine evidence
+
+`engines.node >=22.16.0` is evidenced by the exact `node:sqlite` option set the
+projection opens with (`readOnly` introduced in 22.12.0, `allowExtension` in
+22.13.0, `timeout` in 22.16.0, which binds the floor), a runtime version gate
+that rejects pre-floor runtimes, a live FTS5 compile-option and virtual-table
+probe, and a unit test that binds `package.json` to `FTS_MINIMUM_NODE_VERSION`
+with simulated pre-floor rejection. No Node 22.16.0 runtime exists on this
+machine (available: 22.23.1 and 26.5.0), so the lower bound is
+API-evidence-based and was executed on 22.23.1 only; no broader compatibility
+is claimed and the bound was not changed.
+
+### Current command evidence (corrected tree, this checkpoint)
+
+- `pnpm typecheck` — PASS. `pnpm lint` — PASS. `pnpm format:check` — PASS,
+  154 maintained files. `git diff --check` — PASS.
+- `pnpm verify` — PASS end to end: typecheck, narrow lint, 154-file format
+  check, build, 340/340 full tests, 25/25 a11y contracts, the substantive
+  built-artifact smoke, and the maintained five-viewport Playwright/axe gate
+  with zero violations.
+- Two consecutive production builds emitted this identical sorted manifest:
+  - `apps/cli/dist/index.js` — 86,199 bytes —
+    `fc3d638641bbb305df4b674d260c856200a15659a17f4343edfd64ba2e3a5a7d`
+  - `apps/daemon/dist/handoff-loader-worker.js` — 19,548 bytes —
+    `0bec80b0aaaaa291f989e7e3c374dbddcb7ea6c0f49ebe1fc7683ebe002f4bad`
+  - `apps/daemon/dist/index.js` — 1,300,058 bytes —
+    `11be6f117a59f027b908f0eaeca9baf3226234cb9d31ef8987730756fd6c2f2e`
+  - `apps/daemon/dist/proposal-loader-worker.js` — 17,774 bytes —
+    `bc3ac82e6fd3ad7b18136602046bd57dc763eee5d4440cfd29f4a991da7ef3a7`
+  - `apps/daemon/dist/related-record-loader-worker.js` — 22,478 bytes —
+    `aaf69a3d2999276ded394f5ebe6dbe888e433ea86807b347c5b9dcc7cac7079f`
+  - `apps/daemon/dist/server.js` — 1,299,007 bytes —
+    `95f8afafa88edc5e767a888c17f41c3693b8fbd3871fe3c0e58ddfa9fc986d18`
+  - `apps/mcp/dist/index.js` — 1,326,121 bytes —
+    `e41d9dc176f0e0216c7d4ee2aa90d1a5b4b87a820e1499b512386a2a1fa6774b`
+  - `apps/web/dist/assets/index.css` — 26,059 bytes —
+    `b2008b3bfc4b6e034ab9ac1d3c24097faf5014205f32095a4956dd1ccd65a821`
+  - `apps/web/dist/assets/index.js` — 89,074 bytes —
+    `b342fae608b1b71476e1a182f4c401dbc16a6ec485dc402491ccc49257d7b3b6`
+  - `apps/web/dist/index.html` — 13,806 bytes —
+    `0bac3409ba33e3e02aec2845eab70846077682a1ecda13417bb38f01d5c46b6c`
 
 ## P0-WEB-F2B read-only Review Inbox / independent cloud review PASS
 
@@ -649,7 +770,7 @@ release and security reviews both returned **PASS** with no P0-P2 findings.
 - Optional Ollama integration.
 - Tauri packaging (post-P0 only).
 
-## Current P0-WEB-F2B command evidence
+## P0-WEB-F2B command evidence (historical)
 
 - `pnpm typecheck` — **PASS**.
 - `pnpm lint` — exit 0; the narrow custom source-pattern scan remains **PARTIAL** rather than a general lint claim.
@@ -725,8 +846,9 @@ and it does not inspect or claim unrelated workspace files.
 
 ## Exact next implementation action
 
-Checkpoint the independently reviewed and fully verified P0-WEB-F2B slice. Next
-implement `P0-WEB-F3`, the proposal decision lifecycle: approve, edit, reject,
-merge, supersede, and expire with canonical audit/history authority, strict
-owner-only mutation routes, UI controls, tests, and independent adversarial
-review. Keep benchmark correction and release hardening visible.
+With `6480f6a` independently verified and its reproducibility defects
+corrected, implement `P0-WEB-F3`, the proposal decision lifecycle: approve,
+edit, reject, merge, supersede, expire, and deletion-request decisions with
+canonical audit/history authority, strict owner-only mutation routes, UI
+controls, tests, and review. Keep the benchmark artifact-policy correction and
+release hardening visible.
