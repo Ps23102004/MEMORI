@@ -32,6 +32,13 @@ import {
 } from "@memori/schema";
 import { filterByPolicy } from "@memori/policy";
 import {
+  FtsIndexError,
+  MAX_FTS_INDEX_RECORDS,
+  rebuildFtsIndex,
+  searchFtsCandidateIds,
+  type FtsProjectionInput,
+} from "@memori/index";
+import {
   ranking,
   type SearchRequest as RetrievalSearchRequest,
 } from "@memori/retrieval";
@@ -602,6 +609,110 @@ export class Authority {
     };
   }
 
+  private ftsProjectionInput(
+    state: Pick<Snapshot, "manifest" | "records" | "tombstones">,
+  ): FtsProjectionInput {
+    return {
+      root: this.root,
+      vaultId: state.manifest.vaultId,
+      indexRevision: state.manifest.indexRevision,
+      records: state.records,
+      tombstones: state.tombstones,
+    };
+  }
+
+  /**
+   * Deletion must update the derived index without snapshot()'s quarantine
+   * side effect. This reader is therefore all-or-nothing and never repairs or
+   * rewrites canonical authority when a projection cannot be built.
+   */
+  private async strictIndexProjectionState(): Promise<
+    Pick<Snapshot, "manifest" | "records" | "tombstones">
+  > {
+    try {
+      const manifest = readVault(this.root);
+      if (manifest === null) throw new Error("manifest unavailable");
+      validateVaultManifest(manifest);
+      if (manifest.vaultId !== this.vaultId)
+        throw new Error("manifest binding mismatch");
+
+      const records: MemoryRecordV1[] = [];
+      const tombstones = await this.strictTombstones();
+      const tombstonedMemoryIds = new Set(
+        tombstones
+          .filter((tombstone) => tombstone.kind === "memory")
+          .map((tombstone) => tombstone.targetId),
+      );
+      const directory = vaultPaths(this.root).memories;
+      if (!isUnlinkedDirectory(directory))
+        throw new Error("memory directory unavailable");
+      for (const filename of fs.readdirSync(directory).sort()) {
+        if (!filename.endsWith(".md")) continue;
+        const filenameId = filename.slice(0, -3);
+        if (tombstonedMemoryIds.has(filenameId)) continue;
+        if (records.length >= MAX_FTS_INDEX_RECORDS)
+          throw new Error("record limit exceeded");
+        const record: unknown = JSON.parse(
+          bodyOf(
+            readBoundedRegularUtf8(
+              path.join(directory, filename),
+              MAX_MEMORY_RECORD_BYTES,
+            ),
+          ),
+        );
+        validateMemoryRecord(record);
+        verifyMemoryRecordHash(record);
+        if (
+          record.vaultId !== manifest.vaultId ||
+          filename !== `${record.id}.md`
+        )
+          throw new Error("record binding mismatch");
+        records.push(record);
+      }
+      return {
+        manifest,
+        records,
+        tombstones,
+      };
+    } catch {
+      throw new AuthorityError(
+        "index_unavailable",
+        "lexical index is unavailable",
+      );
+    }
+  }
+
+  private lexicalCandidates(
+    state: Pick<Snapshot, "manifest" | "records" | "tombstones">,
+    allowed: MemoryRecordV1[],
+    query: string,
+  ): MemoryRecordV1[] {
+    try {
+      const candidates = searchFtsCandidateIds(
+        this.ftsProjectionInput(state),
+        allowed,
+        query,
+      );
+      const selected = new Set(candidates.ids);
+      return allowed.filter((record) => selected.has(record.id));
+    } catch (error) {
+      if (error instanceof FtsIndexError && error.code === "stale")
+        throw new AuthorityError(
+          "index_stale",
+          "lexical index snapshot is stale",
+        );
+      if (error instanceof FtsIndexError && error.code === "query")
+        throw new AuthorityError(
+          "invalid_request",
+          "lexical query is malformed or exceeds supported limits",
+        );
+      throw new AuthorityError(
+        "index_unavailable",
+        "lexical index is unavailable",
+      );
+    }
+  }
+
   /**
    * The owner inbox is deliberately all-or-nothing: any malformed proposal
    * entry means no proposal projection is authoritative enough to return.
@@ -1169,7 +1280,10 @@ export class Authority {
       projectId: effectiveProjectId,
       nowIso,
     };
-    const ranked = ranking(allowed, searchReq);
+    const ranked = ranking(
+      this.lexicalCandidates(s, allowed, searchReq.query),
+      searchReq,
+    );
     const requestedMaxItems = "maxItems" in req ? req.maxItems : undefined;
     const effectiveMaxItems =
       caller.role === "owner"
@@ -1255,20 +1369,50 @@ export class Authority {
     return this.withPortableRead(() => this.performSearch(caller, req));
   }
 
+  private async composeFreshAccess(
+    caller: Caller,
+    req: SearchRequest | ContextPreviewRequest,
+    op: "search" | "preview",
+    start: bigint,
+  ) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const snapshot = await this.snapshot();
+      try {
+        return await this.composeAccess(
+          caller,
+          req,
+          op,
+          this.clock(),
+          snapshot,
+          start,
+        );
+      } catch (error) {
+        if (
+          error instanceof AuthorityError &&
+          error.code === "index_stale" &&
+          attempt === 0
+        )
+          continue;
+        if (error instanceof AuthorityError && error.code === "index_stale")
+          throw new AuthorityError(
+            "index_unavailable",
+            "lexical index is unavailable",
+          );
+        throw error;
+      }
+    }
+    throw new AuthorityError(
+      "index_unavailable",
+      "lexical index is unavailable",
+    );
+  }
+
   private async performSearch(
     caller: Caller,
     req: SearchRequest,
   ): Promise<SearchResult> {
     const start = process.hrtime.bigint();
-    const s = await this.snapshot();
-    const shared = await this.composeAccess(
-      caller,
-      req,
-      "search",
-      this.clock(),
-      s,
-      start,
-    );
+    const shared = await this.composeFreshAccess(caller, req, "search", start);
     return { kind: "search", ...shared };
   }
 
@@ -1284,15 +1428,7 @@ export class Authority {
     req: ContextPreviewRequest,
   ): Promise<ContextPreviewResult> {
     const start = process.hrtime.bigint();
-    const s = await this.snapshot();
-    const shared = await this.composeAccess(
-      caller,
-      req,
-      "preview",
-      this.clock(),
-      s,
-      start,
-    );
+    const shared = await this.composeFreshAccess(caller, req, "preview", start);
     return { kind: "preview", ...shared };
   }
 
@@ -1810,7 +1946,6 @@ export class Authority {
         completeTombstones,
       );
       removedCanonical = cleanup.removedCanonical;
-      indexPurged = cleanup.indexPurged;
       cleanupPending = cleanup.cleanupPending;
     } catch {
       cleanupPending = true;
@@ -1830,8 +1965,12 @@ export class Authority {
         JSON.stringify(nextManifest, null, 2),
       );
       this.manifest = nextManifest;
+      const projectionState = await this.strictIndexProjectionState();
+      rebuildFtsIndex(this.ftsProjectionInput(projectionState));
+      indexPurged = true;
     } catch {
       cleanupPending = true;
+      indexPurged = false;
     }
 
     const result: DeleteMemoryResult = {
@@ -2584,18 +2723,33 @@ export class Authority {
     entries: number;
   }> {
     const s = await this.snapshot();
-    const entries = rebuildIndex(this.root, s.tombstones);
+    rebuildIndex(this.root, s.tombstones);
     this.manifest = readVault(this.root) ?? this.manifest;
     this.manifest.indexRevision += 1;
     await this.persistManifest();
+    let ftsEntries: number;
+    try {
+      ftsEntries = rebuildFtsIndex(
+        this.ftsProjectionInput({
+          manifest: this.manifest,
+          records: s.records,
+          tombstones: s.tombstones,
+        }),
+      ).entries;
+    } catch {
+      throw new AuthorityError(
+        "index_unavailable",
+        "lexical index is unavailable",
+      );
+    }
     await eventLog(this.root).append({
       event: "index_rebuild",
       at: this.clock(),
-      entries: entries.length,
+      entries: ftsEntries,
     });
     return {
       indexRevision: this.manifest.indexRevision,
-      entries: entries.length,
+      entries: ftsEntries,
     };
   }
 

@@ -69,8 +69,9 @@
     projection with a no-follow same-directory fsynced atomic write. Current
     portable export/import and strict local backup suppress tombstoned records.
     Isolated restore authenticates the exact plan and publishes complete
-    tombstone history before records; cache, vector, and durable FTS surfaces
-    remain outside this claim.
+    tombstone history before records; the runtime SQLite FTS5 projection is
+    rebuilt from the same authority; cache and vector surfaces remain outside
+    this claim.
 12. **Supply-chain/build ambiguity** — pnpm uses a pinned lockfile with strict peer
     dependencies; esbuild, Prettier, MCP SDK, Playwright, and axe versions are
     exact. The browser binary is provisioned explicitly with
@@ -131,10 +132,23 @@
   non-file entries remain ignored, and P0-1 does not claim a hostile same-user
   filesystem process is contained. Legacy partial-hash records require explicit
   owner repair or migration.
-- The current lexical projection is a disposable JSON projection rather than a
-  crash-safe database. P0-2-C2 makes deletion cleanup resumable, and P0-4C
-  deterministically rebuilds the projection during isolated restore; future
-  durable FTS/vector/cache deletion propagation remains unimplemented.
+- The lexical projection is a real disposable SQLite FTS5 database with private
+  `0600` mode inside a `0700` index directory. Reads bind the root and index
+  directories by descriptor/inode, reject symlinks and non-owner files, verify
+  the rollback-journal header (rejecting persistent-WAL databases without
+  creating `-wal`/`-shm` sidecars), and revalidate the complete strict schema,
+  tokenizer, `user_version`, vault identity, index revision, and projected
+  content before any query. Weakened ordinary tables, alternate tokenizers,
+  plain-table FTS replacements, unexpected triggers, and missing metadata rows
+  are rejected and rebuilt from canonical authority rather than trusted.
+  Publication is compare-and-swap against the captured index-revision baseline:
+  a lost same-revision race may only adopt a byte-identical winner, a
+  concurrent newer revision forces a fixed `stale` failure and reader rebuild,
+  and no stale rebuild can replace the current projection. All SQL is
+  parameter-bound; oversized, malformed-Unicode, or too-many-token queries are
+  deterministic validation failures before SQLite execution and never narrow to
+  a shorter query or match-all scan. Deletion purge and rebuild use the same
+  authority; future vector/cache propagation remains unimplemented.
 - Tombstone, receipt, and event journals have fixed per-row, entry-count, and
   total-file limits and do not yet rotate. Their private POSIX modes are tightened
   during controlled access. In-process mutations and rebuild publication are

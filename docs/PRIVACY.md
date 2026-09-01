@@ -4,7 +4,7 @@
 
 The daemon uses a user-selected local vault. Canonical records, policy, handoffs,
 proposals, audit events/receipts, tombstones, credential files, and a disposable
-lexical projection are stored there. Memory records currently accept arbitrary
+SQLite FTS5 lexical projection are stored there. Memory records currently accept arbitrary
 owner-approved text; a secret-value detector/rejection gate is not implemented.
 Treat all vault content as sensitive. Authentication bearer credentials are stored
 in private token files and must be protected as secrets.
@@ -103,8 +103,12 @@ leaf names, hashes, revisions, counts, and status; no path, credential, identity
 time, or memory content is returned. Restored policies remain inert until the
 owner creates fresh credentials, and the built flow proves source credentials are
 rejected. Backups are plaintext and may contain user-authored secrets; approval is
-an owner attestation, not automatic scanning. Cache, vector, and durable FTS
-propagation are not yet claimed. Record, handoff, deletion, rebuild, backup
+an owner attestation, not automatic scanning. The disposable SQLite FTS5 projection stores
+owner-private indexed memory text under `0600`. Deletion purges it eagerly from
+tombstone authority; other canonical writes invalidate the stored revision and
+the next search rebuilds the projection before reading it. Search query text is
+never logged. Cache and vector propagation are not yet claimed. Record, handoff,
+deletion, rebuild, backup
 publication, and restore serialization is in-process only; multiple daemons are
 not a supported concurrent-writer configuration. Old external backups, physical
 flash erasure, user-managed copies, and deletion from third-party logs are outside

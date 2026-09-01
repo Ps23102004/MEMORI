@@ -70,8 +70,12 @@ shape and byte ceilings and never retry a rejected or malformed read.
 
 ## Data and authorization
 
-- Canonical Markdown records and JSON/JSONL metadata are authoritative. The current
-  lexical index is a disposable in-process projection, not SQLite/FTS5.
+- Canonical Markdown records and JSON/JSONL metadata are authoritative. The
+  lexical index is a disposable real SQLite FTS5 projection
+  (`index/projection.sqlite`) rebuilt from canonical records and authoritative
+  tombstones; it is never the source of truth and is validated against the
+  exact strict schema, FTS5 tokenizer, `user_version`, vault identity, index
+  revision, and full projected content before any read.
 - P0-1 places one strict schema/hash boundary in front of recovered canonical
   records and assistant policies. A record reaches `activeRecords` or the
   rebuildable lexical projection only after bounded no-follow regular-file read,
@@ -214,10 +218,9 @@ explicitly with `pnpm setup:browsers`.
 
 ## Deliberate residual boundaries
 
-- The lexical projection is not yet a durable SQLite/FTS implementation.
 - The complete-record hash intentionally rejects records written under the older
   partial hash contract; no automatic legacy migration exists yet.
-- Complete deletion propagation through cache/vector/durable FTS, a web backup
+- Complete deletion propagation through cache/vector surfaces, a web backup
   and restore workflow, `.mem` archive conformance, Review Inbox decision
   lifecycle, remaining owner product screens, Ollama integration, and packaging
   as a desktop application remain future work. Truthful browser health,

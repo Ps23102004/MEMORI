@@ -543,7 +543,10 @@ describe(
         );
         assert.ok(projectionFailure.tombstoned);
         assert.ok(projectionFailure.removedCanonical);
-        assert.ok(!projectionFailure.indexPurged);
+        assert.ok(
+          projectionFailure.indexPurged,
+          "runtime SQLite projection is purged even when compatibility JSON cleanup fails",
+        );
         assert.ok(projectionFailure.cleanupPending);
         const hiddenAfterProjectionFailure = await projectionAuthority.preview(
           { role: "owner" },
