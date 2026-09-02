@@ -516,6 +516,36 @@ const decisionBody = z
     { message: "editedCandidate is required exactly for edit_and_approve" },
   );
 
+const memorySearchScopeSchema = z
+  .object({
+    kind: z.enum([
+      "global",
+      "workspace",
+      "project",
+      "person",
+      "organization",
+      "topic",
+    ]),
+    id: resourceIdSchema.optional(),
+  })
+  .strict()
+  .refine((value) => (value.kind === "global") === (value.id === undefined), {
+    message: "global scope filters carry no id",
+  });
+
+const memorySearchBody = z
+  .object({
+    query: z.string().min(1).max(8000).optional(),
+    type: typeEnum.optional(),
+    status: statusEnum.optional(),
+    sensitivity: sensitivityEnum.optional(),
+    scope: memorySearchScopeSchema.optional(),
+    tag: z.string().min(1).max(128).optional(),
+    limit: z.number().int().min(1).max(128).optional(),
+    cursor: resourceIdSchema.optional(),
+  })
+  .strict();
+
 const assistantIdSchema = z
   .string()
   .min(1)
@@ -1618,6 +1648,8 @@ function authorityFailure(error: unknown): { status: number; code: string } {
       return { status: 409, code: "proposal_already_decided" };
     case "proposal_target_unavailable":
       return { status: 409, code: "proposal_target_unavailable" };
+    case "memory_unavailable":
+      return { status: 503, code: "memory_unavailable" };
     case "upstream_timeout":
       return { status: 504, code: "upstream_timeout" };
     case "backup_failed":
@@ -1685,6 +1717,8 @@ function ownerRoute(pathname: string): boolean {
     pathname === "/v1/owner/proposals" ||
     ownerProposalDetailId(pathname) !== undefined ||
     ownerProposalDecisionTarget(pathname) !== undefined ||
+    pathname === "/v1/owner/memories" ||
+    ownerMemoryDetailId(pathname) !== undefined ||
     pathname === "/v1/verify" ||
     pathname === "/v1/rebuild" ||
     pathname === "/v1/admin/policy" ||
@@ -1731,6 +1765,22 @@ function ownerProposalDetailId(pathname: string): string | undefined {
   )
     return;
   return proposalId;
+}
+
+/** Exact one-segment owner memory detail route; no wildcard dispatch. */
+function ownerMemoryDetailId(pathname: string): string | undefined {
+  const prefix = "/v1/owner/memories/";
+  if (!pathname.startsWith(prefix)) return;
+  const memoryId = pathname.slice(prefix.length);
+  if (
+    memoryId.length === 0 ||
+    memoryId.includes("/") ||
+    memoryId.includes("%") ||
+    memoryId === "." ||
+    memoryId === ".."
+  )
+    return;
+  return memoryId;
 }
 
 function sendPreflight(res: http.ServerResponse, origin: string): void {
@@ -1814,7 +1864,8 @@ async function handleRequest(
     const requestBodyCap =
       pathname.startsWith("/v1/admin/portable/") ||
       pathname.startsWith("/v1/admin/backup/") ||
-      pathname.startsWith("/v1/admin/restore/")
+      pathname.startsWith("/v1/admin/restore/") ||
+      pathname === "/v1/owner/memories"
         ? Math.min(runtime.maxRequestBodyBytes, 4 * 1024)
         : runtime.maxRequestBodyBytes;
     const read = await readBody(req, requestBodyCap, deadlineAt);
@@ -1928,6 +1979,28 @@ async function handleRequest(
       });
       return send(res, 200, out, responseConfig);
     }
+    if (pathname === "/v1/owner/memories" && method === "POST") {
+      const parsed = memorySearchBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "invalid_request", responseConfig);
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerMemoryLibraryList(caller, parsed.data),
+        responseConfig,
+      );
+    }
+    const memoryDetailId = ownerMemoryDetailId(pathname);
+    if (memoryDetailId !== undefined && method === "GET")
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerMemoryLibraryDetail(
+          caller,
+          memoryDetailId,
+        ),
+        responseConfig,
+      );
     if (pathname === "/v1/verify" && method === "POST") {
       if (!emptyBody.safeParse(body).success)
         return fail(res, 400, "invalid_request", responseConfig);

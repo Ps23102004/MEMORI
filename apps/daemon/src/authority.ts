@@ -15,6 +15,10 @@ import type {
   OwnerProposalListResult,
   OwnerProposalMemorySummary,
   OwnerProposalSummary,
+  OwnerMemorySearchRequest,
+  OwnerMemoryListResult,
+  OwnerMemoryDetailResult,
+  OwnerMemorySummary,
   AccessReceiptV1,
   VaultManifest,
   MemoryType,
@@ -152,6 +156,47 @@ export const MAX_OWNER_PROPOSAL_LIST_ITEMS = 128;
 export const MAX_OWNER_PROPOSAL_RELATED_MEMORIES = 64;
 /** Merge decisions link at most this many persisted duplicate candidates. */
 export const MAX_PROPOSAL_MERGE_DUPLICATES = 16;
+/** Strict owner memory library projection ceilings. */
+export const MAX_OWNER_MEMORY_LIST_ITEMS = 128;
+export const MAX_OWNER_MEMORY_LIST_TAG_ITEMS = 8;
+export const DEFAULT_OWNER_MEMORY_LIST_LIMIT = 50;
+const OWNER_MEMORY_QUERY_BYTES = 8_000;
+const OWNER_MEMORY_TYPE_FILTERS: ReadonlySet<string> = new Set([
+  "identity",
+  "preference",
+  "boundary",
+  "project",
+  "decision",
+  "procedure",
+  "commitment",
+  "relationship",
+  "correction",
+  "temporary",
+  "handoff",
+  "reference",
+]);
+const OWNER_MEMORY_STATUS_FILTERS: ReadonlySet<string> = new Set([
+  "proposed",
+  "active",
+  "disputed",
+  "superseded",
+  "expired",
+  "deleted",
+]);
+const OWNER_MEMORY_SENSITIVITY_FILTERS: ReadonlySet<string> = new Set([
+  "normal",
+  "personal",
+  "private",
+  "highly_sensitive",
+]);
+const OWNER_MEMORY_SCOPE_KIND_FILTERS: ReadonlySet<string> = new Set([
+  "global",
+  "workspace",
+  "project",
+  "person",
+  "organization",
+  "topic",
+]);
 
 function boundedDecisionNote(value: string): string | null {
   if (
@@ -208,6 +253,141 @@ function hasUnpairedSurrogate(value: string): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Owner memory library requests are revalidated here even though the HTTP
+ * layer parses them strictly: Authority methods must stay safe for direct
+ * callers, and requests never carry identity or authority time.
+ */
+function validatedOwnerMemorySearchRequest(
+  req: OwnerMemorySearchRequest,
+): OwnerMemorySearchRequest {
+  if (typeof req !== "object" || req === null)
+    throw new AuthorityError(
+      "invalid_request",
+      "memory search request is invalid",
+    );
+  if (
+    req.query !== undefined &&
+    (typeof req.query !== "string" ||
+      req.query.length === 0 ||
+      req.query.includes("\0") ||
+      hasUnpairedSurrogate(req.query) ||
+      Buffer.byteLength(req.query, "utf8") > OWNER_MEMORY_QUERY_BYTES)
+  )
+    throw new AuthorityError(
+      "invalid_request",
+      "memory search request is invalid",
+    );
+  if (req.type !== undefined && !OWNER_MEMORY_TYPE_FILTERS.has(req.type))
+    throw new AuthorityError(
+      "invalid_request",
+      "memory search request is invalid",
+    );
+  if (req.status !== undefined && !OWNER_MEMORY_STATUS_FILTERS.has(req.status))
+    throw new AuthorityError(
+      "invalid_request",
+      "memory search request is invalid",
+    );
+  if (
+    req.sensitivity !== undefined &&
+    !OWNER_MEMORY_SENSITIVITY_FILTERS.has(req.sensitivity)
+  )
+    throw new AuthorityError(
+      "invalid_request",
+      "memory search request is invalid",
+    );
+  if (req.scope !== undefined) {
+    const scope = req.scope;
+    if (
+      typeof scope !== "object" ||
+      scope === null ||
+      typeof scope.kind !== "string" ||
+      !OWNER_MEMORY_SCOPE_KIND_FILTERS.has(scope.kind) ||
+      (scope.kind === "global") !== (scope.id === undefined) ||
+      (scope.id !== undefined && !isSafeMemoryId(scope.id))
+    )
+      throw new AuthorityError(
+        "invalid_request",
+        "memory search request is invalid",
+      );
+  }
+  if (
+    req.tag !== undefined &&
+    (typeof req.tag !== "string" ||
+      req.tag.length === 0 ||
+      req.tag.length > 128 ||
+      req.tag.includes("\0") ||
+      hasUnpairedSurrogate(req.tag))
+  )
+    throw new AuthorityError(
+      "invalid_request",
+      "memory search request is invalid",
+    );
+  if (
+    req.limit !== undefined &&
+    (!Number.isSafeInteger(req.limit) ||
+      req.limit < 1 ||
+      req.limit > MAX_OWNER_MEMORY_LIST_ITEMS)
+  )
+    throw new AuthorityError(
+      "invalid_request",
+      "memory search request is invalid",
+    );
+  if (req.cursor !== undefined && !isSafeMemoryId(req.cursor))
+    throw new AuthorityError(
+      "invalid_request",
+      "memory search request is invalid",
+    );
+  return req;
+}
+
+function ownerMemoryMatches(
+  record: MemoryRecordV1,
+  request: OwnerMemorySearchRequest,
+): boolean {
+  if (request.type !== undefined && record.type !== request.type) return false;
+  if (request.status !== undefined && record.status !== request.status)
+    return false;
+  if (
+    request.sensitivity !== undefined &&
+    record.sensitivity !== request.sensitivity
+  )
+    return false;
+  if (request.scope !== undefined) {
+    if (record.scope.kind !== request.scope.kind) return false;
+    if (request.scope.kind !== "global" && record.scope.id !== request.scope.id)
+      return false;
+  }
+  if (request.tag !== undefined && !record.tags.includes(request.tag))
+    return false;
+  return true;
+}
+
+/** Content-free owner library row; tags are bounded with an explicit flag. */
+function ownerMemorySummaryProjection(
+  record: MemoryRecordV1,
+): OwnerMemorySummary {
+  return {
+    id: record.id,
+    title: record.title,
+    type: record.type,
+    status: record.status,
+    scope: {
+      kind: record.scope.kind,
+      ...(record.scope.kind === "global"
+        ? {}
+        : { id: (record.scope as { id: string }).id }),
+    },
+    sensitivity: record.sensitivity,
+    verification: record.verification,
+    tags: record.tags.slice(0, MAX_OWNER_MEMORY_LIST_TAG_ITEMS),
+    tagsTruncated: record.tags.length > MAX_OWNER_MEMORY_LIST_TAG_ITEMS,
+    version: record.version,
+    updatedAt: record.updatedAt,
+    contentIncluded: false,
+  };
 }
 
 function handoffReferencesTombstone(
@@ -1829,6 +2009,140 @@ export class Authority {
         contentIncluded: true,
       };
     });
+  }
+
+  // ---- owner-only memory library reads ------------------------------------
+
+  /**
+   * Strict all-or-nothing owner list/search projection. A present query uses
+   * the authoritative disposable FTS projection; tombstoned records are absent
+   * from both the plain list and the lexical candidate set. The list is
+   * content-free: canonical text and provenance are detail-only.
+   */
+  async ownerMemoryLibraryList(
+    caller: Caller,
+    req: OwnerMemorySearchRequest = {},
+  ): Promise<OwnerMemoryListResult> {
+    this.assertOwner(caller);
+    const request = validatedOwnerMemorySearchRequest(req);
+    return this.withPortableRead(async () => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const state = await this.strictIndexProjectionState();
+        try {
+          let candidates = state.records.filter((record) =>
+            ownerMemoryMatches(record, request),
+          );
+          if (request.query !== undefined)
+            candidates = this.lexicalCandidates(
+              state,
+              candidates,
+              request.query,
+            );
+          candidates.sort((left, right) =>
+            left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+          );
+          const total = candidates.length;
+          const start =
+            request.cursor === undefined
+              ? 0
+              : candidates.findIndex(
+                  (record) => record.id > (request.cursor as string),
+                );
+          const pageStart = start === -1 ? candidates.length : start;
+          const limit = request.limit ?? DEFAULT_OWNER_MEMORY_LIST_LIMIT;
+          const page = candidates.slice(
+            pageStart,
+            pageStart + Math.min(limit, MAX_OWNER_MEMORY_LIST_ITEMS),
+          );
+          const truncated = pageStart + page.length < total;
+          return {
+            kind: "owner_memory_list",
+            schema: "memori-owner-memories/1",
+            vaultId: this.vaultId,
+            vaultRevision: this.vaultRevision,
+            total,
+            truncated,
+            ...(truncated ? { nextCursor: page[page.length - 1]!.id } : {}),
+            contentIncluded: false,
+            memories: page.map(ownerMemorySummaryProjection),
+          };
+        } catch (error) {
+          if (
+            error instanceof AuthorityError &&
+            error.code === "index_stale" &&
+            attempt === 0
+          )
+            continue;
+          throw error;
+        }
+      }
+      throw new AuthorityError(
+        "index_unavailable",
+        "lexical index is unavailable",
+      );
+    });
+  }
+
+  /** Exact owner detail projection for one explicitly requested memory. */
+  async ownerMemoryLibraryDetail(
+    caller: Caller,
+    memoryId: string,
+  ): Promise<OwnerMemoryDetailResult> {
+    this.assertOwner(caller);
+    if (!isSafeMemoryId(memoryId))
+      throw new AuthorityError(
+        "invalid_request",
+        "memory identifier is invalid",
+      );
+    return this.withPortableRead(async () => {
+      const tombstoned = new Set(
+        (await this.strictTombstones())
+          .filter((tombstone) => tombstone.kind === "memory")
+          .map((tombstone) => tombstone.targetId),
+      );
+      if (tombstoned.has(memoryId))
+        throw new AuthorityError("not_found", "memory is unavailable");
+      return {
+        kind: "owner_memory_detail",
+        schema: "memori-owner-memory-detail/1",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        memory: this.strictMemoryRecord(memoryId),
+        contentIncluded: true,
+      };
+    });
+  }
+
+  /**
+   * Strict, quarantine-free read of one canonical record leaf. Owner reads
+   * never repair or rewrite canonical authority; a corrupt leaf closes the
+   * read instead of being quarantined.
+   */
+  private strictMemoryRecord(memoryId: string): MemoryRecordV1 {
+    const target = path.join(vaultPaths(this.root).memories, `${memoryId}.md`);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(target);
+    } catch {
+      throw new AuthorityError("not_found", "memory is unavailable");
+    }
+    if (!stat.isFile() || stat.isSymbolicLink())
+      throw new AuthorityError("not_found", "memory is unavailable");
+    try {
+      const recovered: unknown = JSON.parse(
+        bodyOf(readBoundedRegularUtf8(target, MAX_MEMORY_RECORD_BYTES)),
+      );
+      validateMemoryRecord(recovered);
+      verifyMemoryRecordHash(recovered);
+      if (recovered.id !== memoryId || recovered.vaultId !== this.vaultId)
+        throw new SchemaError("id", "record binding mismatch");
+      return recovered;
+    } catch {
+      throw new AuthorityError(
+        "memory_unavailable",
+        "the canonical record could not be verified",
+      );
+    }
   }
 
   // ---- owner-only proposal decision lifecycle ----------------------------

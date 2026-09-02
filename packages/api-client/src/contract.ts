@@ -21,6 +21,9 @@ import type {
   OwnerProposalDecisionResult,
   OwnerProposalDetailResult,
   OwnerProposalListResult,
+  OwnerMemorySearchRequest,
+  OwnerMemoryListResult,
+  OwnerMemoryDetailResult,
   ProposalResult,
   ProposeRequest,
   PortableCommitRequest,
@@ -39,6 +42,10 @@ export type {
   AccessReceiptSummary,
   AccessResult,
   BackupFileRequest,
+  OwnerMemorySearchRequest,
+  OwnerMemoryListResult,
+  OwnerMemoryDetailResult,
+  OwnerMemorySummary,
   BackupPublicationResult,
   BackupStatusResult,
   ContextPreviewRequest,
@@ -209,6 +216,14 @@ export interface DaemonClient {
     input: PortableStatusRequest,
     options?: RequestOptions,
   ): Promise<PortableOutcomeStatus>;
+  ownerMemoryLibraryList(
+    request?: OwnerMemorySearchRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryListResult>;
+  ownerMemoryLibraryDetail(
+    memoryId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryDetailResult>;
 }
 
 /**

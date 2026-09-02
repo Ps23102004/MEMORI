@@ -2,8 +2,12 @@ import * as fs from "node:fs";
 import { TextDecoder } from "node:util";
 import {
   validateMemoryProposal,
+  validateMemoryRecord,
+  verifyMemoryRecordHash,
+  MAX_MEMORY_RECORD_BYTES,
   type AccessReceiptV1,
   type MemoryProposalV1,
+  type MemoryRecordV1,
 } from "@memori/schema";
 import {
   type BackupFileRequest,
@@ -30,6 +34,10 @@ import {
   type OwnerProposalDecisionResult,
   type OwnerProposalDetailResult,
   type OwnerProposalListResult,
+  type OwnerMemorySearchRequest,
+  type OwnerMemoryListResult,
+  type OwnerMemoryDetailResult,
+  type OwnerMemorySummary,
   type ProposalResult,
   type ProposeRequest,
   type PortableActionSummary,
@@ -55,6 +63,9 @@ export const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 export const OWNER_PROPOSAL_LIST_RESPONSE_BYTES = 512 * 1024;
 export const OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES = 512 * 1024;
 export const OWNER_PROPOSAL_DECISION_RESPONSE_BYTES = 64 * 1024;
+export const OWNER_MEMORY_LIST_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_MEMORY_DETAIL_RESPONSE_BYTES =
+  MAX_MEMORY_RECORD_BYTES + 4 * 1024;
 
 /** Credential files are deliberately tiny; this bounds reads during races. */
 export const MAX_TOKEN_FILE_BYTES = 8 * 1024;
@@ -875,6 +886,349 @@ function ownerProposalDecision(
   )
     fail("invalid_response", "daemon response is invalid");
   return result;
+}
+
+const OWNER_MEMORY_TYPES: ReadonlySet<string> = new Set([
+  "identity",
+  "preference",
+  "boundary",
+  "project",
+  "decision",
+  "procedure",
+  "commitment",
+  "relationship",
+  "correction",
+  "temporary",
+  "handoff",
+  "reference",
+]);
+const OWNER_MEMORY_STATUSES: ReadonlySet<string> = new Set([
+  "proposed",
+  "active",
+  "disputed",
+  "superseded",
+  "expired",
+  "deleted",
+]);
+const OWNER_MEMORY_SENSITIVITIES: ReadonlySet<string> = new Set([
+  "normal",
+  "personal",
+  "private",
+  "highly_sensitive",
+]);
+const OWNER_MEMORY_VERIFICATIONS: ReadonlySet<string> = new Set([
+  "user_confirmed",
+  "assistant_proposed",
+  "imported",
+  "inferred",
+]);
+const OWNER_MEMORY_SCOPE_KINDS: ReadonlySet<string> = new Set([
+  "global",
+  "workspace",
+  "project",
+  "person",
+  "organization",
+  "topic",
+]);
+/** Mirrors the daemon's bounded content-free list projection tag sample. */
+const OWNER_MEMORY_LIST_TAG_ITEMS = 8;
+const OWNER_MEMORY_QUERY_BYTES = 8_000;
+
+function ownerMemorySummary(value: unknown): OwnerMemorySummary {
+  const row = exactRecord(value, [
+    "id",
+    "title",
+    "type",
+    "status",
+    "scope",
+    "sensitivity",
+    "verification",
+    "tags",
+    "tagsTruncated",
+    "version",
+    "updatedAt",
+    "contentIncluded",
+  ]);
+  if (
+    typeof row.type !== "string" ||
+    typeof row.status !== "string" ||
+    typeof row.sensitivity !== "string" ||
+    typeof row.verification !== "string" ||
+    !OWNER_MEMORY_TYPES.has(row.type) ||
+    !OWNER_MEMORY_STATUSES.has(row.status) ||
+    !OWNER_MEMORY_SENSITIVITIES.has(row.sensitivity) ||
+    !OWNER_MEMORY_VERIFICATIONS.has(row.verification) ||
+    row.contentIncluded !== false ||
+    typeof row.tagsTruncated !== "boolean" ||
+    !Array.isArray(row.tags) ||
+    row.tags.length > OWNER_MEMORY_LIST_TAG_ITEMS
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const tags = row.tags.map((tag) => responseBoundedUtf8(tag, 128));
+  if (new Set(tags).size !== tags.length)
+    fail("invalid_response", "daemon response is invalid");
+  const version = responseInteger(row.version, 2_147_483_647);
+  if (version < 1) fail("invalid_response", "daemon response is invalid");
+  return {
+    id: responseOwnerId(row.id),
+    title: responseBoundedUtf8(row.title, 512),
+    type: row.type as OwnerMemorySummary["type"],
+    status: row.status as OwnerMemorySummary["status"],
+    scope: responseOwnerScope(row.scope),
+    sensitivity: row.sensitivity as OwnerMemorySummary["sensitivity"],
+    verification: row.verification as OwnerMemorySummary["verification"],
+    tags,
+    tagsTruncated: row.tagsTruncated,
+    version,
+    updatedAt: responseCanonicalIso(row.updatedAt),
+    contentIncluded: false,
+  };
+}
+
+function ownerMemoryVaultRevision(value: unknown): string {
+  const revision = responseBoundedUtf8(value, 10);
+  if (
+    !/^(?:0|[1-9]\d{0,9})$/.test(revision) ||
+    Number(revision) > 2_147_483_647
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return revision;
+}
+
+function ownerMemoryList(
+  requested: { limit: number; cursor?: string },
+  value: unknown,
+): OwnerMemoryListResult {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "total",
+      "truncated",
+      "contentIncluded",
+      "memories",
+    ],
+    ["nextCursor"],
+  );
+  if (
+    row.kind !== "owner_memory_list" ||
+    row.schema !== "memori-owner-memories/1" ||
+    row.contentIncluded !== false ||
+    typeof row.truncated !== "boolean" ||
+    !Array.isArray(row.memories) ||
+    row.memories.length > 128
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const total = responseInteger(row.total, 10_000);
+  const memories = row.memories.map(ownerMemorySummary);
+  for (let index = 1; index < memories.length; index++) {
+    const previous = memories[index - 1]!.id;
+    const current = memories[index]!.id;
+    if (!(previous < current))
+      fail("invalid_response", "daemon response is invalid");
+  }
+  if (new Set(memories.map((memory) => memory.id)).size !== memories.length)
+    fail("invalid_response", "daemon response is invalid");
+  const hasNextCursor = Object.hasOwn(row, "nextCursor");
+  if (hasNextCursor !== row.truncated)
+    fail("invalid_response", "daemon response is invalid");
+  if (hasNextCursor) {
+    const nextCursor = responseOwnerId(row.nextCursor);
+    const last = memories[memories.length - 1];
+    if (last === undefined || nextCursor !== last.id)
+      fail("invalid_response", "daemon response is invalid");
+  }
+  if (memories.length > Math.min(requested.limit, 128))
+    fail("invalid_response", "daemon response is invalid");
+  if (requested.cursor === undefined) {
+    if (
+      memories.length !== Math.min(total, requested.limit) ||
+      row.truncated !== total > memories.length
+    )
+      fail("invalid_response", "daemon response is invalid");
+  }
+  const result: OwnerMemoryListResult = {
+    kind: "owner_memory_list",
+    schema: "memori-owner-memories/1",
+    vaultId: responseOwnerId(row.vaultId),
+    vaultRevision: ownerMemoryVaultRevision(row.vaultRevision),
+    total,
+    truncated: row.truncated,
+    ...(hasNextCursor ? { nextCursor: responseOwnerId(row.nextCursor) } : {}),
+    contentIncluded: false,
+    memories,
+  };
+  if (
+    Buffer.byteLength(JSON.stringify(result), "utf8") >
+    OWNER_MEMORY_LIST_RESPONSE_BYTES
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return result;
+}
+
+function ownerMemoryDetailRecord(value: unknown): MemoryRecordV1 {
+  try {
+    validateMemoryRecord(value);
+    verifyMemoryRecordHash(value);
+  } catch {
+    return fail("invalid_response", "daemon response is invalid");
+  }
+  return value;
+}
+
+function ownerMemoryDetail(
+  memoryId: string,
+  value: unknown,
+): OwnerMemoryDetailResult {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "memory",
+    "contentIncluded",
+  ]);
+  if (
+    row.kind !== "owner_memory_detail" ||
+    row.schema !== "memori-owner-memory-detail/1" ||
+    row.contentIncluded !== true
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const vaultId = responseOwnerId(row.vaultId);
+  const memory = ownerMemoryDetailRecord(row.memory);
+  if (memory.id !== memoryId || memory.vaultId !== vaultId)
+    fail("invalid_response", "daemon response is invalid");
+  const result: OwnerMemoryDetailResult = {
+    kind: "owner_memory_detail",
+    schema: "memori-owner-memory-detail/1",
+    vaultId,
+    vaultRevision: ownerMemoryVaultRevision(row.vaultRevision),
+    memory,
+    contentIncluded: true,
+  };
+  if (
+    Buffer.byteLength(JSON.stringify(result), "utf8") >
+    OWNER_MEMORY_DETAIL_RESPONSE_BYTES
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return result;
+}
+
+function ownerMemoryIdForRequest(value: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 128 ||
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(value)
+  )
+    return fail("invalid_client_options", "memory identifier is invalid");
+  const lower = value.toLowerCase();
+  if (
+    PORTABLE_RESERVED_IDS.has(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower) ||
+    lower.startsWith("tmp") ||
+    lower.startsWith("temp") ||
+    lower.endsWith("tmp") ||
+    lower.endsWith("temp")
+  )
+    return fail("invalid_client_options", "memory identifier is invalid");
+  return value;
+}
+
+/** Validates the bounded search request locally and pins one explicit limit. */
+function ownerMemorySearchWireRequest(
+  request: OwnerMemorySearchRequest | undefined,
+): {
+  body: Record<string, unknown>;
+  limit: number;
+  cursor: string | undefined;
+} {
+  const allowed = new Set([
+    "query",
+    "type",
+    "status",
+    "sensitivity",
+    "scope",
+    "tag",
+    "limit",
+    "cursor",
+  ]);
+  if (
+    request !== undefined &&
+    (typeof request !== "object" ||
+      Array.isArray(request) ||
+      Object.keys(request).some((key) => !allowed.has(key)))
+  )
+    return fail("invalid_client_options", "memory search request is invalid");
+  const req = request ?? {};
+  if (
+    req.query !== undefined &&
+    (typeof req.query !== "string" ||
+      req.query.length === 0 ||
+      req.query.length > OWNER_MEMORY_QUERY_BYTES ||
+      req.query.includes("\0") ||
+      hasUnpairedSurrogate(req.query))
+  )
+    return fail("invalid_client_options", "memory search request is invalid");
+  if (req.type !== undefined && !OWNER_MEMORY_TYPES.has(req.type))
+    return fail("invalid_client_options", "memory search request is invalid");
+  if (req.status !== undefined && !OWNER_MEMORY_STATUSES.has(req.status))
+    return fail("invalid_client_options", "memory search request is invalid");
+  if (
+    req.sensitivity !== undefined &&
+    !OWNER_MEMORY_SENSITIVITIES.has(req.sensitivity)
+  )
+    return fail("invalid_client_options", "memory search request is invalid");
+  if (req.scope !== undefined) {
+    const scope = req.scope as { kind?: unknown; id?: unknown };
+    if (
+      typeof scope !== "object" ||
+      scope === null ||
+      Array.isArray(scope) ||
+      Object.keys(scope).some((key) => key !== "kind" && key !== "id") ||
+      typeof scope.kind !== "string" ||
+      !OWNER_MEMORY_SCOPE_KINDS.has(scope.kind) ||
+      (scope.kind === "global") !== (scope.id === undefined) ||
+      (scope.id !== undefined && typeof scope.id !== "string")
+    )
+      return fail("invalid_client_options", "memory search request is invalid");
+    if (scope.id !== undefined) ownerMemoryIdForRequest(scope.id as string);
+  }
+  if (
+    req.tag !== undefined &&
+    (typeof req.tag !== "string" ||
+      req.tag.length === 0 ||
+      req.tag.length > 128 ||
+      req.tag.includes("\0") ||
+      hasUnpairedSurrogate(req.tag))
+  )
+    return fail("invalid_client_options", "memory search request is invalid");
+  const limit =
+    req.limit === undefined
+      ? 50
+      : Number.isSafeInteger(req.limit) && req.limit >= 1 && req.limit <= 128
+        ? req.limit
+        : fail("invalid_client_options", "memory search request is invalid");
+  if (req.cursor !== undefined) ownerMemoryIdForRequest(req.cursor);
+  return {
+    body: {
+      ...(req.query === undefined ? {} : { query: req.query }),
+      ...(req.type === undefined ? {} : { type: req.type }),
+      ...(req.status === undefined ? {} : { status: req.status }),
+      ...(req.sensitivity === undefined
+        ? {}
+        : { sensitivity: req.sensitivity }),
+      ...(req.scope === undefined ? {} : { scope: req.scope }),
+      ...(req.tag === undefined ? {} : { tag: req.tag }),
+      ...(req.cursor === undefined ? {} : { cursor: req.cursor }),
+      limit,
+    },
+    limit,
+    cursor: req.cursor,
+  };
 }
 
 function ownerProposalIdForRequest(value: string): string {
@@ -1772,6 +2126,46 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
       Math.min(this.maxResponseBytes, OWNER_PROPOSAL_DECISION_RESPONSE_BYTES),
     );
     return ownerProposalDecision(id, payload);
+  }
+
+  async ownerMemoryLibraryList(
+    request?: OwnerMemorySearchRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryListResult> {
+    const wire = ownerMemorySearchWireRequest(request);
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/owner/memories",
+      wire.body,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_MEMORY_LIST_RESPONSE_BYTES),
+    );
+    return ownerMemoryList(
+      {
+        limit: wire.limit,
+        ...(wire.cursor === undefined ? {} : { cursor: wire.cursor }),
+      },
+      payload,
+    );
+  }
+
+  async ownerMemoryLibraryDetail(
+    memoryId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryDetailResult> {
+    const id = ownerMemoryIdForRequest(memoryId);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/memories/${encodeURIComponent(id)}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_MEMORY_DETAIL_RESPONSE_BYTES),
+    );
+    return ownerMemoryDetail(id, payload);
   }
 
   ownerCreateAssistantProfile(

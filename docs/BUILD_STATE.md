@@ -72,6 +72,11 @@ proposal operations, one exact owner HTTP route with browser CSRF, strict Node
 and browser clients, and Review Inbox decision controls with two-step
 confirmation, hostile-text-inert editing, outcome-unknown refusal to retry, and
 full purge on lock.
+`P0-CRUD-F1A` then added the first owner Memory Library read slice: canonical
+owner-memory wire DTOs, owner-only list/FTS-search/detail Authority reads and
+HTTP routes, and strict Node API-client support with focused unit and
+integration/security tests. It adds no owner memory mutation, Quick Capture,
+browser memory client, Memory Library UI, CLI command, or MCP tool.
 
 ## Current revision and working tree
 
@@ -91,13 +96,109 @@ full purge on lock.
 - P0-WEB-F2B checkpoint base: `38738f0`
 - P0-RETRIEVAL checkpoint: `6480f6a`
 - Clean-verification correction checkpoint: `0884b17`
-- P0-WEB-F3 decision-lifecycle checkpoint: this commit
+- P0-WEB-F3 decision-lifecycle checkpoint: `43a1874`
+- P0-CRUD-F1A owner memory read checkpoint: this commit
 - This document now records the independently verified P0-RETRIEVAL state, the
-  clean-worktree verification of `6480f6a`, and this correction checkpoint's
-  gates; earlier sections retain their historical review evidence.
+  clean-worktree verification of `6480f6a`, the correction checkpoint's gates,
+  and the P0-CRUD-F1A owner memory read slice; earlier sections retain their
+  historical review evidence.
   Generated `dist` artifacts and the `quarantine/` directory remain ignored.
 
-## P0-WEB-F3 proposal decision lifecycle (current)
+## P0-CRUD-F1A owner memory library reads (current)
+
+### Scope shipped
+
+- Canonical owner-only wire DTOs in `@memori/schema`:
+  `OwnerMemorySearchRequest` (query, type, status, sensitivity, scope, tag,
+  limit, cursor; never identity, credentials, or authority time), the
+  content-free `OwnerMemorySummary` row (bounded title, type, status, scope,
+  sensitivity, verification, an 8-tag bounded sample with `tagsTruncated`,
+  version, updated timestamp, `contentIncluded: false`), `OwnerMemoryListResult`
+  (`memori-owner-memories/1`, vault id/revision, truthful `total`, `truncated`,
+  deterministic `nextCursor`), and `OwnerMemoryDetailResult`
+  (`memori-owner-memory-detail/1` carrying the complete validated canonical
+  record after explicit selection). No duplicate DTO exists in the daemon,
+  client, or tests.
+- Authority `ownerMemoryLibraryList` is owner-only, quarantine-free, and
+  all-or-nothing through `strictIndexProjectionState`; a present query resolves
+  through the authoritative disposable SQLite FTS5 projection (lazy rebuild and
+  one stale resnapshot, exactly like assistant search), tombstoned records are
+  absent from both the plain list and the lexical candidate set, rows sort by
+  ascending id, and pagination is cursor-based with limit 1..128 (default 50).
+  `ownerMemoryLibraryDetail` validates the identifier against the shared safe-id
+  contract, refuses tombstoned ids with a sanitized not-found, and returns the
+  strict hash-verified canonical record; a corrupt leaf closes the detail as
+  `memory_unavailable` without quarantining or repairing.
+- HTTP: `POST /v1/owner/memories` (strict zod body, unknown fields rejected,
+  4-KiB request cap, browser-origin CSRF through the existing single-use
+  ceremony, owner authority before any existence or body disclosure) and
+  `GET /v1/owner/memories/:id` (exact one-segment safe-id route; traversal and
+  encoded separators never dispatch). Neither route shadows later owner routes;
+  unknown methods fall through to the shared 404 fallback.
+- Strict Node client: `ownerMemoryLibraryList(request?, options?)` validates the
+  bounded request locally, pins one explicit limit, never retries, preserves
+  timeout/AbortSignal, and parses through exact-key envelope validation
+  (content-free rows, ascending unique ids, first-page total/truncation
+  invariants, `nextCursor` consistency, 512-KiB cap). `ownerMemoryLibraryDetail`
+  validates the id locally, encodes the path segment, verifies the returned id
+  matches the request, revalidates the canonical record through
+  `validateMemoryRecord` plus `verifyMemoryRecordHash`, and caps the detail at
+  the record ceiling. No broad casts; malformed responses fail closed.
+- Focused tests: `tests/owner-memory-read.test.ts` adds 24 unique specs (13
+  unit client-parser/browser-surface cases, 11 integration/security cases over
+  a disposable daemon) covering empty and populated lists, unknown-field,
+  canonicalText-in-row, oversized title/tag/list, malformed id/cursor/date/
+  enum, truthful pagination, detail id mismatch, tampered records, unsafe ids,
+  assistant/anonymous/invalid authentication ordering, CSRF ceremony and replay,
+  invalid and oversized request bodies, malformed JSON, hostile FTS queries,
+  tombstone absence across list/search/detail, corrupted-leaf closure without
+  leakage, and clean port release.
+
+### Command evidence (this checkpoint)
+
+- `pnpm typecheck` — PASS. `pnpm lint` — PASS. `pnpm format:check` — PASS,
+  156 maintained files. `git diff --check` — PASS.
+- `pnpm test` — PASS, 386/386 (unit 158/158, integration 248/248, security
+  298/298, a11y 25/25) across 27 discovered `*.test.ts` files.
+- `pnpm verify` — PASS end to end including the built smoke and the maintained
+  five-viewport Review Inbox gate (`viewports=5 axeSeriousCritical=0 axeAll=0
+reviewRoutes=23`).
+- Two consecutive production builds emitted this identical sorted manifest:
+  - `apps/cli/dist/index.js` — 107,766 bytes —
+    `dcaf2d85952ca37cabe37925845ddb71224de1210d6f5024d4387938bff25835`
+  - `apps/daemon/dist/handoff-loader-worker.js` — 19,548 bytes —
+    `0bec80b0aaaaa291f989e7e3c374dbddcb7ea6c0f49ebe1fc7683ebe002f4bad`
+  - `apps/daemon/dist/index.js` — 1,331,532 bytes —
+    `a867e18de11b80a1c977a086dec5c21945b05d3d47cfd5d2a6ffaf105904af72`
+  - `apps/daemon/dist/proposal-loader-worker.js` — 17,774 bytes —
+    `bc3ac82e6fd3ad7b18136602046bd57dc763eee5d4440cfd29f4a991da7ef3a7`
+  - `apps/daemon/dist/related-record-loader-worker.js` — 22,478 bytes —
+    `aaf69a3d2999276ded394f5ebe6dbe888e433ea86807b347c5b9dcc7cac7079f`
+  - `apps/daemon/dist/server.js` — 1,330,481 bytes —
+    `57699c10d2b908b05ea55ae0f6fc91a40ace927b7bea49810d92f7a70d7e4d08`
+  - `apps/mcp/dist/index.js` — 1,347,746 bytes —
+    `f9c8ecfff87ae00914196fd8911535cbca569436b59b007d9398661d7d89b607`
+  - `apps/web/dist/assets/index.css` — 27,388 bytes —
+    `0d83bd50a29d4704de553d45ec4af8a06301b642efecb3a29d5e89039456bdb3`
+  - `apps/web/dist/assets/index.js` — 104,870 bytes —
+    `127180bb5e981be26e974b8d7538ca4489e757e567b287fadd2c497126aecc07`
+  - `apps/web/dist/index.html` — 15,671 bytes —
+    `76fc3b085367b4d478a22c48f21c3e837d657c22b342455095543e1ba8bcc615`
+
+### Remaining truthful gaps
+
+- No owner memory create/edit/delete/supersede/expire/correct routes, no
+  version history read or mutation, no Quick Capture, no Memory Library UI, no
+  browser-owner memory client, no CLI command, and no MCP tool exist yet;
+  those are the next slice (`P0-CRUD-F1B` and later).
+- An FTS query can never match `status: "deleted"` records because the lexical
+  projection deliberately excludes them; a plain list still shows every
+  non-tombstoned record. Filtering by `status: "deleted"` plus a query
+  therefore returns an empty candidate set.
+- `docs/benchmark-results.json` still carries the unstaged regenerated local
+  benchmark output; the artifact-policy correction remains open P0 work.
+
+## P0-WEB-F3 proposal decision lifecycle (historical)
 
 ### Scope shipped
 
@@ -921,9 +1022,9 @@ and it does not inspect or claim unrelated workspace files.
 
 ## Exact next implementation action
 
-With `P0-WEB-F3` complete, implement the next earliest owner product slice:
-`P0-CRUD-F1`, owner memory CRUD and Quick Capture — bounded owner-facing
-record creation/inspection/edit/delete screens over the existing strict
-owner-only routes, with the same CSRF, purge-on-lock, hostile-text, and
-two-step-confirmation posture as the decision lifecycle. Keep the benchmark
-artifact-policy correction and release hardening visible.
+With `P0-CRUD-F1A` (owner memory list/FTS search/detail reads) complete,
+implement `P0-CRUD-F1B`: versioned owner memory mutations and history — the
+owner create/edit/supersede/expire/correct/delete operations and the version
+history read over the same strict owner-only, CSRF-protected route family,
+reusing the strict parser and authentication posture established here. Keep the
+benchmark artifact-policy correction and release hardening visible.

@@ -29,6 +29,7 @@ import {
   type IsolatedRestoreCommitRequest,
   type IsolatedRestoreOutcomeRequest,
   type IsolatedRestorePlanSummary,
+  type OwnerMemorySearchRequest,
   type IsolatedRestorePreviewRequest,
   type PassportPreview,
   type PortableCommitRequest,
@@ -367,6 +368,23 @@ function makeFakeClient(tokenPath = "/unavailable/token"): {
     async ownerPortableStatus(input: PortableStatusRequest) {
       calls.push({ tool: "ownerPortableStatus", args: input });
       return { status: "committed" as const };
+    },
+    async ownerMemoryLibraryList(request?: OwnerMemorySearchRequest) {
+      calls.push({ tool: "ownerMemoryLibraryList", args: request });
+      return {
+        kind: "owner_memory_list" as const,
+        schema: "memori-owner-memories/1",
+        vaultId: "vault_fake",
+        vaultRevision: "0",
+        total: 0,
+        truncated: false,
+        contentIncluded: false as const,
+        memories: [],
+      };
+    },
+    async ownerMemoryLibraryDetail(memoryId: string) {
+      calls.push({ tool: "ownerMemoryLibraryDetail", args: memoryId });
+      throw new Error("unreachable in CLI tests");
     },
   };
   return { client, calls };

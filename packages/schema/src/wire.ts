@@ -2,9 +2,12 @@ import type {
   AccessReceiptV1,
   HandoffCapsuleV1,
   MemoryProposalV1,
+  MemoryRecordV1,
+  MemoryStatus,
   MemoryType,
   ScopeKind,
   Sensitivity,
+  VerificationState,
 } from "./types.ts";
 
 /** Assistant-visible receipt metadata. Denied ids and denial counts are owner-only. */
@@ -124,6 +127,60 @@ export interface OwnerProposalDetailResult {
   relatedMemoryTruncated: boolean;
   relatedMemorySummaries: OwnerProposalMemorySummary[];
   missingMemoryIds: string[];
+  contentIncluded: true;
+}
+
+// Owner-only memory library read contract. The list/search projection is
+// content-free: canonical text, provenance, and filesystem metadata appear only
+// in the explicit per-record detail projection. Requests never carry identity,
+// credentials, or authority time.
+export interface OwnerMemorySearchRequest {
+  query?: string;
+  type?: MemoryType;
+  status?: MemoryStatus;
+  sensitivity?: Sensitivity;
+  scope?: { kind: ScopeKind; id?: string };
+  tag?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+/** Content-free owner memory library row. */
+export interface OwnerMemorySummary {
+  id: string;
+  title: string;
+  type: MemoryType;
+  status: MemoryStatus;
+  scope: { kind: ScopeKind; id?: string };
+  sensitivity: Sensitivity;
+  verification: VerificationState;
+  tags: string[];
+  tagsTruncated: boolean;
+  version: number;
+  updatedAt: string;
+  contentIncluded: false;
+}
+
+/** Exact bounded owner-only memory library list/search result. */
+export interface OwnerMemoryListResult {
+  kind: "owner_memory_list";
+  schema: "memori-owner-memories/1";
+  vaultId: string;
+  vaultRevision: string;
+  total: number;
+  truncated: boolean;
+  nextCursor?: string;
+  contentIncluded: false;
+  memories: OwnerMemorySummary[];
+}
+
+/** Exact bounded owner-only memory detail result. */
+export interface OwnerMemoryDetailResult {
+  kind: "owner_memory_detail";
+  schema: "memori-owner-memory-detail/1";
+  vaultId: string;
+  vaultRevision: string;
+  memory: MemoryRecordV1;
   contentIncluded: true;
 }
 
