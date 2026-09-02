@@ -18,15 +18,16 @@
 - P0-RETRIEVAL checkpoint: `6480f6a`
 - Clean-verification correction checkpoint: `0884b17`
 - P0-WEB-F3 decision-lifecycle checkpoint: `43a1874`
-- P0-CRUD-F1A owner memory read checkpoint: this commit
+- P0-CRUD-F1A owner memory read checkpoint: `43a1874`
+- P0-CRUD-F1B owner memory mutations and history checkpoint: this commit
 - Baseline audit date: 2026-08-30
 
 ## Working tree
 
-- This state records the shipped P0-CRUD-F1A owner memory library read slice on
-  top of the P0-WEB-F3 proposal decision lifecycle, the independently
-  re-verified P0-RETRIEVAL checkpoint `6480f6a`, and its correction checkpoint
-  `0884b17`.
+- This state records the shipped P0-CRUD-F1B versioned owner memory mutations and
+  history slice on top of the P0-CRUD-F1A owner memory library read slice, the
+  P0-WEB-F3 proposal decision lifecycle, the independently re-verified
+  P0-RETRIEVAL checkpoint `6480f6a`, and its correction checkpoint `0884b17`.
 - The untracked legacy `apps/mcp/src/bridge.ts` was moved byte-identically into
   the ignored `quarantine/` directory after full inspection; it is preserved,
   unreferenced by tracked code, syntactically invalid, and excluded from every
@@ -120,14 +121,18 @@ CLI command, or MCP tool.
 
 ## Active task
 
-`P0-CRUD-F1A` — complete at this checkpoint. The owner memory library read
-surface exists end to end: content-free bounded list/search summaries over the
-authoritative disposable FTS5 projection with truthful cursor pagination,
-explicit per-record canonical detail disclosure after owner authentication,
-tombstone absence across list/search/detail, strict safe-id routing with the
-browser CSRF ceremony on the search POST, and strict Node client parsers that
-fail closed on any malformed response. All gates pass. The next bounded slice
-is `P0-CRUD-F1B`, versioned owner memory mutations and history.
+`P0-CRUD-F1B` — complete at this checkpoint. The versioned owner memory
+mutations and history surface exists end to end: canonical mutation wire DTOs
+and fail-closed validators in `@memori/schema`, Authority write operations with
+atomic persistence, version archiving, version conflict (409) and sensitivity
+downgrade (400) prevention, audited tombstone deletion, fail-closed (503)
+descending version history reader, restart-safe durable mutation outcome
+registry `audit/mutations.jsonl`, timeout outcome recovery, exact owner-only
+HTTP routes (`POST /v1/owner/memories/create`, `POST /v1/owner/memories/:id/mutation`,
+`GET /v1/owner/memories/:id/history`, `GET /v1/owner/memory-mutations/:mutationId`),
+strict Node client methods, and browser-owner session transport with CSRF.
+All gates pass. The next bounded slice is `P0-CRUD-F2`, Memory Library UI and
+Quick Capture UI.
 
 ## Task board
 
@@ -157,6 +162,7 @@ is `P0-CRUD-F1B`, versioned owner memory mutations and history.
 | P0-VERIFY-CORRECTION | Independently verify 6480f6a clean and correct reproducibility                     | Local solo agent                                                 | implementer      | docs/BUILD_STATE, docs/ORCHESTRATION_STATE, docs/ACCEPTANCE_MATRIX, .gitignore, quarantine policy                                       | PASS   | This checkpoint                                                 | clean-worktree verification recorded; matrix reformatted; invalid untracked legacy bridge quarantined byte-identically under ignored quarantine/; benchmark artifact policy decision recorded; Node engine evidence documented; full verify PASS in corrected tree                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | P0-WEB-F3            | Ship the proposal decision lifecycle (approve, edit, reject, merge)                | Local solo agent                                                 | implementer      | schema wire, daemon authority/HTTP, Node/browser clients, web decision UI, focused tests, e2e gate, durable docs                        | PASS   | This checkpoint                                                 | serialized owner decision transaction over all five operations with idempotent replay, definitive conflicts, tombstone-reusing delete approvals, merge link symmetry; one exact CSRF owner route; strict clients with no blind retry; two-step UI confirmation, inert hostile editing, purge on lock; unit 145/145, integration 237/237, security 287/287, full 362/362, a11y 25/25, 26 tests, 155-file format, verify and deterministic double build PASS, real-Chromium decision flow viewports=5 axe 0/0 routes=23                                                                                                                                                                  |
 | P0-CRUD-F1A          | Ship the owner memory library read slice                                           | Local solo agent                                                 | implementer      | schema wire, daemon authority/HTTP, Node API client, focused tests, durable docs                                                        | PASS   | This checkpoint                                                 | canonical owner-memory wire DTOs; owner-only all-or-nothing list/FTS-search/detail Authority reads; exact `POST /v1/owner/memories` and `GET /v1/owner/memories/:id` routes with 4-KiB cap, browser CSRF ceremony, and no route shadowing; strict Node client parsers with content-free list invariants, canonical-record revalidation, and id-mismatch rejection; tombstone absence across list/search/detail; sanitized corrupted-leaf closure; typecheck/lint/format/diff PASS; unit 158/158; integration 248/248; security 298/298; full 386/386; a11y 25/25; 27 tests; verify and deterministic double build PASS; no owner mutation, UI, browser client, CLI, or MCP expansion   |
+| P0-CRUD-F1B          | Ship versioned owner memory mutations and history                                  | Local solo agent                                                 | implementer      | schema wire/validate, daemon authority/HTTP, Node/Browser API clients, focused tests, durable docs                                      | PASS   | This checkpoint                                                 | canonical wire DTOs and fail-closed validators; create/update/supersede/expire/delete Authority operations; version conflict 409 and sensitivity downgrade 400 rejection; version archiving in `history/memories/${id}.v${version}.json`; fail-closed 503 history reader; restart-safe durable mutation outcome registry `audit/mutations.jsonl`; outcome recovery on timeout; exact owner HTTP routes with CSRF; Node client and BrowserOwnerSession transport; typecheck/lint/format/diff PASS; unit 195/195; integration 256/256; security 306/306; full 431/431; a11y 25/25; 28 tests; verify and deterministic double build PASS; no UI or MCP expansion                          |
 | P5A-1                | Recover coherent shared wire contract and consumers                                | GPT 5.6 Terra                                                    | implementer      | schema wire types, API contract, daemon response/authority, CLI/MCP adapters, two tests                                                 | PASS   | GPT 5.6 Sol plus GPT 5.6 Sol fallback for unavailable Kimi K3   | typecheck 0; unit 35/35; integration 21/21; security 9/9; full 49/49                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | P5A-2                | Repair TypeScript and test infrastructure                                          | GPT 5.6 Terra (fallback for unavailable Qwen3.8 27B and GLM 5.2) | implementer      | `tsconfig.check.json`, test runner, filtered-run cleanup test tag                                                                       | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                        | effective 17 aliases; exact 10-file discovery; typecheck 0; unit 35/35; integration 21/21; security 10/10 with empty isolated temp root; full 49/49; empty E2E/a11y exit 1; invalid filter exit 2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | P5A-3                | Harden the API client                                                              | GPT 5.6 Terra (fallback for unavailable GLM 5.2 and Kimi K3)     | implementer      | API-client source/tests and only necessary production caller adaptations                                                                | PASS   | GPT 5.5 fallback for unavailable GLM 5.3                        | initial CHANGES_REQUIRED on redirect escape; C1 PASS with redirect target 0 requests; typecheck 0; unit 37/37; integration 31/31; security 22/22 with empty isolated temp root; full 61/61                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -249,10 +255,10 @@ is `P0-CRUD-F1B`, versioned owner memory mutations and history.
 
 ## Current verification
 
-- `pnpm typecheck`, `pnpm lint`, `pnpm format:check` (156 maintained files),
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check` (158 maintained files),
   and `git diff --check` — PASS.
-- `pnpm test` — PASS, 386/386 full (unit 158/158, integration 248/248,
-  security 298/298, a11y 25/25) across 27 discovered `*.test.ts` files.
+- `pnpm test` — PASS, 431/431 full (unit 195/195, integration 256/256,
+  security 306/306, a11y 25/25) across 28 discovered `*.test.ts` files.
 - `pnpm verify` — PASS end to end including built smoke and the five-viewport
   Playwright/axe Review Inbox gate with a real edit-and-approve decision flow
   (`viewports=5 axeSeriousCritical=0 axeAll=0 reviewRoutes=23`).
@@ -261,9 +267,8 @@ is `P0-CRUD-F1B`, versioned owner memory mutations and history.
 
 ## Exact next action
 
-Implement `P0-CRUD-F1B`: versioned owner memory mutations and history — the
-owner create/edit/supersede/expire/correct/delete operations and the version
-history read over the strict owner-only, CSRF-protected route family
-established by F1A, with the same purge-on-lock, hostile-text, and
-two-step-confirmation posture as the decision lifecycle. Keep the benchmark
-artifact-policy correction and release hardening visible.
+Implement `P0-CRUD-F2`: Memory Library UI and Quick Capture UI — the responsive
+owner interface for browsing, searching, creating, editing, superseding,
+expiring, and deleting memories, consuming the strict read and mutation wire
+contracts and browser-owner session transports completed in F1A and F1B. Keep
+the benchmark artifact-policy correction and release hardening visible.

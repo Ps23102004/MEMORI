@@ -3,11 +3,26 @@ import { TextDecoder } from "node:util";
 import {
   validateMemoryProposal,
   validateMemoryRecord,
+  validateOwnerMemoryCreateRequest,
+  validateOwnerMemoryMutationRequest,
+  validateOwnerMemoryMutationResult,
+  validateOwnerMemoryMutationStatusResult,
+  validateOwnerMemoryHistoryRequest,
+  validateOwnerMemoryHistoryResult,
   verifyMemoryRecordHash,
   MAX_MEMORY_RECORD_BYTES,
   type AccessReceiptV1,
   type MemoryProposalV1,
   type MemoryRecordV1,
+  type OwnerMemoryCreateRequest,
+  type OwnerMemoryMutationRequest,
+  type OwnerMemoryMutationResult,
+  type OwnerMemoryMutationStatusResult,
+  type OwnerMemoryHistoryRequest,
+  type OwnerMemoryHistoryResult,
+  type OwnerMemoryHistorySummary,
+  type OwnerMemoryMutationOperation,
+  type OwnerMemoryMutationStatusValue,
 } from "@memori/schema";
 import {
   type BackupFileRequest,
@@ -66,6 +81,9 @@ export const OWNER_PROPOSAL_DECISION_RESPONSE_BYTES = 64 * 1024;
 export const OWNER_MEMORY_LIST_RESPONSE_BYTES = 512 * 1024;
 export const OWNER_MEMORY_DETAIL_RESPONSE_BYTES =
   MAX_MEMORY_RECORD_BYTES + 4 * 1024;
+export const OWNER_MEMORY_MUTATION_RESPONSE_BYTES = 64 * 1024;
+export const OWNER_MEMORY_MUTATION_STATUS_RESPONSE_BYTES = 64 * 1024;
+export const OWNER_MEMORY_HISTORY_RESPONSE_BYTES = 256 * 1024;
 
 /** Credential files are deliberately tiny; this bounds reads during races. */
 export const MAX_TOKEN_FILE_BYTES = 8 * 1024;
@@ -1231,6 +1249,51 @@ function ownerMemorySearchWireRequest(
   };
 }
 
+function ownerMemoryMutationResult(
+  expectedMutationId: string,
+  payload: unknown,
+): OwnerMemoryMutationResult {
+  try {
+    validateOwnerMemoryMutationResult(payload);
+  } catch {
+    return fail("invalid_response", "memory mutation response is invalid");
+  }
+  if (payload.mutationId !== expectedMutationId) {
+    return fail("invalid_response", "mutation identifier mismatch");
+  }
+  return payload;
+}
+
+function ownerMemoryMutationStatusResult(
+  expectedMutationId: string,
+  payload: unknown,
+): OwnerMemoryMutationStatusResult {
+  try {
+    validateOwnerMemoryMutationStatusResult(payload);
+  } catch {
+    return fail("invalid_response", "mutation status response is invalid");
+  }
+  if (payload.mutationId !== expectedMutationId) {
+    return fail("invalid_response", "mutation identifier mismatch");
+  }
+  return payload;
+}
+
+function ownerMemoryHistoryResult(
+  expectedMemoryId: string,
+  payload: unknown,
+): OwnerMemoryHistoryResult {
+  try {
+    validateOwnerMemoryHistoryResult(payload);
+  } catch {
+    return fail("invalid_response", "memory history response is invalid");
+  }
+  if (payload.memoryId !== expectedMemoryId) {
+    return fail("invalid_response", "memory identifier mismatch");
+  }
+  return payload;
+}
+
 function ownerProposalIdForRequest(value: string): string {
   if (
     typeof value !== "string" ||
@@ -2166,6 +2229,106 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
       Math.min(this.maxResponseBytes, OWNER_MEMORY_DETAIL_RESPONSE_BYTES),
     );
     return ownerMemoryDetail(id, payload);
+  }
+
+  async ownerCreateMemory(
+    request: OwnerMemoryCreateRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryMutationResult> {
+    try {
+      validateOwnerMemoryCreateRequest(request);
+    } catch {
+      return fail("invalid_client_options", "memory create request is invalid");
+    }
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/owner/memories/create",
+      request,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_MEMORY_MUTATION_RESPONSE_BYTES),
+    );
+    return ownerMemoryMutationResult(request.mutationId, payload);
+  }
+
+  async ownerMutateMemory(
+    memoryId: string,
+    mutation: OwnerMemoryMutationRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryMutationResult> {
+    const id = ownerMemoryIdForRequest(memoryId);
+    try {
+      validateOwnerMemoryMutationRequest(mutation);
+    } catch {
+      return fail(
+        "invalid_client_options",
+        "memory mutation request is invalid",
+      );
+    }
+    const payload = await this.request<unknown>(
+      "POST",
+      `/v1/owner/memories/${encodeURIComponent(id)}/mutation`,
+      mutation,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_MEMORY_MUTATION_RESPONSE_BYTES),
+    );
+    return ownerMemoryMutationResult(mutation.mutationId, payload);
+  }
+
+  async ownerMemoryHistory(
+    memoryId: string,
+    request?: OwnerMemoryHistoryRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryHistoryResult> {
+    const id = ownerMemoryIdForRequest(memoryId);
+    try {
+      validateOwnerMemoryHistoryRequest(request);
+    } catch {
+      return fail(
+        "invalid_client_options",
+        "memory history request is invalid",
+      );
+    }
+    const params = new URLSearchParams();
+    if (request?.limit !== undefined)
+      params.set("limit", String(request.limit));
+    if (request?.cursor !== undefined)
+      params.set("cursor", String(request.cursor));
+    const query = params.toString();
+    const queryStr = query ? `?${query}` : "";
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/memories/${encodeURIComponent(id)}/history${queryStr}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_MEMORY_HISTORY_RESPONSE_BYTES),
+    );
+    return ownerMemoryHistoryResult(id, payload);
+  }
+
+  async ownerMemoryMutationStatus(
+    mutationId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryMutationStatusResult> {
+    const id = ownerMemoryIdForRequest(mutationId);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/memory-mutations/${encodeURIComponent(id)}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(
+        this.maxResponseBytes,
+        OWNER_MEMORY_MUTATION_STATUS_RESPONSE_BYTES,
+      ),
+    );
+    return ownerMemoryMutationStatusResult(id, payload);
   }
 
   ownerCreateAssistantProfile(

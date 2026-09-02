@@ -77,6 +77,21 @@ owner-memory wire DTOs, owner-only list/FTS-search/detail Authority reads and
 HTTP routes, and strict Node API-client support with focused unit and
 integration/security tests. It adds no owner memory mutation, Quick Capture,
 browser memory client, Memory Library UI, CLI command, or MCP tool.
+`P0-CRUD-F1B` then shipped versioned owner memory mutations and history: the five
+owner memory mutation operations (create, update, supersede, expire, delete) and
+the content-free descending version history reader. It introduces canonical wire
+DTOs and fail-closed validators in `@memori/schema`, Authority write operations
+with atomic markdown persistence (`memories/${id}.md`), version archiving
+(`history/memories/${id}.v${version}.json`), version conflict (409) and
+sensitivity downgrade (400) prevention, audited tombstone-first deletion,
+fail-closed history reading (503 without quarantine on corrupt leaves), a durable
+mutation outcome registry backed by `audit/mutations.jsonl` that survives daemon
+restarts and enables outcome recovery on client timeout, exact owner-authenticated
+loopback HTTP routes (`POST /v1/owner/memories/create`, `POST /v1/owner/memories/:id/mutation`,
+`GET /v1/owner/memories/:id/history`, `GET /v1/owner/memory-mutations/:mutationId`),
+strict Node client methods, and browser-owner session transport with fresh CSRF
+tokens and no blind retries. It adds no Memory Library UI or Quick Capture UI,
+no assistant MCP expansion, and leaves the benchmark output untouched.
 
 ## Current revision and working tree
 
@@ -97,14 +112,66 @@ browser memory client, Memory Library UI, CLI command, or MCP tool.
 - P0-RETRIEVAL checkpoint: `6480f6a`
 - Clean-verification correction checkpoint: `0884b17`
 - P0-WEB-F3 decision-lifecycle checkpoint: `43a1874`
-- P0-CRUD-F1A owner memory read checkpoint: this commit
+- P0-CRUD-F1A owner memory read checkpoint: `43a1874`
+- P0-CRUD-F1B owner memory mutations and history checkpoint: this commit
 - This document now records the independently verified P0-RETRIEVAL state, the
   clean-worktree verification of `6480f6a`, the correction checkpoint's gates,
-  and the P0-CRUD-F1A owner memory read slice; earlier sections retain their
-  historical review evidence.
+  the P0-CRUD-F1A owner memory read slice, and the completed P0-CRUD-F1B
+  versioned owner memory mutations and history vertical slice; earlier sections
+  retain their historical review evidence.
   Generated `dist` artifacts and the `quarantine/` directory remain ignored.
 
-## P0-CRUD-F1A owner memory library reads (current)
+## P0-CRUD-F1B versioned owner memory mutations and history (current)
+
+### Scope shipped
+
+- Canonical owner-only mutation wire DTOs and strict validators in `@memori/schema`:
+  `OwnerMemoryCreateRequest` (title, canonicalText, type, tags, scope, sensitivity,
+  sharing, metadata, validity, idempotency mutationId),
+  `OwnerMemoryMutationRequest` union:
+  - `update`: target memoryId, expectedVersion, bounded non-empty patch (title,
+    canonicalText, type, tags, scope, sensitivity, sharing, metadata, validity),
+    mutationId. Sensitivity downgrade is rejected.
+  - `supersede`: target memoryId, expectedVersion, replacement candidate
+    specification, supersedeNote, mutationId. Symmetric links established.
+  - `expire`: target memoryId, expectedVersion, expiresAt timestamp, expireNote,
+    mutationId. Sets status to expired while preserving canonical content.
+  - `delete`: target memoryId, expectedVersion, audit reason, mutationId. Enters
+    audited deletion service: durable tombstone written, active markdown deleted,
+    FTS projection pruned, historical versions preserved.
+  - `OwnerMemoryMutationResult` and `OwnerMemoryMutationStatusResult` reporting
+    status (`committed`, `committed_with_index_rebuild_required`, `conflict`,
+    `rejected`, `cleanup_pending`, `outcome_unknown`), memoryId, version,
+    contentHash, and replay boolean.
+  - `OwnerMemoryHistoryRequest` and `OwnerMemoryHistoryResult` reporting strictly
+    descending version summaries (`total`, `truncated`, `nextCursor`, `versions`
+    array with `isCurrent` boolean and content-free fields, `contentIncluded: false`).
+- Authority engine operations in `apps/daemon/src/authority.ts`:
+  - `ownerCreateMemory`: atomic `.md` with frontmatter, hash verification, version 1,
+    event logging, FTS projection insertion, manifest index revision bump.
+  - `ownerMutateMemory`: version conflict prevention (409), sensitivity downgrade
+    prevention (400), version archiving to `history/memories/${id}.v${version}.json`,
+    FTS fallback to `committed_with_index_rebuild_required` on projection failure.
+  - `ownerMemoryHistory`: strictly descending order, fail-closed (503 `history_unavailable`)
+    without quarantine upon any corrupted or tampered historical leaf.
+  - Durable mutation outcome registry: in-memory replay cache backed by append-only
+    `audit/mutations.jsonl`, reloaded on authority open across daemon restarts.
+- Daemon HTTP routes in `apps/daemon/src/http.ts`:
+  - `POST /v1/owner/memories/create` and `POST /v1/owner/memories/:id/mutation`
+    dispatched through `outcomeSensitiveDispatch` for crash and timeout outcome recovery.
+  - `GET /v1/owner/memories/:id/history` admitting validated `limit` and `cursor` query
+    parameters while enforcing query-free invariant across all other routes.
+  - `GET /v1/owner/memory-mutations/:mutationId` for outcome query.
+  - All routes owner-authenticated; assistant tokens rejected with 403 `owner_required`.
+- API client implementations:
+  - `LoopbackDaemonClient` in `@memori/api-client`: `ownerCreateMemory`,
+    `ownerMutateMemory`, `ownerMemoryHistory`, `ownerMemoryMutationStatus`.
+  - Browser transport `BrowserOwnerSession`: pure browser implementation with CSRF
+    token fetching, no blind retries, session-lifetime gating, and response parsing.
+- Verification: 431/431 tests passing, 25/25 a11y tests passing, 0 typecheck errors,
+  0 lint errors, 158 formatted files, deterministic builds.
+
+## P0-CRUD-F1A owner memory library reads
 
 ### Scope shipped
 

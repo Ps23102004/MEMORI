@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { TextDecoder } from "node:util";
@@ -19,6 +20,15 @@ import type {
   OwnerMemoryListResult,
   OwnerMemoryDetailResult,
   OwnerMemorySummary,
+  OwnerMemoryCreateRequest,
+  OwnerMemoryMutationRequest,
+  OwnerMemoryMutationResult,
+  OwnerMemoryMutationStatusResult,
+  OwnerMemoryHistoryRequest,
+  OwnerMemoryHistoryResult,
+  OwnerMemoryHistorySummary,
+  OwnerMemoryMutationOperation,
+  OwnerMemoryMutationStatusValue,
   AccessReceiptV1,
   VaultManifest,
   MemoryType,
@@ -29,6 +39,7 @@ import {
   contentHashOf,
   assertSensitivityNotLowered,
   sha256,
+  canonicalStringify,
   SchemaError,
   MAX_ASSISTANT_POLICY_BYTES,
   MAX_MEMORY_RECORD_BYTES,
@@ -36,6 +47,12 @@ import {
   validateVaultManifest,
   validateMemoryRecord,
   validateMemoryProposal,
+  validateOwnerMemoryCreateRequest,
+  validateOwnerMemoryMutationRequest,
+  validateOwnerMemoryMutationResult,
+  validateOwnerMemoryMutationStatusResult,
+  validateOwnerMemoryHistoryRequest,
+  validateOwnerMemoryHistoryResult,
   verifyMemoryRecordHash,
   validateHandoffCapsulePayload,
 } from "@memori/schema";
@@ -82,6 +99,8 @@ import {
   tombstoneLog,
   receiptLog,
   eventLog,
+  mutationLog,
+  isTombstoned,
   type Tombstone,
 } from "@memori/audit";
 import { noneProvider } from "@memori/inference";
@@ -496,11 +515,33 @@ export class AuthorityError extends Error {
   }
 }
 
+export interface AuthorityFailureHooks {
+  failHistoryWrite?: boolean;
+  failCanonicalPublish?: boolean;
+  failAuditEvent?: boolean;
+  failFtsUpdate?: boolean;
+  failMutationOutcome?: boolean;
+}
+
 export interface AuthorityOptions {
   root: string;
   vaultId?: string;
   createIfMissing?: boolean;
   now?: () => string;
+  failureHooks?: AuthorityFailureHooks;
+}
+
+interface DurableMutationRecord {
+  mutationId: string;
+  requestHash: string;
+  operation: OwnerMemoryMutationOperation;
+  status: OwnerMemoryMutationStatusValue;
+  targetMemoryId?: string;
+  memoryId?: string;
+  version?: number;
+  contentHash?: string;
+  appliedAt: string;
+  deleted?: boolean;
 }
 
 export interface DeleteMemoryResult {
@@ -621,6 +662,8 @@ export class Authority {
   private clock: () => string;
   private createIfMissing: boolean;
   private memoryMutationTail: Promise<void> = Promise.resolve();
+  private memoryMutations = new Map<string, DurableMutationRecord>();
+  private failureHooks?: AuthorityFailureHooks;
   private preparedPortablePlans = new Map<string, IssuedPortablePlan>();
   private preparedPortablePlanBytes = 0;
   private portableAdmissionClosed = false;
@@ -636,6 +679,7 @@ export class Authority {
     this.vaultId = opts.vaultId ?? "vault_local";
     this.createIfMissing = opts.createIfMissing ?? false;
     this.clock = opts.now ?? (() => new Date().toISOString());
+    this.failureHooks = opts.failureHooks;
     this.manifest = {
       schemaVersion: 1,
       vaultId: this.vaultId,
@@ -720,6 +764,7 @@ export class Authority {
         );
       }
       this.performPortableRecovery();
+      this.loadDurableMutations();
       return;
     }
     if (existing === null && this.createIfMissing) {
@@ -734,6 +779,7 @@ export class Authority {
         capabilities: this.manifest.capabilities,
       };
     }
+    this.loadDurableMutations();
   }
 
   get vaultRevision(): string {
@@ -2114,6 +2160,1096 @@ export class Authority {
   }
 
   /**
+   * Owner memory creation: strictly enters mutation queue, persists canonical markdown,
+   * rebuilds lexical projection, records durable mutation log, and returns mutation result.
+   */
+  async ownerCreateMemory(
+    caller: Caller,
+    req: OwnerMemoryCreateRequest,
+  ): Promise<OwnerMemoryMutationResult> {
+    this.assertOwner(caller);
+    this.assertPortableAvailable();
+    validateOwnerMemoryCreateRequest(req);
+    const requestHash = sha256(canonicalStringify(req));
+    const prior = this.memoryMutations.get(req.mutationId);
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash) {
+        return {
+          kind: "owner_memory_mutation",
+          schema: "memori-owner-memory-mutation/1",
+          vaultId: this.vaultId,
+          vaultRevision: this.vaultRevision,
+          mutationId: req.mutationId,
+          operation: prior.operation,
+          status: prior.status,
+          targetMemoryId: prior.targetMemoryId,
+          memoryId: prior.memoryId,
+          version: prior.version,
+          contentHash: prior.contentHash,
+          replay: true,
+          appliedAt: prior.appliedAt,
+          deleted: prior.deleted,
+        };
+      }
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+    return this.serializeMemoryMutation(() =>
+      this.performOwnerCreateMemory(req, requestHash),
+    );
+  }
+
+  private async performOwnerCreateMemory(
+    req: OwnerMemoryCreateRequest,
+    requestHash: string,
+  ): Promise<OwnerMemoryMutationResult> {
+    const prior = this.memoryMutations.get(req.mutationId);
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash) {
+        return {
+          kind: "owner_memory_mutation",
+          schema: "memori-owner-memory-mutation/1",
+          vaultId: this.vaultId,
+          vaultRevision: this.vaultRevision,
+          mutationId: req.mutationId,
+          operation: prior.operation,
+          status: prior.status,
+          targetMemoryId: prior.targetMemoryId,
+          memoryId: prior.memoryId,
+          version: prior.version,
+          contentHash: prior.contentHash,
+          replay: true,
+          appliedAt: prior.appliedAt,
+          deleted: prior.deleted,
+        };
+      }
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+
+    const tombstones = await this.strictTombstones();
+    let memoryId = `mem_${crypto.randomBytes(12).toString("hex")}`;
+    while (
+      isTombstoned(tombstones, memoryId, "memory") ||
+      fs.existsSync(path.join(vaultPaths(this.root).memories, `${memoryId}.md`))
+    ) {
+      memoryId = `mem_${crypto.randomBytes(12).toString("hex")}`;
+    }
+
+    const nowIso = this.clock();
+    const record: MemoryRecordV1 = {
+      schemaVersion: 1,
+      id: memoryId,
+      vaultId: this.vaultId,
+      title: req.title,
+      canonicalText: req.canonicalText,
+      type: req.type,
+      status: "active",
+      scope: req.scope ?? { kind: "global" },
+      tags: req.tags ? [...req.tags] : [],
+      sensitivity: req.sensitivity ?? "normal",
+      sensitivityReasons: req.sensitivityReasons
+        ? [...req.sensitivityReasons]
+        : [],
+      importance: req.importance ?? 0.5,
+      confidence: req.confidence ?? 1.0,
+      verification: "user_confirmed",
+      provenance: [
+        {
+          sourceType: "manual",
+          observedAt: nowIso,
+          ...(req.sourceNote ? { sourceExcerpt: req.sourceNote } : {}),
+        },
+      ],
+      validity: req.validity ? { ...req.validity } : {},
+      sharing: req.sharing
+        ? {
+            defaultDecision: req.sharing.defaultDecision,
+            allowedAssistantIds: [...req.sharing.allowedAssistantIds],
+            deniedAssistantIds: [...req.sharing.deniedAssistantIds],
+            allowedPurposes: [...req.sharing.allowedPurposes],
+            deniedPurposes: [...req.sharing.deniedPurposes],
+            allowedProjectIds: [...req.sharing.allowedProjectIds],
+          }
+        : {
+            defaultDecision: "deny",
+            allowedAssistantIds: [],
+            deniedAssistantIds: [],
+            allowedPurposes: [],
+            deniedPurposes: [],
+            allowedProjectIds: [],
+          },
+      relations: {
+        supersedes: [],
+        supersededBy: [],
+        contradicts: [],
+        duplicates: [],
+        derivedFrom: [],
+        related: [],
+      },
+      contentHash: "",
+      version: 1,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      createdBy: "user",
+    };
+    record.contentHash = contentHashOf(record);
+
+    validateMemoryRecord(record);
+    verifyMemoryRecordHash(record);
+
+    const rendered = renderCanonicalRecordMarkdown(record);
+    if (Buffer.byteLength(rendered, "utf8") > MAX_MEMORY_RECORD_BYTES) {
+      throw new AuthorityError(
+        "invalid_request",
+        "rendered record exceeds byte limit",
+      );
+    }
+
+    if (this.failureHooks?.failCanonicalPublish) {
+      throw new Error("simulated canonical publish failure");
+    }
+
+    const targetPath = path.join(
+      vaultPaths(this.root).memories,
+      `${record.id}.md`,
+    );
+    await atomicWrite(targetPath, rendered);
+
+    this.manifest = readVault(this.root) ?? this.manifest;
+    this.manifest.indexRevision += 1;
+    this.manifest.updatedAt = nowIso;
+    await this.persistManifest();
+
+    if (!this.failureHooks?.failAuditEvent) {
+      try {
+        await eventLog(this.root).append({
+          event: "owner_memory_mutation",
+          mutationId: req.mutationId,
+          operation: "create",
+          memoryId: record.id,
+          version: record.version,
+          contentHash: record.contentHash,
+          at: nowIso,
+        });
+      } catch {
+        // canonical write is committed
+      }
+    }
+
+    let status: OwnerMemoryMutationStatusValue = "committed";
+    try {
+      if (this.failureHooks?.failFtsUpdate) {
+        throw new Error("simulated FTS update failure");
+      }
+      const projectionState = await this.strictIndexProjectionState();
+      rebuildFtsIndex(this.ftsProjectionInput(projectionState));
+    } catch {
+      status = "committed_with_index_rebuild_required";
+    }
+
+    const recordOutcome: DurableMutationRecord = {
+      mutationId: req.mutationId,
+      requestHash,
+      operation: "create",
+      status,
+      memoryId: record.id,
+      version: record.version,
+      contentHash: record.contentHash,
+      appliedAt: nowIso,
+    };
+    await this.recordDurableMutation(recordOutcome);
+
+    return {
+      kind: "owner_memory_mutation",
+      schema: "memori-owner-memory-mutation/1",
+      vaultId: this.vaultId,
+      vaultRevision: this.vaultRevision,
+      mutationId: req.mutationId,
+      operation: "create",
+      status,
+      memoryId: record.id,
+      version: record.version,
+      contentHash: record.contentHash,
+      replay: false,
+      appliedAt: nowIso,
+    };
+  }
+
+  /**
+   * Owner memory mutation: update, supersede, expire, or delete an existing memory.
+   * Serialized, version-controlled, records prior version to history.
+   */
+  async ownerMutateMemory(
+    caller: Caller,
+    memoryId: string,
+    req: OwnerMemoryMutationRequest,
+  ): Promise<OwnerMemoryMutationResult> {
+    this.assertOwner(caller);
+    this.assertPortableAvailable();
+    if (!isSafeMemoryId(memoryId)) {
+      throw new AuthorityError(
+        "invalid_request",
+        "memory identifier is invalid",
+      );
+    }
+    validateOwnerMemoryMutationRequest(req);
+    const requestHash = sha256(canonicalStringify({ memoryId, ...req }));
+    const prior = this.memoryMutations.get(req.mutationId);
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash) {
+        return {
+          kind: "owner_memory_mutation",
+          schema: "memori-owner-memory-mutation/1",
+          vaultId: this.vaultId,
+          vaultRevision: this.vaultRevision,
+          mutationId: req.mutationId,
+          operation: prior.operation,
+          status: prior.status,
+          targetMemoryId: prior.targetMemoryId,
+          memoryId: prior.memoryId,
+          version: prior.version,
+          contentHash: prior.contentHash,
+          replay: true,
+          appliedAt: prior.appliedAt,
+          deleted: prior.deleted,
+        };
+      }
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+    return this.serializeMemoryMutation(() =>
+      this.performOwnerMutateMemory(memoryId, req, requestHash),
+    );
+  }
+
+  private async performOwnerMutateMemory(
+    targetId: string,
+    req: OwnerMemoryMutationRequest,
+    requestHash: string,
+  ): Promise<OwnerMemoryMutationResult> {
+    const prior = this.memoryMutations.get(req.mutationId);
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash) {
+        return {
+          kind: "owner_memory_mutation",
+          schema: "memori-owner-memory-mutation/1",
+          vaultId: this.vaultId,
+          vaultRevision: this.vaultRevision,
+          mutationId: req.mutationId,
+          operation: prior.operation,
+          status: prior.status,
+          targetMemoryId: prior.targetMemoryId,
+          memoryId: prior.memoryId,
+          version: prior.version,
+          contentHash: prior.contentHash,
+          replay: true,
+          appliedAt: prior.appliedAt,
+          deleted: prior.deleted,
+        };
+      }
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+
+    const tombstones = await this.strictTombstones();
+    if (isTombstoned(tombstones, targetId, "memory")) {
+      throw new AuthorityError("not_found", "memory is unavailable");
+    }
+
+    const target = this.strictMemoryRecord(targetId);
+    if (
+      req.expectedVersion !== undefined &&
+      target.version !== req.expectedVersion
+    ) {
+      throw new AuthorityError("version_conflict", "target version mismatch");
+    }
+
+    const nowIso = this.clock();
+    const dirs = vaultPaths(this.root);
+
+    if (req.operation === "delete") {
+      const deleteResult = await this.performDeleteMemory(targetId, req.reason);
+      const status: OwnerMemoryMutationStatusValue = deleteResult.cleanupPending
+        ? "cleanup_pending"
+        : "committed";
+      const recordOutcome: DurableMutationRecord = {
+        mutationId: req.mutationId,
+        requestHash,
+        operation: "delete",
+        status,
+        targetMemoryId: targetId,
+        memoryId: targetId,
+        appliedAt: nowIso,
+        deleted: true,
+      };
+      await this.recordDurableMutation(recordOutcome);
+      return {
+        kind: "owner_memory_mutation",
+        schema: "memori-owner-memory-mutation/1",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        mutationId: req.mutationId,
+        operation: "delete",
+        status,
+        targetMemoryId: targetId,
+        memoryId: targetId,
+        replay: false,
+        appliedAt: nowIso,
+        deleted: true,
+      };
+    }
+
+    if (this.failureHooks?.failHistoryWrite) {
+      throw new Error("simulated history write failure");
+    }
+    const histPath = path.join(
+      dirs.historyMemories,
+      `${target.id}.v${target.version}.json`,
+    );
+    await atomicWrite(histPath, JSON.stringify(target, null, 2));
+
+    if (req.operation === "update") {
+      if (req.patch.sensitivity !== undefined) {
+        try {
+          assertSensitivityNotLowered(
+            target.sensitivity,
+            req.patch.sensitivity,
+          );
+        } catch (err) {
+          if (err instanceof SchemaError) {
+            throw new AuthorityError("sensitivity_downgrade", err.message);
+          }
+          throw err;
+        }
+      }
+      const updated: MemoryRecordV1 = {
+        ...target,
+        title: req.patch.title ?? target.title,
+        canonicalText: req.patch.canonicalText ?? target.canonicalText,
+        type: req.patch.type ?? target.type,
+        scope: req.patch.scope ?? target.scope,
+        tags: req.patch.tags ? [...req.patch.tags] : target.tags,
+        sensitivity: req.patch.sensitivity ?? target.sensitivity,
+        sensitivityReasons: req.patch.sensitivityReasons
+          ? [...req.patch.sensitivityReasons]
+          : target.sensitivityReasons,
+        importance: req.patch.importance ?? target.importance,
+        confidence: req.patch.confidence ?? target.confidence,
+        validity: {
+          ...target.validity,
+          ...(req.patch.validity ?? {}),
+          lastReviewedAt: nowIso,
+        },
+        sharing: req.patch.sharing ?? target.sharing,
+        version: target.version + 1,
+        updatedAt: nowIso,
+        provenance: [
+          ...target.provenance,
+          {
+            sourceType: "manual",
+            observedAt: nowIso,
+            ...(req.editNote ? { sourceExcerpt: req.editNote } : {}),
+          },
+        ],
+        contentHash: "",
+      };
+      updated.contentHash = contentHashOf(updated);
+
+      validateMemoryRecord(updated);
+      verifyMemoryRecordHash(updated);
+
+      const rendered = renderCanonicalRecordMarkdown(updated);
+      if (Buffer.byteLength(rendered, "utf8") > MAX_MEMORY_RECORD_BYTES) {
+        throw new AuthorityError(
+          "invalid_request",
+          "rendered record exceeds byte limit",
+        );
+      }
+
+      if (this.failureHooks?.failCanonicalPublish) {
+        throw new Error("simulated canonical publish failure");
+      }
+
+      await atomicWrite(path.join(dirs.memories, `${updated.id}.md`), rendered);
+
+      this.manifest = readVault(this.root) ?? this.manifest;
+      this.manifest.indexRevision += 1;
+      this.manifest.updatedAt = nowIso;
+      await this.persistManifest();
+
+      if (!this.failureHooks?.failAuditEvent) {
+        try {
+          await eventLog(this.root).append({
+            event: "owner_memory_mutation",
+            mutationId: req.mutationId,
+            operation: "update",
+            memoryId: updated.id,
+            version: updated.version,
+            contentHash: updated.contentHash,
+            at: nowIso,
+          });
+        } catch {
+          // canonical write is committed
+        }
+      }
+
+      let status: OwnerMemoryMutationStatusValue = "committed";
+      try {
+        if (this.failureHooks?.failFtsUpdate) {
+          throw new Error("simulated FTS update failure");
+        }
+        const projectionState = await this.strictIndexProjectionState();
+        rebuildFtsIndex(this.ftsProjectionInput(projectionState));
+      } catch {
+        status = "committed_with_index_rebuild_required";
+      }
+
+      const recordOutcome: DurableMutationRecord = {
+        mutationId: req.mutationId,
+        requestHash,
+        operation: "update",
+        status,
+        targetMemoryId: target.id,
+        memoryId: updated.id,
+        version: updated.version,
+        contentHash: updated.contentHash,
+        appliedAt: nowIso,
+      };
+      await this.recordDurableMutation(recordOutcome);
+
+      return {
+        kind: "owner_memory_mutation",
+        schema: "memori-owner-memory-mutation/1",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        mutationId: req.mutationId,
+        operation: "update",
+        status,
+        targetMemoryId: target.id,
+        memoryId: updated.id,
+        version: updated.version,
+        contentHash: updated.contentHash,
+        replay: false,
+        appliedAt: nowIso,
+      };
+    }
+
+    if (req.operation === "supersede") {
+      try {
+        assertSensitivityNotLowered(
+          target.sensitivity,
+          req.replacement.sensitivity ?? "normal",
+        );
+      } catch (err) {
+        if (err instanceof SchemaError) {
+          throw new AuthorityError("sensitivity_downgrade", err.message);
+        }
+        throw err;
+      }
+
+      let replacementId = `mem_${crypto.randomBytes(12).toString("hex")}`;
+      while (
+        isTombstoned(tombstones, replacementId, "memory") ||
+        fs.existsSync(path.join(dirs.memories, `${replacementId}.md`))
+      ) {
+        replacementId = `mem_${crypto.randomBytes(12).toString("hex")}`;
+      }
+
+      const replacement: MemoryRecordV1 = {
+        schemaVersion: 1,
+        id: replacementId,
+        vaultId: this.vaultId,
+        title: req.replacement.title,
+        canonicalText: req.replacement.canonicalText,
+        type: req.replacement.type,
+        status: "active",
+        scope: req.replacement.scope ?? target.scope,
+        tags: req.replacement.tags ? [...req.replacement.tags] : [],
+        sensitivity: req.replacement.sensitivity ?? target.sensitivity,
+        sensitivityReasons: req.replacement.sensitivityReasons
+          ? [...req.replacement.sensitivityReasons]
+          : [],
+        importance: req.replacement.importance ?? 0.5,
+        confidence: req.replacement.confidence ?? 1.0,
+        verification: "user_confirmed",
+        provenance: [
+          {
+            sourceType: "manual",
+            observedAt: nowIso,
+            ...(req.supersedeNote ? { sourceExcerpt: req.supersedeNote } : {}),
+          },
+        ],
+        validity: req.replacement.validity
+          ? { ...req.replacement.validity }
+          : {},
+        sharing: req.replacement.sharing ?? target.sharing,
+        relations: {
+          supersedes: [target.id],
+          supersededBy: [],
+          contradicts: [],
+          duplicates: [],
+          derivedFrom: [],
+          related: [],
+        },
+        contentHash: "",
+        version: 1,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        createdBy: "user",
+      };
+      replacement.contentHash = contentHashOf(replacement);
+
+      const supersededTarget: MemoryRecordV1 = {
+        ...target,
+        status: "superseded",
+        relations: {
+          ...target.relations,
+          supersededBy: Array.from(
+            new Set([...target.relations.supersededBy, replacement.id]),
+          ),
+        },
+        version: target.version + 1,
+        updatedAt: nowIso,
+        provenance: [
+          ...target.provenance,
+          {
+            sourceType: "manual",
+            observedAt: nowIso,
+            ...(req.supersedeNote ? { sourceExcerpt: req.supersedeNote } : {}),
+          },
+        ],
+        contentHash: "",
+      };
+      supersededTarget.contentHash = contentHashOf(supersededTarget);
+
+      validateMemoryRecord(replacement);
+      verifyMemoryRecordHash(replacement);
+      validateMemoryRecord(supersededTarget);
+      verifyMemoryRecordHash(supersededTarget);
+
+      const repRendered = renderCanonicalRecordMarkdown(replacement);
+      const tgtRendered = renderCanonicalRecordMarkdown(supersededTarget);
+
+      if (
+        Buffer.byteLength(repRendered, "utf8") > MAX_MEMORY_RECORD_BYTES ||
+        Buffer.byteLength(tgtRendered, "utf8") > MAX_MEMORY_RECORD_BYTES
+      ) {
+        throw new AuthorityError(
+          "invalid_request",
+          "rendered record exceeds byte limit",
+        );
+      }
+
+      if (this.failureHooks?.failCanonicalPublish) {
+        throw new Error("simulated canonical publish failure");
+      }
+
+      await atomicWrite(
+        path.join(dirs.memories, `${replacement.id}.md`),
+        repRendered,
+      );
+      await atomicWrite(
+        path.join(dirs.memories, `${supersededTarget.id}.md`),
+        tgtRendered,
+      );
+
+      this.manifest = readVault(this.root) ?? this.manifest;
+      this.manifest.indexRevision += 1;
+      this.manifest.updatedAt = nowIso;
+      await this.persistManifest();
+
+      if (!this.failureHooks?.failAuditEvent) {
+        try {
+          await eventLog(this.root).append({
+            event: "owner_memory_mutation",
+            mutationId: req.mutationId,
+            operation: "supersede",
+            targetMemoryId: target.id,
+            memoryId: replacement.id,
+            version: replacement.version,
+            contentHash: replacement.contentHash,
+            at: nowIso,
+          });
+        } catch {
+          // canonical write is committed
+        }
+      }
+
+      let status: OwnerMemoryMutationStatusValue = "committed";
+      try {
+        if (this.failureHooks?.failFtsUpdate) {
+          throw new Error("simulated FTS update failure");
+        }
+        const projectionState = await this.strictIndexProjectionState();
+        rebuildFtsIndex(this.ftsProjectionInput(projectionState));
+      } catch {
+        status = "committed_with_index_rebuild_required";
+      }
+
+      const recordOutcome: DurableMutationRecord = {
+        mutationId: req.mutationId,
+        requestHash,
+        operation: "supersede",
+        status,
+        targetMemoryId: target.id,
+        memoryId: replacement.id,
+        version: replacement.version,
+        contentHash: replacement.contentHash,
+        appliedAt: nowIso,
+      };
+      await this.recordDurableMutation(recordOutcome);
+
+      return {
+        kind: "owner_memory_mutation",
+        schema: "memori-owner-memory-mutation/1",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        mutationId: req.mutationId,
+        operation: "supersede",
+        status,
+        targetMemoryId: target.id,
+        memoryId: replacement.id,
+        version: replacement.version,
+        contentHash: replacement.contentHash,
+        replay: false,
+        appliedAt: nowIso,
+      };
+    }
+
+    // req.operation === "expire"
+    const expiredTarget: MemoryRecordV1 = {
+      ...target,
+      status: "expired",
+      validity: {
+        ...target.validity,
+        expiresAt: req.expiresAt ?? nowIso,
+        lastReviewedAt: nowIso,
+      },
+      version: target.version + 1,
+      updatedAt: nowIso,
+      provenance: [
+        ...target.provenance,
+        {
+          sourceType: "manual",
+          observedAt: nowIso,
+          ...(req.expireNote ? { sourceExcerpt: req.expireNote } : {}),
+        },
+      ],
+      contentHash: "",
+    };
+    expiredTarget.contentHash = contentHashOf(expiredTarget);
+
+    validateMemoryRecord(expiredTarget);
+    verifyMemoryRecordHash(expiredTarget);
+
+    const rendered = renderCanonicalRecordMarkdown(expiredTarget);
+    if (Buffer.byteLength(rendered, "utf8") > MAX_MEMORY_RECORD_BYTES) {
+      throw new AuthorityError(
+        "invalid_request",
+        "rendered record exceeds byte limit",
+      );
+    }
+
+    if (this.failureHooks?.failCanonicalPublish) {
+      throw new Error("simulated canonical publish failure");
+    }
+
+    await atomicWrite(
+      path.join(dirs.memories, `${expiredTarget.id}.md`),
+      rendered,
+    );
+
+    this.manifest = readVault(this.root) ?? this.manifest;
+    this.manifest.indexRevision += 1;
+    this.manifest.updatedAt = nowIso;
+    await this.persistManifest();
+
+    if (!this.failureHooks?.failAuditEvent) {
+      try {
+        await eventLog(this.root).append({
+          event: "owner_memory_mutation",
+          mutationId: req.mutationId,
+          operation: "expire",
+          targetMemoryId: target.id,
+          memoryId: expiredTarget.id,
+          version: expiredTarget.version,
+          contentHash: expiredTarget.contentHash,
+          at: nowIso,
+        });
+      } catch {
+        // canonical write is committed
+      }
+    }
+
+    let status: OwnerMemoryMutationStatusValue = "committed";
+    try {
+      if (this.failureHooks?.failFtsUpdate) {
+        throw new Error("simulated FTS update failure");
+      }
+      const projectionState = await this.strictIndexProjectionState();
+      rebuildFtsIndex(this.ftsProjectionInput(projectionState));
+    } catch {
+      status = "committed_with_index_rebuild_required";
+    }
+
+    const recordOutcome: DurableMutationRecord = {
+      mutationId: req.mutationId,
+      requestHash,
+      operation: "expire",
+      status,
+      targetMemoryId: target.id,
+      memoryId: expiredTarget.id,
+      version: expiredTarget.version,
+      contentHash: expiredTarget.contentHash,
+      appliedAt: nowIso,
+    };
+    await this.recordDurableMutation(recordOutcome);
+
+    return {
+      kind: "owner_memory_mutation",
+      schema: "memori-owner-memory-mutation/1",
+      vaultId: this.vaultId,
+      vaultRevision: this.vaultRevision,
+      mutationId: req.mutationId,
+      operation: "expire",
+      status,
+      targetMemoryId: target.id,
+      memoryId: expiredTarget.id,
+      version: expiredTarget.version,
+      contentHash: expiredTarget.contentHash,
+      replay: false,
+      appliedAt: nowIso,
+    };
+  }
+
+  /**
+   * Owner memory history: strict, fail-closed history traversal.
+   * Current active leaf first, descending monotonically by version.
+   * Returns content-free metadata summaries.
+   */
+  async ownerMemoryHistory(
+    caller: Caller,
+    memoryId: string,
+    req: OwnerMemoryHistoryRequest = {},
+  ): Promise<OwnerMemoryHistoryResult> {
+    this.assertOwner(caller);
+    if (!isSafeMemoryId(memoryId)) {
+      throw new AuthorityError(
+        "invalid_request",
+        "memory identifier is invalid",
+      );
+    }
+    validateOwnerMemoryHistoryRequest(req);
+
+    return this.withPortableRead(async () => {
+      const tombstones = await this.strictTombstones();
+      if (isTombstoned(tombstones, memoryId, "memory")) {
+        throw new AuthorityError("not_found", "memory is unavailable");
+      }
+
+      const dirs = vaultPaths(this.root);
+      const targetPath = path.join(dirs.memories, `${memoryId}.md`);
+      let targetStat: fs.Stats;
+      try {
+        targetStat = fs.lstatSync(targetPath);
+      } catch {
+        throw new AuthorityError("not_found", "memory is unavailable");
+      }
+      if (!targetStat.isFile() || targetStat.isSymbolicLink()) {
+        throw new AuthorityError("not_found", "memory is unavailable");
+      }
+
+      const current = this.strictMemoryRecord(memoryId);
+
+      const historySummaries: OwnerMemoryHistorySummary[] = [];
+      const historyDir = dirs.historyMemories;
+      if (fs.existsSync(historyDir)) {
+        let entries: string[];
+        try {
+          entries = fs.readdirSync(historyDir);
+        } catch {
+          throw new AuthorityError(
+            "history_unavailable",
+            "memory history is unavailable",
+          );
+        }
+
+        const prefix = `${memoryId}.v`;
+        const suffix = ".json";
+        const matched = entries.filter(
+          (name) => name.startsWith(prefix) && name.endsWith(suffix),
+        );
+
+        const versionMap = new Map<number, Buffer>();
+        for (const filename of matched) {
+          const versionPart = filename.slice(prefix.length, -suffix.length);
+          if (!/^[1-9][0-9]*$/.test(versionPart)) {
+            throw new AuthorityError(
+              "history_unavailable",
+              "memory history is unavailable",
+            );
+          }
+          const vNum = Number.parseInt(versionPart, 10);
+          if (!Number.isSafeInteger(vNum) || vNum >= current.version) {
+            throw new AuthorityError(
+              "history_unavailable",
+              "memory history is unavailable",
+            );
+          }
+
+          const filePath = path.join(historyDir, filename);
+          let stat: fs.Stats;
+          try {
+            stat = fs.lstatSync(filePath);
+          } catch {
+            throw new AuthorityError(
+              "history_unavailable",
+              "memory history is unavailable",
+            );
+          }
+          if (!stat.isFile() || stat.isSymbolicLink()) {
+            throw new AuthorityError(
+              "history_unavailable",
+              "memory history is unavailable",
+            );
+          }
+
+          let fileBuf: Buffer;
+          try {
+            fileBuf = fs.readFileSync(filePath);
+          } catch {
+            throw new AuthorityError(
+              "history_unavailable",
+              "memory history is unavailable",
+            );
+          }
+          if (fileBuf.byteLength > MAX_MEMORY_RECORD_BYTES) {
+            throw new AuthorityError(
+              "history_unavailable",
+              "memory history is unavailable",
+            );
+          }
+
+          if (versionMap.has(vNum)) {
+            const existing = versionMap.get(vNum)!;
+            if (!existing.equals(fileBuf)) {
+              throw new AuthorityError(
+                "history_unavailable",
+                "memory history is unavailable",
+              );
+            }
+            continue;
+          }
+          versionMap.set(vNum, fileBuf);
+
+          let hRecord: unknown;
+          try {
+            hRecord = JSON.parse(fileBuf.toString("utf8"));
+          } catch {
+            throw new AuthorityError(
+              "history_unavailable",
+              "memory history is unavailable",
+            );
+          }
+
+          try {
+            validateMemoryRecord(hRecord);
+            verifyMemoryRecordHash(hRecord);
+          } catch {
+            throw new AuthorityError(
+              "history_unavailable",
+              "memory history is unavailable",
+            );
+          }
+
+          if (
+            hRecord.id !== memoryId ||
+            hRecord.vaultId !== this.vaultId ||
+            hRecord.version !== vNum
+          ) {
+            throw new AuthorityError(
+              "history_unavailable",
+              "memory history is unavailable",
+            );
+          }
+
+          historySummaries.push({
+            version: hRecord.version,
+            status: hRecord.status,
+            title: hRecord.title,
+            scope: hRecord.scope,
+            sensitivity: hRecord.sensitivity,
+            updatedAt: hRecord.updatedAt,
+            contentHash: hRecord.contentHash,
+            provenanceType:
+              hRecord.provenance[hRecord.provenance.length - 1]?.sourceType ??
+              "manual",
+            supersedes: [...hRecord.relations.supersedes],
+            supersededBy: [...hRecord.relations.supersededBy],
+            isCurrent: false,
+          });
+        }
+      }
+
+      const currentSummary: OwnerMemoryHistorySummary = {
+        version: current.version,
+        status: current.status,
+        title: current.title,
+        scope: current.scope,
+        sensitivity: current.sensitivity,
+        updatedAt: current.updatedAt,
+        contentHash: current.contentHash,
+        provenanceType:
+          current.provenance[current.provenance.length - 1]?.sourceType ??
+          "manual",
+        supersedes: [...current.relations.supersedes],
+        supersededBy: [...current.relations.supersededBy],
+        isCurrent: true,
+      };
+
+      const allVersions = [currentSummary, ...historySummaries];
+      allVersions.sort((left, right) => right.version - left.version);
+
+      const total = allVersions.length;
+      const limit = req.limit ?? 50;
+      let startIndex = 0;
+      if (req.cursor !== undefined) {
+        const found = allVersions.findIndex((v) => v.version < req.cursor!);
+        startIndex = found === -1 ? total : found;
+      }
+      const page = allVersions.slice(startIndex, startIndex + limit);
+      const truncated = startIndex + page.length < total;
+      const nextCursor = truncated ? page[page.length - 1]!.version : undefined;
+
+      const result: OwnerMemoryHistoryResult = {
+        kind: "owner_memory_history",
+        schema: "memori-owner-memory-history/1",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        memoryId,
+        total,
+        truncated,
+        ...(nextCursor !== undefined ? { nextCursor } : {}),
+        versions: page,
+        contentIncluded: false,
+      };
+
+      return result;
+    });
+  }
+
+  /**
+   * Status query for owner memory mutations.
+   * Returns bounded status metadata without memory content.
+   */
+  async ownerMemoryMutationStatus(
+    caller: Caller,
+    mutationId: string,
+  ): Promise<OwnerMemoryMutationStatusResult> {
+    this.assertOwner(caller);
+    if (!isSafeMemoryId(mutationId)) {
+      throw new AuthorityError(
+        "invalid_request",
+        "mutation identifier is invalid",
+      );
+    }
+    const record = this.memoryMutations.get(mutationId);
+    if (record === undefined) {
+      throw new AuthorityError("not_found", "mutation status is unavailable");
+    }
+    return {
+      kind: "owner_memory_mutation_status",
+      schema: "memori-owner-memory-mutation-status/1",
+      vaultId: this.vaultId,
+      vaultRevision: this.vaultRevision,
+      mutationId: record.mutationId,
+      operation: record.operation,
+      status: record.status,
+      targetMemoryId: record.targetMemoryId,
+      memoryId: record.memoryId,
+      version: record.version,
+      contentHash: record.contentHash,
+      appliedAt: record.appliedAt,
+      deleted: record.deleted,
+    };
+  }
+
+  private loadDurableMutations(): void {
+    this.memoryMutations.clear();
+    const mutationsFile = path.join(
+      vaultPaths(this.root).audit,
+      "mutations.jsonl",
+    );
+    let raw: string;
+    try {
+      raw = fs.readFileSync(mutationsFile, "utf8");
+    } catch {
+      return;
+    }
+    const lines = raw.split("\n");
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          typeof parsed.mutationId === "string" &&
+          typeof parsed.requestHash === "string" &&
+          typeof parsed.operation === "string" &&
+          typeof parsed.status === "string" &&
+          typeof parsed.appliedAt === "string"
+        ) {
+          this.memoryMutations.set(
+            parsed.mutationId,
+            parsed as DurableMutationRecord,
+          );
+        }
+      } catch {
+        // Skip malformed log entry
+      }
+    }
+  }
+
+  private async recordDurableMutation(
+    entry: DurableMutationRecord,
+  ): Promise<void> {
+    if (this.failureHooks?.failMutationOutcome) {
+      throw new Error("simulated mutation outcome failure");
+    }
+    if (this.memoryMutations.size >= 512) {
+      for (const [id, rec] of this.memoryMutations.entries()) {
+        if (
+          rec.status !== "outcome_unknown" &&
+          rec.status !== "pending" &&
+          rec.status !== "cleanup_pending"
+        ) {
+          this.memoryMutations.delete(id);
+          if (this.memoryMutations.size < 512) break;
+        }
+      }
+    }
+    this.memoryMutations.set(entry.mutationId, entry);
+    try {
+      await mutationLog(this.root).append(
+        entry as unknown as Record<string, unknown>,
+      );
+    } catch {
+      // In-memory entry preserved if append fails
+    }
+  }
+
+  /**
    * Strict, quarantine-free read of one canonical record leaf. Owner reads
    * never repair or rewrite canonical authority; a corrupt leaf closes the
    * read instead of being quarantined.
@@ -2626,7 +3762,9 @@ export class Authority {
           const replacement = this.recordFromProposalCandidate(
             proposal,
             candidate,
-            { supersedes: [targetId] },
+            {
+              supersedes: [targetId],
+            },
           );
           const writtenReplacement =
             await this.performCreateDurableRecord(replacement);

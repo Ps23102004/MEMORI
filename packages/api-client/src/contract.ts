@@ -24,6 +24,15 @@ import type {
   OwnerMemorySearchRequest,
   OwnerMemoryListResult,
   OwnerMemoryDetailResult,
+  OwnerMemoryCreateRequest,
+  OwnerMemoryMutationRequest,
+  OwnerMemoryMutationResult,
+  OwnerMemoryMutationStatusResult,
+  OwnerMemoryHistoryRequest,
+  OwnerMemoryHistoryResult,
+  OwnerMemoryHistorySummary,
+  OwnerMemoryMutationOperation,
+  OwnerMemoryMutationStatusValue,
   ProposalResult,
   ProposeRequest,
   PortableCommitRequest,
@@ -80,6 +89,15 @@ export type {
   PortableStatusRequest,
   SearchRequest,
   SearchResult,
+  OwnerMemoryCreateRequest,
+  OwnerMemoryMutationRequest,
+  OwnerMemoryMutationResult,
+  OwnerMemoryMutationStatusResult,
+  OwnerMemoryHistoryRequest,
+  OwnerMemoryHistoryResult,
+  OwnerMemoryHistorySummary,
+  OwnerMemoryMutationOperation,
+  OwnerMemoryMutationStatusValue,
 } from "@memori/schema";
 
 export interface Health {
@@ -224,6 +242,24 @@ export interface DaemonClient {
     memoryId: string,
     options?: RequestOptions,
   ): Promise<OwnerMemoryDetailResult>;
+  ownerCreateMemory(
+    request: OwnerMemoryCreateRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryMutationResult>;
+  ownerMutateMemory(
+    memoryId: string,
+    mutation: OwnerMemoryMutationRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryMutationResult>;
+  ownerMemoryHistory(
+    memoryId: string,
+    request?: OwnerMemoryHistoryRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryHistoryResult>;
+  ownerMemoryMutationStatus(
+    mutationId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryMutationStatusResult>;
 }
 
 /**

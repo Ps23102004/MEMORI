@@ -174,9 +174,24 @@
   memory-only owner Unlock/Lock/status and internal protected verify transport.
   F2A adds strict read-only owner proposal routes and clients. F2B adds the
   responsive read-only Review Inbox and a maintained five-viewport
-  Playwright/axe suite. No proposal decision lifecycle or other owner product
-  screen is implemented; the earlier F1 one-shot browser evidence remains
-  historical rather than a maintained F1-specific suite.
+  Playwright/axe suite. P0-WEB-F3 adds the complete proposal decision lifecycle
+  with two-step confirmation, inert hostile-text editing, no blind retry, and
+  synchronous purge on lock.
+- P0-CRUD-F1A and P0-CRUD-F1B establish the owner memory read, mutation, and
+  history security boundary. All memory endpoints require owner authorization;
+  assistant callers receive 403 `owner_required` without leaking resource
+  existence. Browser-origin mutation POSTs require single-use 64-character hex
+  CSRF tokens. Mutations enforce optimistic concurrency via `expectedVersion`
+  (returning 409 `version_conflict`) and prohibit sensitivity downgrades from
+  `highly_sensitive` (returning 400 `sensitivity_downgrade`). Historical version
+  summaries are strictly descending and content-free; any corrupt or missing
+  historical leaf causes fail-closed 503 `history_unavailable` without
+  quarantining or modifying files. Deletion is audited and tombstone-first,
+  unlinking the canonical markdown file while preserving historical JSON
+  snapshots. Mutation outcomes are persisted in `audit/mutations.jsonl` and
+  reloaded on authority startup, enabling reliable client outcome recovery via
+  `/v1/owner/memory-mutations/:mutationId` on network timeout without hazardous
+  blind retries.
 - Plain HTTP cannot authenticate the listener: a hostile local process may spoof
   a port or receive a bearer. Same-origin XSS, extensions, and DevTools can see
   or use the in-memory bearer. Close aborts in-flight work and drops the

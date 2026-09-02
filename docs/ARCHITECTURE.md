@@ -216,18 +216,61 @@ session-close purge, no mutation controls, no horizontal overflow, and zero axe
 violations across 15 scans. The package-pinned Chromium revision is provisioned
 explicitly with `pnpm setup:browsers`.
 
+## Owner memory mutations and history boundary
+
+P0-CRUD-F1B completes the versioned owner memory mutations and history surface
+on top of the canonical owner memory read foundation established in P0-CRUD-F1A:
+
+- **Strict Wire Contracts & Validation**: Wire types in `@memori/schema` define
+  `OwnerMemoryCreateRequest`, `OwnerMemoryMutationRequest` (`update`, `supersede`,
+  `expire`, `delete`), `OwnerMemoryMutationResult`, `OwnerMemoryMutationStatusResult`,
+  `OwnerMemoryHistoryRequest`, and `OwnerMemoryHistoryResult`. Fail-closed validators
+  enforce non-empty update patches, valid ISO timestamps, safe IDs, and bounded
+  page sizes (1–128).
+- **HTTP Route Family & CSRF Protection**: Dispatched under owner authorization only
+  (`POST /v1/owner/memories/create`, `POST /v1/owner/memories/:id/mutation`,
+  `GET /v1/owner/memories/:id/history`, `GET /v1/owner/memory-mutations/:mutationId`).
+  Assistant credentials receive 403 `owner_required`. Browser-origin mutation
+  POSTs require single-use 64-character hex CSRF tokens with no reuse. The
+  query-string-free security policy is preserved daemon-wide except for strictly
+  parsed pagination params (`limit`, `cursor`) on the history route.
+- **Optimistic Concurrency & Security Rules**: Mutations validate `expectedVersion`;
+  a mismatch throws `version_conflict` (HTTP 409). Attempted sensitivity
+  downgrades (e.g. lowering from `highly_sensitive`) throw `sensitivity_downgrade`
+  (HTTP 400).
+- **Version Archiving & Atomic Persistence**: Prior versions are snapshotted to
+  `history/memories/${id}.v${version}.json` before the active markdown file
+  (`memories/${id}.md`) is updated. The active record version is monotonically
+  incremented and the FTS5 projection is refreshed compare-and-swap.
+- **Audited Tombstone-First Deletion**: Deleting a memory persists an audited
+  tombstone to `records/tombstones/`, removes the canonical markdown file, purges
+  the record from FTS5 index, and records `memory_deleted` in the audit log.
+  Historical JSON snapshots are preserved for audit inspection.
+- **Durable Mutation Registry & Outcome Recovery**: Mutation outcomes are recorded
+  in an append-only JSONL log (`audit/mutations.jsonl`) and held in an in-memory
+  registry reloaded at authority startup. If a client-side timeout occurs while a
+  mutation is in-flight, the client can recover the outcome via
+  `GET /v1/owner/memory-mutations/:mutationId` without re-executing.
+- **Fail-Closed History Reader**: Memory history returns strictly descending
+  version summaries with `contentIncluded: false`. Any corrupted or missing
+  historical leaf throws `history_unavailable` (HTTP 503) fail-closed without
+  quarantining or modifying files.
+- **Client Transport Hardening**: Both `LoopbackDaemonClient` and `BrowserOwnerSession`
+  expose typed mutation, history, and status methods with strict response
+  validation, CSRF lifecycle integration, and no blind retries.
+
 ## Deliberate residual boundaries
 
 - The complete-record hash intentionally rejects records written under the older
   partial hash contract; no automatic legacy migration exists yet.
 - Complete deletion propagation through cache/vector surfaces, a web backup
-  and restore workflow, `.mem` archive conformance, Review Inbox decision
-  lifecycle, remaining owner product screens, Ollama integration, and packaging
-  as a desktop application remain future work. Truthful browser health,
-  memory-only owner session admission, strict read-only owner proposal
-  APIs/clients, a responsive read-only Review Inbox with a durable browser/axe
-  regression gate, strict local `.mbak` publication, isolated absent-destination
-  restore, and owner HTTP/API-client/CLI workflows exist.
+  and restore workflow, `.mem` archive conformance, Memory Library UI and
+  Quick Capture UI, remaining owner product screens, Ollama integration, and
+  packaging as a desktop application remain future work. Truthful browser health,
+  memory-only owner session admission, strict proposal decision lifecycle,
+  read-only Review Inbox with browser/axe gate, strict local `.mbak` publication,
+  isolated absent-destination restore, owner memory reads (F1A), and versioned
+  owner memory mutations and history (F1B) exist.
 - Plain HTTP provides no listener authenticity; a hostile local process can
   spoof a port or receive a bearer. Same-origin XSS, extensions, and DevTools can
   observe or use the bearer. Session close aborts and drops the JavaScript

@@ -17,7 +17,13 @@ import {
   type VerifyReport,
   type Health,
 } from "./response.ts";
-import type { MemoryRecordV1, HandoffCapsuleV1 } from "@memori/schema";
+import type {
+  MemoryRecordV1,
+  HandoffCapsuleV1,
+  OwnerMemoryCreateRequest,
+  OwnerMemoryMutationRequest,
+  OwnerMemoryHistoryRequest,
+} from "@memori/schema";
 import {
   MAX_PUBLIC_PORTABLE_SUMMARY_BYTES,
   PortableTransactionError,
@@ -546,6 +552,141 @@ const memorySearchBody = z
   })
   .strict();
 
+const memoryCreateSharingSchema = z
+  .object({
+    defaultDecision: z.enum(["deny", "allow"]),
+    allowedAssistantIds: z.array(resourceIdSchema).max(1024),
+    deniedAssistantIds: z.array(resourceIdSchema).max(1024),
+    allowedPurposes: z.array(z.string().min(1).max(256)).max(1024),
+    deniedPurposes: z.array(z.string().min(1).max(256)).max(1024),
+    allowedProjectIds: z.array(resourceIdSchema).max(1024),
+  })
+  .strict();
+
+const memoryCreateValiditySchema = z
+  .object({
+    validFrom: z.string().optional(),
+    validTo: z.string().optional(),
+    expiresAt: z.string().optional(),
+    lastReviewedAt: z.string().optional(),
+    reviewAfter: z.string().optional(),
+  })
+  .strict();
+
+const memoryCreateBody = z
+  .object({
+    mutationId: resourceIdSchema,
+    title: z.string().min(1).max(512),
+    canonicalText: z.string().min(1).max(32000),
+    type: typeEnum,
+    scope: scopeSchema.optional(),
+    tags: z.array(z.string().min(1).max(128)).max(128).optional(),
+    sensitivity: sensitivityEnum.optional(),
+    sensitivityReasons: z.array(z.string().min(1).max(512)).max(64).optional(),
+    importance: z.number().min(0).max(1).optional(),
+    confidence: z.number().min(0).max(1).optional(),
+    validity: memoryCreateValiditySchema.optional(),
+    sharing: memoryCreateSharingSchema.optional(),
+    sourceNote: z.string().min(1).max(4000).optional(),
+  })
+  .strict();
+
+const memoryUpdatePatchSchema = z
+  .object({
+    title: z.string().min(1).max(512).optional(),
+    canonicalText: z.string().min(1).max(32000).optional(),
+    type: typeEnum.optional(),
+    scope: scopeSchema.optional(),
+    tags: z.array(z.string().min(1).max(128)).max(128).optional(),
+    sensitivity: sensitivityEnum.optional(),
+    sensitivityReasons: z.array(z.string().min(1).max(512)).max(64).optional(),
+    importance: z.number().min(0).max(1).optional(),
+    confidence: z.number().min(0).max(1).optional(),
+    validity: memoryCreateValiditySchema.optional(),
+    sharing: memoryCreateSharingSchema.optional(),
+  })
+  .strict();
+
+const memoryMutationBody = z.discriminatedUnion("operation", [
+  z
+    .object({
+      operation: z.literal("update"),
+      mutationId: resourceIdSchema,
+      expectedVersion: z.number().int().positive(),
+      patch: memoryUpdatePatchSchema,
+      editNote: z.string().min(1).max(4000).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("supersede"),
+      mutationId: resourceIdSchema,
+      expectedVersion: z.number().int().positive(),
+      replacement: z
+        .object({
+          title: z.string().min(1).max(512),
+          canonicalText: z.string().min(1).max(32000),
+          type: typeEnum,
+          scope: scopeSchema.optional(),
+          tags: z.array(z.string().min(1).max(128)).max(128).optional(),
+          sensitivity: sensitivityEnum.optional(),
+          sensitivityReasons: z
+            .array(z.string().min(1).max(512))
+            .max(64)
+            .optional(),
+          importance: z.number().min(0).max(1).optional(),
+          confidence: z.number().min(0).max(1).optional(),
+          validity: memoryCreateValiditySchema.optional(),
+          sharing: memoryCreateSharingSchema.optional(),
+        })
+        .strict(),
+      supersedeNote: z.string().min(1).max(4000).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("expire"),
+      mutationId: resourceIdSchema,
+      expectedVersion: z.number().int().positive(),
+      expiresAt: z.string().optional(),
+      expireNote: z.string().min(1).max(4000).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("delete"),
+      mutationId: resourceIdSchema,
+      expectedVersion: z.number().int().positive().optional(),
+      reason: z.string().min(1).max(8000),
+    })
+    .strict(),
+]);
+
+function parseHistoryQuery(
+  searchParams: URLSearchParams,
+): { ok: true; value: OwnerMemoryHistoryRequest } | { ok: false } {
+  const result: OwnerMemoryHistoryRequest = {};
+  for (const [key] of searchParams.entries()) {
+    if (key !== "limit" && key !== "cursor") return { ok: false };
+  }
+  const limitStr = searchParams.get("limit");
+  if (limitStr !== null) {
+    if (!/^[1-9][0-9]*$/.test(limitStr)) return { ok: false };
+    const limit = Number.parseInt(limitStr, 10);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      return { ok: false };
+    result.limit = limit;
+  }
+  const cursorStr = searchParams.get("cursor");
+  if (cursorStr !== null) {
+    if (!/^[1-9][0-9]*$/.test(cursorStr)) return { ok: false };
+    const cursor = Number.parseInt(cursorStr, 10);
+    if (!Number.isSafeInteger(cursor) || cursor < 1) return { ok: false };
+    result.cursor = cursor;
+  }
+  return { ok: true, value: result };
+}
+
 const assistantIdSchema = z
   .string()
   .min(1)
@@ -873,7 +1014,13 @@ function parseRequestTarget(raw: string | undefined): URL | null {
     return null;
   try {
     const parsed = new URL(raw, "http://127.0.0.1");
-    return parsed.search === "" && parsed.hash === "" ? parsed : null;
+    if (parsed.hash !== "") return null;
+    if (
+      parsed.search !== "" &&
+      ownerMemoryHistoryTarget(parsed.pathname) === undefined
+    )
+      return null;
+    return parsed;
   } catch {
     return null;
   }
@@ -1642,6 +1789,12 @@ function authorityFailure(error: unknown): { status: number; code: string } {
       return { status: 408, code: "request_timeout" };
     case "conflict":
       return { status: 409, code: "conflict" };
+    case "version_conflict":
+      return { status: 409, code: "version_conflict" };
+    case "sensitivity_downgrade":
+      return { status: 400, code: "sensitivity_downgrade" };
+    case "history_unavailable":
+      return { status: 503, code: "history_unavailable" };
     case "propose_only_violation":
       return { status: 409, code: "propose_only_violation" };
     case "proposal_already_decided":
@@ -1718,6 +1871,10 @@ function ownerRoute(pathname: string): boolean {
     ownerProposalDetailId(pathname) !== undefined ||
     ownerProposalDecisionTarget(pathname) !== undefined ||
     pathname === "/v1/owner/memories" ||
+    pathname === "/v1/owner/memories/create" ||
+    ownerMemoryHistoryTarget(pathname) !== undefined ||
+    ownerMemoryMutationTarget(pathname) !== undefined ||
+    ownerMemoryMutationStatusTarget(pathname) !== undefined ||
     ownerMemoryDetailId(pathname) !== undefined ||
     pathname === "/v1/verify" ||
     pathname === "/v1/rebuild" ||
@@ -1771,6 +1928,8 @@ function ownerProposalDetailId(pathname: string): string | undefined {
 function ownerMemoryDetailId(pathname: string): string | undefined {
   const prefix = "/v1/owner/memories/";
   if (!pathname.startsWith(prefix)) return;
+  if (pathname === "/v1/owner/memories/create") return;
+  if (pathname.endsWith("/history") || pathname.endsWith("/mutation")) return;
   const memoryId = pathname.slice(prefix.length);
   if (
     memoryId.length === 0 ||
@@ -1781,6 +1940,62 @@ function ownerMemoryDetailId(pathname: string): string | undefined {
   )
     return;
   return memoryId;
+}
+
+/** Exact one-segment owner memory history route; no wildcard dispatch. */
+function ownerMemoryHistoryTarget(pathname: string): string | undefined {
+  const prefix = "/v1/owner/memories/";
+  const suffix = "/history";
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return;
+  const memoryId = pathname.slice(
+    prefix.length,
+    pathname.length - suffix.length,
+  );
+  if (
+    memoryId.length === 0 ||
+    memoryId.includes("/") ||
+    memoryId.includes("%") ||
+    memoryId === "." ||
+    memoryId === ".."
+  )
+    return;
+  return memoryId;
+}
+
+/** Exact one-segment owner memory mutation route; no wildcard dispatch. */
+function ownerMemoryMutationTarget(pathname: string): string | undefined {
+  const prefix = "/v1/owner/memories/";
+  const suffix = "/mutation";
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return;
+  const memoryId = pathname.slice(
+    prefix.length,
+    pathname.length - suffix.length,
+  );
+  if (
+    memoryId.length === 0 ||
+    memoryId.includes("/") ||
+    memoryId.includes("%") ||
+    memoryId === "." ||
+    memoryId === ".."
+  )
+    return;
+  return memoryId;
+}
+
+/** Exact one-segment owner memory mutation status route; no wildcard dispatch. */
+function ownerMemoryMutationStatusTarget(pathname: string): string | undefined {
+  const prefix = "/v1/owner/memory-mutations/";
+  if (!pathname.startsWith(prefix)) return;
+  const mutationId = pathname.slice(prefix.length);
+  if (
+    mutationId.length === 0 ||
+    mutationId.includes("/") ||
+    mutationId.includes("%") ||
+    mutationId === "." ||
+    mutationId === ".."
+  )
+    return;
+  return mutationId;
 }
 
 function sendPreflight(res: http.ServerResponse, origin: string): void {
@@ -1987,6 +2202,70 @@ async function handleRequest(
         res,
         200,
         await runtime.authority.ownerMemoryLibraryList(caller, parsed.data),
+        responseConfig,
+      );
+    }
+    if (pathname === "/v1/owner/memories/create" && method === "POST") {
+      const parsed = memoryCreateBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "invalid_request", responseConfig);
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () =>
+          runtime.authority.ownerCreateMemory(
+            caller,
+            parsed.data as OwnerMemoryCreateRequest,
+          ),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      return send(res, 200, dispatched.value, responseConfig);
+    }
+    const mutationTargetId = ownerMemoryMutationTarget(pathname);
+    if (mutationTargetId !== undefined && method === "POST") {
+      const parsed = memoryMutationBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "invalid_request", responseConfig);
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () =>
+          runtime.authority.ownerMutateMemory(
+            caller,
+            mutationTargetId,
+            parsed.data as OwnerMemoryMutationRequest,
+          ),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      return send(res, 200, dispatched.value, responseConfig);
+    }
+    const historyTargetId = ownerMemoryHistoryTarget(pathname);
+    if (historyTargetId !== undefined && method === "GET") {
+      const parsedQuery = parseHistoryQuery(target.searchParams);
+      if (!parsedQuery.ok)
+        return fail(res, 400, "invalid_request", responseConfig);
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerMemoryHistory(
+          caller,
+          historyTargetId,
+          parsedQuery.value,
+        ),
+        responseConfig,
+      );
+    }
+    const mutationStatusId = ownerMemoryMutationStatusTarget(pathname);
+    if (mutationStatusId !== undefined && method === "GET") {
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerMemoryMutationStatus(
+          caller,
+          mutationStatusId,
+        ),
         responseConfig,
       );
     }

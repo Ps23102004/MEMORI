@@ -19,6 +19,9 @@ const OWNER_PROPOSAL_DECISION_RESPONSE_BYTES = 64 * 1024;
 const OWNER_PROPOSAL_LIST_RESPONSE_BYTES = 512 * 1024;
 const OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES = 512 * 1024;
 const MAX_OWNER_PROPOSAL_SERIALIZED_BYTES = 256 * 1024;
+const OWNER_MEMORY_MUTATION_RESPONSE_BYTES = 64 * 1024;
+const OWNER_MEMORY_MUTATION_STATUS_RESPONSE_BYTES = 64 * 1024;
+const OWNER_MEMORY_HISTORY_RESPONSE_BYTES = 256 * 1024;
 
 export interface BrowserOwnerStatus {
   vault: { id: string; indexRevision: number; available: boolean };
@@ -106,6 +109,203 @@ type BrowserOwnerProposalOperation =
   "create" | "update" | "supersede" | "expire" | "delete_request";
 type BrowserOwnerProposalStatus =
   "pending" | "approved" | "edited_and_approved" | "rejected" | "merged";
+
+export type BrowserOwnerMemoryMutationOperation =
+  "create" | "update" | "supersede" | "expire" | "delete";
+
+export type BrowserOwnerMemoryMutationStatusValue =
+  | "pending"
+  | "committed"
+  | "committed_with_index_rebuild_required"
+  | "rejected"
+  | "conflict"
+  | "cleanup_pending"
+  | "outcome_unknown";
+
+export interface BrowserOwnerMemoryCreateRequest {
+  mutationId: string;
+  title: string;
+  canonicalText: string;
+  type: BrowserOwnerMemoryType;
+  scope?: {
+    kind: BrowserOwnerScopeKind;
+    id?: string;
+  };
+  tags?: string[];
+  sensitivity?: BrowserOwnerSensitivity;
+  sensitivityReasons?: string[];
+  importance?: number;
+  confidence?: number;
+  validity?: {
+    validFrom?: string;
+    validTo?: string;
+    expiresAt?: string;
+    lastReviewedAt?: string;
+    reviewAfter?: string;
+  };
+  sharing?: {
+    defaultDecision: "deny" | "allow";
+    allowedAssistantIds: string[];
+    deniedAssistantIds: string[];
+    allowedPurposes: string[];
+    deniedPurposes: string[];
+    allowedProjectIds: string[];
+  };
+  sourceNote?: string;
+}
+
+export type BrowserOwnerMemoryMutationRequest =
+  | {
+      operation: "update";
+      mutationId: string;
+      expectedVersion: number;
+      patch: {
+        title?: string;
+        canonicalText?: string;
+        type?: BrowserOwnerMemoryType;
+        scope?: {
+          kind: BrowserOwnerScopeKind;
+          id?: string;
+        };
+        tags?: string[];
+        sensitivity?: BrowserOwnerSensitivity;
+        sensitivityReasons?: string[];
+        importance?: number;
+        confidence?: number;
+        validity?: {
+          validFrom?: string;
+          validTo?: string;
+          expiresAt?: string;
+          lastReviewedAt?: string;
+          reviewAfter?: string;
+        };
+        sharing?: {
+          defaultDecision: "deny" | "allow";
+          allowedAssistantIds: string[];
+          deniedAssistantIds: string[];
+          allowedPurposes: string[];
+          deniedPurposes: string[];
+          allowedProjectIds: string[];
+        };
+      };
+      editNote?: string;
+    }
+  | {
+      operation: "supersede";
+      mutationId: string;
+      expectedVersion: number;
+      replacement: {
+        title: string;
+        canonicalText: string;
+        type: BrowserOwnerMemoryType;
+        scope?: {
+          kind: BrowserOwnerScopeKind;
+          id?: string;
+        };
+        tags?: string[];
+        sensitivity?: BrowserOwnerSensitivity;
+        sensitivityReasons?: string[];
+        importance?: number;
+        confidence?: number;
+        validity?: {
+          validFrom?: string;
+          validTo?: string;
+          expiresAt?: string;
+          lastReviewedAt?: string;
+          reviewAfter?: string;
+        };
+        sharing?: {
+          defaultDecision: "deny" | "allow";
+          allowedAssistantIds: string[];
+          deniedAssistantIds: string[];
+          allowedPurposes: string[];
+          deniedPurposes: string[];
+          allowedProjectIds: string[];
+        };
+      };
+      supersedeNote?: string;
+    }
+  | {
+      operation: "expire";
+      mutationId: string;
+      expectedVersion: number;
+      expiresAt?: string;
+      expireNote?: string;
+    }
+  | {
+      operation: "delete";
+      mutationId: string;
+      expectedVersion?: number;
+      reason: string;
+    };
+
+export interface BrowserOwnerMemoryMutationResult {
+  kind: "owner_memory_mutation";
+  schema: "memori-owner-memory-mutation/1";
+  vaultId: string;
+  vaultRevision: string;
+  mutationId: string;
+  operation: BrowserOwnerMemoryMutationOperation;
+  status: BrowserOwnerMemoryMutationStatusValue;
+  targetMemoryId?: string;
+  memoryId?: string;
+  version?: number;
+  contentHash?: string;
+  replay: boolean;
+  appliedAt: string;
+  deleted?: boolean;
+}
+
+export interface BrowserOwnerMemoryMutationStatusResult {
+  kind: "owner_memory_mutation_status";
+  schema: "memori-owner-memory-mutation-status/1";
+  vaultId: string;
+  vaultRevision: string;
+  mutationId: string;
+  operation: BrowserOwnerMemoryMutationOperation;
+  status: BrowserOwnerMemoryMutationStatusValue;
+  targetMemoryId?: string;
+  memoryId?: string;
+  version?: number;
+  contentHash?: string;
+  appliedAt?: string;
+  deleted?: boolean;
+}
+
+export interface BrowserOwnerMemoryHistoryRequest {
+  limit?: number;
+  cursor?: number;
+}
+
+export interface BrowserOwnerMemoryHistorySummary {
+  version: number;
+  status: "active" | "archived" | "tombstoned" | "superseded" | "expired";
+  title: string;
+  scope: {
+    kind: BrowserOwnerScopeKind;
+    id?: string;
+  };
+  sensitivity: BrowserOwnerSensitivity;
+  updatedAt: string;
+  contentHash: string;
+  provenanceType: string;
+  supersedes: string[];
+  supersededBy: string[];
+  isCurrent: boolean;
+}
+
+export interface BrowserOwnerMemoryHistoryResult {
+  kind: "owner_memory_history";
+  schema: "memori-owner-memory-history/1";
+  vaultId: string;
+  vaultRevision: string;
+  memoryId: string;
+  total: number;
+  truncated: boolean;
+  nextCursor?: number;
+  versions: BrowserOwnerMemoryHistorySummary[];
+  contentIncluded: false;
+}
 
 export interface BrowserOwnerProposal {
   schemaVersion: 1;
@@ -265,6 +465,42 @@ export interface BrowserOwnerSession {
     request: BrowserOwnerDecisionRequest,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerProposalDecision>>;
+  createMemory(
+    request: BrowserOwnerMemoryCreateRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationResult>>;
+  ownerCreateMemory(
+    request: BrowserOwnerMemoryCreateRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationResult>>;
+  mutateMemory(
+    memoryId: string,
+    mutation: BrowserOwnerMemoryMutationRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationResult>>;
+  ownerMutateMemory(
+    memoryId: string,
+    mutation: BrowserOwnerMemoryMutationRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationResult>>;
+  memoryHistory(
+    memoryId: string,
+    request?: BrowserOwnerMemoryHistoryRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryHistoryResult>>;
+  ownerMemoryHistory(
+    memoryId: string,
+    request?: BrowserOwnerMemoryHistoryRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryHistoryResult>>;
+  memoryMutationStatus(
+    mutationId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationStatusResult>>;
+  ownerMemoryMutationStatus(
+    mutationId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationStatusResult>>;
   /** Observe automatic idle/authentication locks without receiving authority. */
   onClose(listener: () => void): () => void;
   /** Drops the bearer reference and aborts in-flight work; it does not rotate it. */
@@ -1239,6 +1475,396 @@ function parseCsrf(value: unknown): string | undefined {
     : undefined;
 }
 
+function parseBrowserOwnerMemoryMutationResult(
+  value: unknown,
+  expectedMutationId: string,
+): BrowserOwnerMemoryMutationResult | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "mutationId",
+      "operation",
+      "status",
+      "replay",
+      "appliedAt",
+    ],
+    ["targetMemoryId", "memoryId", "version", "contentHash", "deleted"],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_memory_mutation" ||
+    row.schema !== "memori-owner-memory-mutation/1" ||
+    typeof row.replay !== "boolean"
+  )
+    return;
+  const vaultId = proposalId(row.vaultId as string);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  const mutationIdParsed = proposalId(row.mutationId as string);
+  const appliedAt = canonicalIso(row.appliedAt);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    mutationIdParsed !== expectedMutationId ||
+    appliedAt === undefined
+  )
+    return;
+  const op = row.operation;
+  if (
+    op !== "create" &&
+    op !== "update" &&
+    op !== "supersede" &&
+    op !== "expire" &&
+    op !== "delete"
+  )
+    return;
+  const status = row.status;
+  if (
+    status !== "pending" &&
+    status !== "committed" &&
+    status !== "committed_with_index_rebuild_required" &&
+    status !== "rejected" &&
+    status !== "conflict" &&
+    status !== "cleanup_pending" &&
+    status !== "outcome_unknown"
+  )
+    return;
+
+  let targetMemoryId: string | undefined;
+  if (row.targetMemoryId !== undefined) {
+    targetMemoryId = proposalId(row.targetMemoryId as string);
+    if (targetMemoryId === undefined) return;
+  }
+  let memoryId: string | undefined;
+  if (row.memoryId !== undefined) {
+    memoryId = proposalId(row.memoryId as string);
+    if (memoryId === undefined) return;
+  }
+  let version: number | undefined;
+  if (row.version !== undefined) {
+    if (
+      typeof row.version !== "number" ||
+      !Number.isSafeInteger(row.version) ||
+      row.version < 1
+    )
+      return;
+    version = row.version;
+  }
+  let contentHash: string | undefined;
+  if (row.contentHash !== undefined) {
+    if (
+      typeof row.contentHash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(row.contentHash)
+    )
+      return;
+    contentHash = row.contentHash;
+  }
+  let deleted: boolean | undefined;
+  if (row.deleted !== undefined) {
+    if (typeof row.deleted !== "boolean") return;
+    deleted = row.deleted;
+  }
+
+  return {
+    kind: "owner_memory_mutation",
+    schema: "memori-owner-memory-mutation/1",
+    vaultId,
+    vaultRevision,
+    mutationId: mutationIdParsed,
+    operation: op,
+    status,
+    ...(targetMemoryId !== undefined ? { targetMemoryId } : {}),
+    ...(memoryId !== undefined ? { memoryId } : {}),
+    ...(version !== undefined ? { version } : {}),
+    ...(contentHash !== undefined ? { contentHash } : {}),
+    replay: row.replay,
+    appliedAt,
+    ...(deleted !== undefined ? { deleted } : {}),
+  };
+}
+
+function parseBrowserOwnerMemoryMutationStatusResult(
+  value: unknown,
+  expectedMutationId: string,
+): BrowserOwnerMemoryMutationStatusResult | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "mutationId",
+      "operation",
+      "status",
+    ],
+    [
+      "targetMemoryId",
+      "memoryId",
+      "version",
+      "contentHash",
+      "appliedAt",
+      "deleted",
+    ],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_memory_mutation_status" ||
+    row.schema !== "memori-owner-memory-mutation-status/1"
+  )
+    return;
+  const vaultId = proposalId(row.vaultId as string);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  const mutationIdParsed = proposalId(row.mutationId as string);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    mutationIdParsed !== expectedMutationId
+  )
+    return;
+  const op = row.operation;
+  if (
+    op !== "create" &&
+    op !== "update" &&
+    op !== "supersede" &&
+    op !== "expire" &&
+    op !== "delete"
+  )
+    return;
+  const status = row.status;
+  if (
+    status !== "pending" &&
+    status !== "committed" &&
+    status !== "committed_with_index_rebuild_required" &&
+    status !== "rejected" &&
+    status !== "conflict" &&
+    status !== "cleanup_pending" &&
+    status !== "outcome_unknown"
+  )
+    return;
+
+  let targetMemoryId: string | undefined;
+  if (row.targetMemoryId !== undefined) {
+    targetMemoryId = proposalId(row.targetMemoryId as string);
+    if (targetMemoryId === undefined) return;
+  }
+  let memoryId: string | undefined;
+  if (row.memoryId !== undefined) {
+    memoryId = proposalId(row.memoryId as string);
+    if (memoryId === undefined) return;
+  }
+  let version: number | undefined;
+  if (row.version !== undefined) {
+    if (
+      typeof row.version !== "number" ||
+      !Number.isSafeInteger(row.version) ||
+      row.version < 1
+    )
+      return;
+    version = row.version;
+  }
+  let contentHash: string | undefined;
+  if (row.contentHash !== undefined) {
+    if (
+      typeof row.contentHash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(row.contentHash)
+    )
+      return;
+    contentHash = row.contentHash;
+  }
+  let appliedAt: string | undefined;
+  if (row.appliedAt !== undefined) {
+    appliedAt = canonicalIso(row.appliedAt);
+    if (appliedAt === undefined) return;
+  }
+  let deleted: boolean | undefined;
+  if (row.deleted !== undefined) {
+    if (typeof row.deleted !== "boolean") return;
+    deleted = row.deleted;
+  }
+
+  return {
+    kind: "owner_memory_mutation_status",
+    schema: "memori-owner-memory-mutation-status/1",
+    vaultId,
+    vaultRevision,
+    mutationId: mutationIdParsed,
+    operation: op,
+    status,
+    ...(targetMemoryId !== undefined ? { targetMemoryId } : {}),
+    ...(memoryId !== undefined ? { memoryId } : {}),
+    ...(version !== undefined ? { version } : {}),
+    ...(contentHash !== undefined ? { contentHash } : {}),
+    ...(appliedAt !== undefined ? { appliedAt } : {}),
+    ...(deleted !== undefined ? { deleted } : {}),
+  };
+}
+
+function parseBrowserOwnerMemoryHistoryResult(
+  value: unknown,
+  expectedMemoryId: string,
+): BrowserOwnerMemoryHistoryResult | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "memoryId",
+      "total",
+      "truncated",
+      "versions",
+      "contentIncluded",
+    ],
+    ["nextCursor"],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_memory_history" ||
+    row.schema !== "memori-owner-memory-history/1" ||
+    row.contentIncluded !== false ||
+    typeof row.truncated !== "boolean" ||
+    typeof row.total !== "number" ||
+    !Number.isSafeInteger(row.total) ||
+    row.total < 0 ||
+    !Array.isArray(row.versions)
+  )
+    return;
+  const vaultId = proposalId(row.vaultId as string);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  const memoryIdParsed = proposalId(row.memoryId as string);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    memoryIdParsed !== expectedMemoryId
+  )
+    return;
+
+  let nextCursor: number | undefined;
+  if (row.nextCursor !== undefined) {
+    if (
+      typeof row.nextCursor !== "number" ||
+      !Number.isSafeInteger(row.nextCursor) ||
+      row.nextCursor < 1
+    )
+      return;
+    nextCursor = row.nextCursor;
+  }
+
+  const versions: BrowserOwnerMemoryHistorySummary[] = [];
+  const seenVersions = new Set<number>();
+  let prevVersion: number | undefined;
+
+  for (const item of row.versions) {
+    const v = exactRecord(
+      item,
+      [
+        "version",
+        "status",
+        "title",
+        "scope",
+        "sensitivity",
+        "updatedAt",
+        "contentHash",
+        "provenanceType",
+        "supersedes",
+        "supersededBy",
+        "isCurrent",
+      ],
+      [],
+    );
+    if (v === undefined) return;
+    if (
+      typeof v.version !== "number" ||
+      !Number.isSafeInteger(v.version) ||
+      v.version < 1
+    )
+      return;
+    if (seenVersions.has(v.version)) return;
+    seenVersions.add(v.version);
+
+    if (prevVersion !== undefined && v.version >= prevVersion) return;
+    prevVersion = v.version;
+
+    if (
+      typeof v.status !== "string" ||
+      (v.status !== "active" &&
+        v.status !== "archived" &&
+        v.status !== "tombstoned" &&
+        v.status !== "superseded" &&
+        v.status !== "expired")
+    )
+      return;
+
+    const title = boundedUtf8(v.title, 512);
+    if (title === undefined) return;
+
+    if (!isRecord(v.scope) || typeof v.scope.kind !== "string") return;
+
+    if (
+      typeof v.sensitivity !== "string" ||
+      (v.sensitivity !== "normal" &&
+        v.sensitivity !== "personal" &&
+        v.sensitivity !== "private" &&
+        v.sensitivity !== "highly_sensitive")
+    )
+      return;
+
+    const updatedAt = canonicalIso(v.updatedAt);
+    if (updatedAt === undefined) return;
+
+    if (
+      typeof v.contentHash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(v.contentHash)
+    )
+      return;
+
+    if (typeof v.provenanceType !== "string" || v.provenanceType.length === 0)
+      return;
+
+    if (!Array.isArray(v.supersedes) || !Array.isArray(v.supersededBy)) return;
+    for (const sid of v.supersedes) {
+      if (typeof sid !== "string" || proposalId(sid) === undefined) return;
+    }
+    for (const sid of v.supersededBy) {
+      if (typeof sid !== "string" || proposalId(sid) === undefined) return;
+    }
+
+    if (typeof v.isCurrent !== "boolean") return;
+
+    versions.push({
+      version: v.version,
+      status: v.status as any,
+      title,
+      scope: v.scope as any,
+      sensitivity: v.sensitivity as any,
+      updatedAt,
+      contentHash: v.contentHash,
+      provenanceType: v.provenanceType as any,
+      supersedes: [...v.supersedes],
+      supersededBy: [...v.supersededBy],
+      isCurrent: v.isCurrent,
+    });
+  }
+
+  return {
+    kind: "owner_memory_history",
+    schema: "memori-owner-memory-history/1",
+    vaultId,
+    vaultRevision,
+    memoryId: memoryIdParsed,
+    total: row.total,
+    truncated: row.truncated,
+    ...(nextCursor !== undefined ? { nextCursor } : {}),
+    versions,
+    contentIncluded: false,
+  };
+}
+
 function declaredLength(response: Response): number | undefined | "invalid" {
   const raw = response.headers.get("content-length");
   if (raw === null) return;
@@ -1488,6 +2114,207 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     }
   }
 
+  async createMemory(
+    request: BrowserOwnerMemoryCreateRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationResult>> {
+    if (
+      !isRecord(request) ||
+      typeof request.mutationId !== "string" ||
+      proposalId(request.mutationId) === undefined ||
+      typeof request.title !== "string" ||
+      request.title.length === 0 ||
+      new TextEncoder().encode(request.title).byteLength > 512 ||
+      typeof request.canonicalText !== "string" ||
+      request.canonicalText.length === 0 ||
+      new TextEncoder().encode(request.canonicalText).byteLength > 32_000 ||
+      typeof request.type !== "string"
+    )
+      return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        "/v1/owner/memories/create",
+        request,
+        OWNER_MEMORY_MUTATION_RESPONSE_BYTES,
+        (value: unknown) =>
+          parseBrowserOwnerMemoryMutationResult(value, request.mutationId),
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  ownerCreateMemory(
+    request: BrowserOwnerMemoryCreateRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationResult>> {
+    return this.createMemory(request, options);
+  }
+
+  async mutateMemory(
+    memoryIdInput: string,
+    mutation: BrowserOwnerMemoryMutationRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationResult>> {
+    const id = proposalId(memoryIdInput);
+    if (id === undefined) return failure("invalid_options");
+    if (
+      !isRecord(mutation) ||
+      typeof mutation.operation !== "string" ||
+      typeof mutation.mutationId !== "string" ||
+      proposalId(mutation.mutationId) === undefined
+    )
+      return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        `/v1/owner/memories/${id}/mutation`,
+        mutation,
+        OWNER_MEMORY_MUTATION_RESPONSE_BYTES,
+        (value: unknown) =>
+          parseBrowserOwnerMemoryMutationResult(value, mutation.mutationId),
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  ownerMutateMemory(
+    memoryIdInput: string,
+    mutation: BrowserOwnerMemoryMutationRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationResult>> {
+    return this.mutateMemory(memoryIdInput, mutation, options);
+  }
+
+  async memoryHistory(
+    memoryIdInput: string,
+    request: BrowserOwnerMemoryHistoryRequest = {},
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryHistoryResult>> {
+    const id = proposalId(memoryIdInput);
+    if (id === undefined) return failure("invalid_options");
+    const reqObj = request as Record<string, unknown> | undefined;
+    if (reqObj !== undefined && !isRecord(reqObj))
+      return failure("invalid_options");
+    if (reqObj !== undefined) {
+      for (const key of Object.keys(reqObj)) {
+        if (key !== "limit" && key !== "cursor")
+          return failure("invalid_options");
+      }
+      if (reqObj.limit !== undefined) {
+        if (
+          typeof reqObj.limit !== "number" ||
+          !positiveSafeInteger(reqObj.limit) ||
+          reqObj.limit > 100
+        )
+          return failure("invalid_options");
+      }
+      if (reqObj.cursor !== undefined) {
+        if (
+          typeof reqObj.cursor !== "number" ||
+          !positiveSafeInteger(reqObj.cursor)
+        )
+          return failure("invalid_options");
+      }
+    }
+    if (this.closed) return failure("session_closed");
+    const params = new URLSearchParams();
+    if (reqObj?.limit !== undefined) params.set("limit", String(reqObj.limit));
+    if (reqObj?.cursor !== undefined)
+      params.set("cursor", String(reqObj.cursor));
+    const query = params.toString();
+    const route:
+      | `/v1/owner/memories/${string}/history`
+      | `/v1/owner/memories/${string}/history?${string}` = query
+      ? `/v1/owner/memories/${id}/history?${query}`
+      : `/v1/owner/memories/${id}/history`;
+    const result = await this.#request(
+      "GET",
+      route,
+      undefined,
+      OWNER_MEMORY_HISTORY_RESPONSE_BYTES,
+      (value: unknown) => parseBrowserOwnerMemoryHistoryResult(value, id),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  ownerMemoryHistory(
+    memoryIdInput: string,
+    request: BrowserOwnerMemoryHistoryRequest = {},
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryHistoryResult>> {
+    return this.memoryHistory(memoryIdInput, request, options);
+  }
+
+  async memoryMutationStatus(
+    mutationIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationStatusResult>> {
+    const id = proposalId(mutationIdInput);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    const result = await this.#request(
+      "GET",
+      `/v1/owner/memory-mutations/${id}`,
+      undefined,
+      OWNER_MEMORY_MUTATION_STATUS_RESPONSE_BYTES,
+      (value: unknown) =>
+        parseBrowserOwnerMemoryMutationStatusResult(value, id),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  ownerMemoryMutationStatus(
+    mutationIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationStatusResult>> {
+    return this.memoryMutationStatus(mutationIdInput, options);
+  }
+
   async verify(
     options: BrowserOwnerRequestOptions = {},
   ): Promise<BrowserOwnerResult<BrowserOwnerVerifyReport>> {
@@ -1540,7 +2367,12 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | "/v1/verify"
       | "/v1/owner/proposals"
       | `/v1/owner/proposals/${string}`
-      | `/v1/owner/proposals/${string}/decision`,
+      | `/v1/owner/proposals/${string}/decision`
+      | "/v1/owner/memories/create"
+      | `/v1/owner/memories/${string}/mutation`
+      | `/v1/owner/memories/${string}/history`
+      | `/v1/owner/memories/${string}/history?${string}`
+      | `/v1/owner/memory-mutations/${string}`,
     body: unknown,
     maximumResponseBytes: number,
     parser: ResponseParser<T>,

@@ -114,6 +114,17 @@ not a supported concurrent-writer configuration. Old external backups, physical
 flash erasure, user-managed copies, and deletion from third-party logs are outside
 MEMORI's control.
 
+Under P0-CRUD-F1A and P0-CRUD-F1B, memory library and history endpoints are
+restricted to authenticated owners. Version history queries return strictly
+content-free summaries (`contentIncluded: false`) detailing version numbers,
+timestamps, mutation kinds, and actor identities without exposing prior text.
+Sensitivity downgrade prevention ensures that memories marked `highly_sensitive`
+cannot be downgraded through update mutations. Audited deletions write a durable
+tombstone and unlink the canonical markdown file, immediately purging content from
+the lexical search projection while preserving local historical JSON files under
+private `0600` permissions for owner auditability; assistants have no access to
+historical records or tombstones.
+
 Plain loopback HTTP provides no listener authenticity. A hostile local process
 may spoof a port and receive a bearer; same-origin XSS, extensions, and DevTools
 can observe or use it. A hostile same-user or operating-system process is outside

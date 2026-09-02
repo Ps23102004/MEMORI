@@ -30,6 +30,9 @@ import {
   type IsolatedRestoreOutcomeRequest,
   type IsolatedRestorePlanSummary,
   type OwnerMemorySearchRequest,
+  type OwnerMemoryCreateRequest,
+  type OwnerMemoryMutationRequest,
+  type OwnerMemoryHistoryRequest,
   type IsolatedRestorePreviewRequest,
   type PassportPreview,
   type PortableCommitRequest,
@@ -384,6 +387,28 @@ function makeFakeClient(tokenPath = "/unavailable/token"): {
     },
     async ownerMemoryLibraryDetail(memoryId: string) {
       calls.push({ tool: "ownerMemoryLibraryDetail", args: memoryId });
+      throw new Error("unreachable in CLI tests");
+    },
+    async ownerCreateMemory(request: OwnerMemoryCreateRequest) {
+      calls.push({ tool: "ownerCreateMemory", args: request });
+      throw new Error("unreachable in CLI tests");
+    },
+    async ownerMutateMemory(
+      memoryId: string,
+      mutation: OwnerMemoryMutationRequest,
+    ) {
+      calls.push({ tool: "ownerMutateMemory", args: { memoryId, mutation } });
+      throw new Error("unreachable in CLI tests");
+    },
+    async ownerMemoryHistory(
+      memoryId: string,
+      request?: OwnerMemoryHistoryRequest,
+    ) {
+      calls.push({ tool: "ownerMemoryHistory", args: { memoryId, request } });
+      throw new Error("unreachable in CLI tests");
+    },
+    async ownerMemoryMutationStatus(mutationId: string) {
+      calls.push({ tool: "ownerMemoryMutationStatus", args: mutationId });
       throw new Error("unreachable in CLI tests");
     },
   };

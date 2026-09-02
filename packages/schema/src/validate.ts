@@ -9,6 +9,16 @@ import {
   type Sensitivity,
   type VaultManifest,
 } from "./types.ts";
+import type {
+  OwnerMemoryCreateRequest,
+  OwnerMemoryHistoryRequest,
+  OwnerMemoryHistoryResult,
+  OwnerMemoryMutationOperation,
+  OwnerMemoryMutationRequest,
+  OwnerMemoryMutationResult,
+  OwnerMemoryMutationStatusResult,
+  OwnerMemoryMutationStatusValue,
+} from "./wire.ts";
 
 export class SchemaError extends Error {
   readonly path: string;
@@ -1010,4 +1020,710 @@ export function isKnownMemoryType(value: unknown): value is MemoryType {
   return (
     typeof value === "string" && MEMORY_TYPES.includes(value as MemoryType)
   );
+}
+
+const OWNER_MUTATION_OPERATIONS = [
+  "create",
+  "update",
+  "supersede",
+  "expire",
+  "delete",
+] as const;
+
+const OWNER_MUTATION_STATUS_VALUES = [
+  "pending",
+  "committed",
+  "committed_with_index_rebuild_required",
+  "rejected",
+  "conflict",
+  "cleanup_pending",
+  "outcome_unknown",
+] as const;
+
+const CREATE_MEMORY_OPTIONAL = [
+  "scope",
+  "tags",
+  "sensitivity",
+  "sensitivityReasons",
+  "importance",
+  "confidence",
+  "validity",
+  "sharing",
+  "sourceNote",
+] as const;
+
+const UPDATE_PATCH_OPTIONAL = [
+  "title",
+  "canonicalText",
+  "type",
+  "scope",
+  "tags",
+  "sensitivity",
+  "sensitivityReasons",
+  "importance",
+  "confidence",
+  "validity",
+  "sharing",
+] as const;
+
+function rejectPresentUndefined(
+  value: JsonObject,
+  optional: readonly string[],
+  field: string,
+): void {
+  for (const key of optional) {
+    if (Object.hasOwn(value, key) && value[key] === undefined) {
+      throw new SchemaError(
+        `${field}.${key}`,
+        "must not be undefined when present",
+      );
+    }
+  }
+}
+
+export function validateOwnerMemoryCreateRequest(
+  value: unknown,
+): asserts value is OwnerMemoryCreateRequest {
+  const root = objectAt(value, "createRequest");
+  exactKeys(
+    root,
+    ["mutationId", "title", "canonicalText", "type"],
+    CREATE_MEMORY_OPTIONAL,
+    "createRequest",
+  );
+  rejectPresentUndefined(root, CREATE_MEMORY_OPTIONAL, "createRequest");
+
+  safeResourceId(root.mutationId, "createRequest.mutationId", 128);
+  boundedText(root.title, "createRequest.title", 512, false);
+  boundedText(root.canonicalText, "createRequest.canonicalText", 32_000, false);
+  member(root.type, MEMORY_TYPES, "createRequest.type");
+
+  if (Object.hasOwn(root, "scope")) {
+    validateScope(root.scope, "createRequest.scope");
+  }
+  if (Object.hasOwn(root, "tags")) {
+    const tags = arrayAt(root.tags, "createRequest.tags", 128);
+    const seen = new Set<string>();
+    for (const [index, tag] of tags.entries()) {
+      const parsedTag = boundedText(
+        tag,
+        `createRequest.tags[${index}]`,
+        128,
+        false,
+      );
+      if (seen.has(parsedTag)) {
+        throw new SchemaError(
+          `createRequest.tags[${index}]`,
+          "must not contain duplicate tags",
+        );
+      }
+      seen.add(parsedTag);
+    }
+  }
+  if (Object.hasOwn(root, "sensitivity")) {
+    member(root.sensitivity, SENSITIVITIES, "createRequest.sensitivity");
+  }
+  if (Object.hasOwn(root, "sensitivityReasons")) {
+    textArray(
+      root.sensitivityReasons,
+      "createRequest.sensitivityReasons",
+      64,
+      512,
+    );
+  }
+  if (Object.hasOwn(root, "importance")) {
+    finiteUnit(root.importance, "createRequest.importance");
+  }
+  if (Object.hasOwn(root, "confidence")) {
+    finiteUnit(root.confidence, "createRequest.confidence");
+  }
+  if (Object.hasOwn(root, "validity")) {
+    const validity = objectAt(root.validity, "createRequest.validity");
+    exactKeys(validity, [], VALIDITY_KEYS, "createRequest.validity");
+    rejectPresentUndefined(validity, VALIDITY_KEYS, "createRequest.validity");
+    for (const key of VALIDITY_KEYS) {
+      optionalCanonicalIso(validity, key, `createRequest.validity.${key}`);
+    }
+  }
+  if (Object.hasOwn(root, "sharing")) {
+    validateSharing(root.sharing);
+  }
+  if (Object.hasOwn(root, "sourceNote")) {
+    boundedText(root.sourceNote, "createRequest.sourceNote", 4_000, false);
+  }
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(root);
+  } catch {
+    throw new SchemaError("createRequest", "must be serializable JSON data");
+  }
+  if (Buffer.byteLength(serialized, "utf8") > MAX_MEMORY_RECORD_BYTES) {
+    throw new SchemaError("createRequest", "exceeds maximum byte length");
+  }
+}
+
+export function validateOwnerMemoryMutationRequest(
+  value: unknown,
+): asserts value is OwnerMemoryMutationRequest {
+  const root = objectAt(value, "mutationRequest");
+  if (!Object.hasOwn(root, "operation")) {
+    throw new SchemaError(
+      "mutationRequest.operation",
+      "is missing a required field",
+    );
+  }
+  member(
+    root.operation,
+    ["update", "supersede", "expire", "delete"],
+    "mutationRequest.operation",
+  );
+  safeResourceId(root.mutationId, "mutationRequest.mutationId", 128);
+
+  if (root.operation === "update") {
+    exactKeys(
+      root,
+      ["operation", "mutationId", "expectedVersion", "patch"],
+      ["editNote"],
+      "mutationRequest",
+    );
+    rejectPresentUndefined(root, ["editNote"], "mutationRequest");
+    positiveInteger(
+      root.expectedVersion,
+      "mutationRequest.expectedVersion",
+      2_147_483_647,
+    );
+    const patch = objectAt(root.patch, "mutationRequest.patch");
+    exactKeys(patch, [], UPDATE_PATCH_OPTIONAL, "mutationRequest.patch");
+    rejectPresentUndefined(
+      patch,
+      UPDATE_PATCH_OPTIONAL,
+      "mutationRequest.patch",
+    );
+    if (Object.keys(patch).length === 0)
+      throw new SchemaError("mutationRequest.patch", "must not be empty");
+
+    if (Object.hasOwn(patch, "title"))
+      boundedText(patch.title, "mutationRequest.patch.title", 512, false);
+    if (Object.hasOwn(patch, "canonicalText"))
+      boundedText(
+        patch.canonicalText,
+        "mutationRequest.patch.canonicalText",
+        32_000,
+        false,
+      );
+    if (Object.hasOwn(patch, "type"))
+      member(patch.type, MEMORY_TYPES, "mutationRequest.patch.type");
+    if (Object.hasOwn(patch, "scope"))
+      validateScope(patch.scope, "mutationRequest.patch.scope");
+    if (Object.hasOwn(patch, "tags")) {
+      const tags = arrayAt(patch.tags, "mutationRequest.patch.tags", 128);
+      const seen = new Set<string>();
+      for (const [index, tag] of tags.entries()) {
+        const parsed = boundedText(
+          tag,
+          `mutationRequest.patch.tags[${index}]`,
+          128,
+          false,
+        );
+        if (seen.has(parsed))
+          throw new SchemaError(
+            `mutationRequest.patch.tags[${index}]`,
+            "must not contain duplicate tags",
+          );
+        seen.add(parsed);
+      }
+    }
+    if (Object.hasOwn(patch, "sensitivity"))
+      member(
+        patch.sensitivity,
+        SENSITIVITIES,
+        "mutationRequest.patch.sensitivity",
+      );
+    if (Object.hasOwn(patch, "sensitivityReasons"))
+      textArray(
+        patch.sensitivityReasons,
+        "mutationRequest.patch.sensitivityReasons",
+        64,
+        512,
+      );
+    if (Object.hasOwn(patch, "importance"))
+      finiteUnit(patch.importance, "mutationRequest.patch.importance");
+    if (Object.hasOwn(patch, "confidence"))
+      finiteUnit(patch.confidence, "mutationRequest.patch.confidence");
+    if (Object.hasOwn(patch, "validity")) {
+      const validity = objectAt(
+        patch.validity,
+        "mutationRequest.patch.validity",
+      );
+      exactKeys(validity, [], VALIDITY_KEYS, "mutationRequest.patch.validity");
+      rejectPresentUndefined(
+        validity,
+        VALIDITY_KEYS,
+        "mutationRequest.patch.validity",
+      );
+      for (const key of VALIDITY_KEYS)
+        optionalCanonicalIso(
+          validity,
+          key,
+          `mutationRequest.patch.validity.${key}`,
+        );
+    }
+    if (Object.hasOwn(patch, "sharing")) {
+      validateSharing(patch.sharing);
+    }
+    if (Object.hasOwn(root, "editNote")) {
+      boundedText(root.editNote, "mutationRequest.editNote", 4_000, false);
+    }
+  } else if (root.operation === "supersede") {
+    exactKeys(
+      root,
+      ["operation", "mutationId", "expectedVersion", "replacement"],
+      ["supersedeNote"],
+      "mutationRequest",
+    );
+    rejectPresentUndefined(root, ["supersedeNote"], "mutationRequest");
+    positiveInteger(
+      root.expectedVersion,
+      "mutationRequest.expectedVersion",
+      2_147_483_647,
+    );
+    const replacement = objectAt(
+      root.replacement,
+      "mutationRequest.replacement",
+    );
+    exactKeys(
+      replacement,
+      ["title", "canonicalText", "type"],
+      CREATE_MEMORY_OPTIONAL.filter((k) => k !== "sourceNote"),
+      "mutationRequest.replacement",
+    );
+    rejectPresentUndefined(
+      replacement,
+      CREATE_MEMORY_OPTIONAL.filter((k) => k !== "sourceNote"),
+      "mutationRequest.replacement",
+    );
+    boundedText(
+      replacement.title,
+      "mutationRequest.replacement.title",
+      512,
+      false,
+    );
+    boundedText(
+      replacement.canonicalText,
+      "mutationRequest.replacement.canonicalText",
+      32_000,
+      false,
+    );
+    member(replacement.type, MEMORY_TYPES, "mutationRequest.replacement.type");
+    if (Object.hasOwn(replacement, "scope"))
+      validateScope(replacement.scope, "mutationRequest.replacement.scope");
+    if (Object.hasOwn(replacement, "tags")) {
+      const tags = arrayAt(
+        replacement.tags,
+        "mutationRequest.replacement.tags",
+        128,
+      );
+      const seen = new Set<string>();
+      for (const [index, tag] of tags.entries()) {
+        const parsed = boundedText(
+          tag,
+          `mutationRequest.replacement.tags[${index}]`,
+          128,
+          false,
+        );
+        if (seen.has(parsed))
+          throw new SchemaError(
+            `mutationRequest.replacement.tags[${index}]`,
+            "must not contain duplicate tags",
+          );
+        seen.add(parsed);
+      }
+    }
+    if (Object.hasOwn(replacement, "sensitivity"))
+      member(
+        replacement.sensitivity,
+        SENSITIVITIES,
+        "mutationRequest.replacement.sensitivity",
+      );
+    if (Object.hasOwn(replacement, "sensitivityReasons"))
+      textArray(
+        replacement.sensitivityReasons,
+        "mutationRequest.replacement.sensitivityReasons",
+        64,
+        512,
+      );
+    if (Object.hasOwn(replacement, "importance"))
+      finiteUnit(
+        replacement.importance,
+        "mutationRequest.replacement.importance",
+      );
+    if (Object.hasOwn(replacement, "confidence"))
+      finiteUnit(
+        replacement.confidence,
+        "mutationRequest.replacement.confidence",
+      );
+    if (Object.hasOwn(replacement, "validity")) {
+      const validity = objectAt(
+        replacement.validity,
+        "mutationRequest.replacement.validity",
+      );
+      exactKeys(
+        validity,
+        [],
+        VALIDITY_KEYS,
+        "mutationRequest.replacement.validity",
+      );
+      rejectPresentUndefined(
+        validity,
+        VALIDITY_KEYS,
+        "mutationRequest.replacement.validity",
+      );
+      for (const key of VALIDITY_KEYS)
+        optionalCanonicalIso(
+          validity,
+          key,
+          `mutationRequest.replacement.validity.${key}`,
+        );
+    }
+    if (Object.hasOwn(replacement, "sharing")) {
+      validateSharing(replacement.sharing);
+    }
+    if (Object.hasOwn(root, "supersedeNote"))
+      boundedText(
+        root.supersedeNote,
+        "mutationRequest.supersedeNote",
+        4_000,
+        false,
+      );
+  } else if (root.operation === "expire") {
+    exactKeys(
+      root,
+      ["operation", "mutationId", "expectedVersion"],
+      ["expiresAt", "expireNote"],
+      "mutationRequest",
+    );
+    rejectPresentUndefined(
+      root,
+      ["expiresAt", "expireNote"],
+      "mutationRequest",
+    );
+    positiveInteger(
+      root.expectedVersion,
+      "mutationRequest.expectedVersion",
+      2_147_483_647,
+    );
+    if (Object.hasOwn(root, "expiresAt"))
+      canonicalIso(root.expiresAt, "mutationRequest.expiresAt");
+    if (Object.hasOwn(root, "expireNote"))
+      boundedText(root.expireNote, "mutationRequest.expireNote", 4_000, false);
+  } else {
+    // delete
+    exactKeys(
+      root,
+      ["operation", "mutationId", "reason"],
+      ["expectedVersion"],
+      "mutationRequest",
+    );
+    rejectPresentUndefined(root, ["expectedVersion"], "mutationRequest");
+    if (Object.hasOwn(root, "expectedVersion"))
+      positiveInteger(
+        root.expectedVersion,
+        "mutationRequest.expectedVersion",
+        2_147_483_647,
+      );
+    boundedText(root.reason, "mutationRequest.reason", 8_000, false);
+  }
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(root);
+  } catch {
+    throw new SchemaError("mutationRequest", "must be serializable JSON data");
+  }
+  if (Buffer.byteLength(serialized, "utf8") > MAX_MEMORY_RECORD_BYTES) {
+    throw new SchemaError("mutationRequest", "exceeds maximum byte length");
+  }
+}
+
+export function validateOwnerMemoryMutationResult(
+  value: unknown,
+): asserts value is OwnerMemoryMutationResult {
+  const root = objectAt(value, "mutationResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "mutationId",
+      "operation",
+      "status",
+      "replay",
+      "appliedAt",
+    ],
+    ["targetMemoryId", "memoryId", "version", "contentHash", "deleted"],
+    "mutationResult",
+  );
+  rejectPresentUndefined(
+    root,
+    ["targetMemoryId", "memoryId", "version", "contentHash", "deleted"],
+    "mutationResult",
+  );
+  if (root.kind !== "owner_memory_mutation")
+    throw new SchemaError(
+      "mutationResult.kind",
+      "must be owner_memory_mutation",
+    );
+  if (root.schema !== "memori-owner-memory-mutation/1")
+    throw new SchemaError(
+      "mutationResult.schema",
+      "must be memori-owner-memory-mutation/1",
+    );
+  safeResourceId(root.vaultId, "mutationResult.vaultId", 128);
+  boundedText(root.vaultRevision, "mutationResult.vaultRevision", 128, false);
+  safeResourceId(root.mutationId, "mutationResult.mutationId", 128);
+  member(root.operation, OWNER_MUTATION_OPERATIONS, "mutationResult.operation");
+  member(root.status, OWNER_MUTATION_STATUS_VALUES, "mutationResult.status");
+  if (typeof root.replay !== "boolean")
+    throw new SchemaError("mutationResult.replay", "must be a boolean");
+  canonicalIso(root.appliedAt, "mutationResult.appliedAt");
+
+  if (Object.hasOwn(root, "targetMemoryId"))
+    safeResourceId(root.targetMemoryId, "mutationResult.targetMemoryId", 128);
+  if (Object.hasOwn(root, "memoryId"))
+    safeResourceId(root.memoryId, "mutationResult.memoryId", 128);
+  if (Object.hasOwn(root, "version"))
+    positiveInteger(root.version, "mutationResult.version", 2_147_483_647);
+  if (Object.hasOwn(root, "contentHash")) {
+    if (
+      typeof root.contentHash !== "string" ||
+      !LOWER_HEX_64.test(root.contentHash)
+    )
+      throw new SchemaError(
+        "mutationResult.contentHash",
+        "must be lowercase hex sha256",
+      );
+  }
+  if (Object.hasOwn(root, "deleted")) {
+    if (typeof root.deleted !== "boolean")
+      throw new SchemaError("mutationResult.deleted", "must be a boolean");
+  }
+}
+
+export function validateOwnerMemoryMutationStatusResult(
+  value: unknown,
+): asserts value is OwnerMemoryMutationStatusResult {
+  const root = objectAt(value, "mutationStatusResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "mutationId",
+      "operation",
+      "status",
+    ],
+    [
+      "targetMemoryId",
+      "memoryId",
+      "version",
+      "contentHash",
+      "appliedAt",
+      "deleted",
+    ],
+    "mutationStatusResult",
+  );
+  rejectPresentUndefined(
+    root,
+    [
+      "targetMemoryId",
+      "memoryId",
+      "version",
+      "contentHash",
+      "appliedAt",
+      "deleted",
+    ],
+    "mutationStatusResult",
+  );
+  if (root.kind !== "owner_memory_mutation_status")
+    throw new SchemaError(
+      "mutationStatusResult.kind",
+      "must be owner_memory_mutation_status",
+    );
+  if (root.schema !== "memori-owner-memory-mutation-status/1")
+    throw new SchemaError(
+      "mutationStatusResult.schema",
+      "must be memori-owner-memory-mutation-status/1",
+    );
+  safeResourceId(root.vaultId, "mutationStatusResult.vaultId", 128);
+  boundedText(
+    root.vaultRevision,
+    "mutationStatusResult.vaultRevision",
+    128,
+    false,
+  );
+  safeResourceId(root.mutationId, "mutationStatusResult.mutationId", 128);
+  member(
+    root.operation,
+    OWNER_MUTATION_OPERATIONS,
+    "mutationStatusResult.operation",
+  );
+  member(
+    root.status,
+    OWNER_MUTATION_STATUS_VALUES,
+    "mutationStatusResult.status",
+  );
+
+  if (Object.hasOwn(root, "targetMemoryId"))
+    safeResourceId(
+      root.targetMemoryId,
+      "mutationStatusResult.targetMemoryId",
+      128,
+    );
+  if (Object.hasOwn(root, "memoryId"))
+    safeResourceId(root.memoryId, "mutationStatusResult.memoryId", 128);
+  if (Object.hasOwn(root, "version"))
+    positiveInteger(
+      root.version,
+      "mutationStatusResult.version",
+      2_147_483_647,
+    );
+  if (Object.hasOwn(root, "contentHash")) {
+    if (
+      typeof root.contentHash !== "string" ||
+      !LOWER_HEX_64.test(root.contentHash)
+    )
+      throw new SchemaError(
+        "mutationStatusResult.contentHash",
+        "must be lowercase hex sha256",
+      );
+  }
+  if (Object.hasOwn(root, "appliedAt"))
+    canonicalIso(root.appliedAt, "mutationStatusResult.appliedAt");
+  if (Object.hasOwn(root, "deleted")) {
+    if (typeof root.deleted !== "boolean")
+      throw new SchemaError(
+        "mutationStatusResult.deleted",
+        "must be a boolean",
+      );
+  }
+}
+
+export function validateOwnerMemoryHistoryRequest(
+  value: unknown,
+): asserts value is OwnerMemoryHistoryRequest {
+  if (value === undefined) return;
+  const root = objectAt(value, "historyRequest");
+  exactKeys(root, [], ["limit", "cursor"], "historyRequest");
+  rejectPresentUndefined(root, ["limit", "cursor"], "historyRequest");
+  if (Object.hasOwn(root, "limit"))
+    positiveInteger(root.limit, "historyRequest.limit", 100);
+  if (Object.hasOwn(root, "cursor"))
+    positiveInteger(root.cursor, "historyRequest.cursor", 2_147_483_647);
+}
+
+export function validateOwnerMemoryHistoryResult(
+  value: unknown,
+): asserts value is OwnerMemoryHistoryResult {
+  const root = objectAt(value, "historyResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "memoryId",
+      "total",
+      "truncated",
+      "versions",
+      "contentIncluded",
+    ],
+    ["nextCursor"],
+    "historyResult",
+  );
+  rejectPresentUndefined(root, ["nextCursor"], "historyResult");
+
+  if (root.kind !== "owner_memory_history")
+    throw new SchemaError("historyResult.kind", "must be owner_memory_history");
+  if (root.schema !== "memori-owner-memory-history/1")
+    throw new SchemaError(
+      "historyResult.schema",
+      "must be memori-owner-memory-history/1",
+    );
+  safeResourceId(root.vaultId, "historyResult.vaultId", 128);
+  boundedText(root.vaultRevision, "historyResult.vaultRevision", 128, false);
+  safeResourceId(root.memoryId, "historyResult.memoryId", 128);
+  nonNegativeInteger(root.total, "historyResult.total", 2_147_483_647);
+  if (typeof root.truncated !== "boolean")
+    throw new SchemaError("historyResult.truncated", "must be a boolean");
+  if (root.contentIncluded !== false)
+    throw new SchemaError("historyResult.contentIncluded", "must be false");
+  if (Object.hasOwn(root, "nextCursor"))
+    positiveInteger(root.nextCursor, "historyResult.nextCursor", 2_147_483_647);
+
+  const versions = arrayAt(root.versions, "historyResult.versions", 1024);
+  const seenVersions = new Set<number>();
+  let prevVersion: number | undefined;
+
+  for (const [index, item] of versions.entries()) {
+    const field = `historyResult.versions[${index}]`;
+    const v = objectAt(item, field);
+    exactKeys(
+      v,
+      [
+        "version",
+        "status",
+        "title",
+        "scope",
+        "sensitivity",
+        "updatedAt",
+        "contentHash",
+        "provenanceType",
+        "supersedes",
+        "supersededBy",
+        "isCurrent",
+      ],
+      [],
+      field,
+    );
+    positiveInteger(v.version, `${field}.version`, 2_147_483_647);
+    const verNum = v.version as number;
+    if (seenVersions.has(verNum))
+      throw new SchemaError(`${field}.version`, "must be unique");
+    seenVersions.add(verNum);
+
+    if (prevVersion !== undefined && verNum >= prevVersion)
+      throw new SchemaError(`${field}.version`, "must be in descending order");
+    prevVersion = verNum;
+
+    member(v.status, MEMORY_STATUSES, `${field}.status`);
+    boundedText(v.title, `${field}.title`, 512, false);
+    validateScope(v.scope, `${field}.scope`);
+    member(v.sensitivity, SENSITIVITIES, `${field}.sensitivity`);
+    canonicalIso(v.updatedAt, `${field}.updatedAt`);
+    if (typeof v.contentHash !== "string" || !LOWER_HEX_64.test(v.contentHash))
+      throw new SchemaError(
+        `${field}.contentHash`,
+        "must be a lowercase hex SHA-256",
+      );
+    boundedText(v.provenanceType, `${field}.provenanceType`, 64, false);
+    resourceIdArray(v.supersedes, `${field}.supersedes`, 1024);
+    resourceIdArray(v.supersededBy, `${field}.supersededBy`, 1024);
+    if (typeof v.isCurrent !== "boolean")
+      throw new SchemaError(`${field}.isCurrent`, "must be a boolean");
+  }
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(root);
+  } catch {
+    throw new SchemaError("historyResult", "must be serializable JSON data");
+  }
+  if (Buffer.byteLength(serialized, "utf8") > 256 * 1024)
+    throw new SchemaError("historyResult", "exceeds maximum byte length");
 }

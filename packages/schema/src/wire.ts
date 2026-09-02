@@ -3,8 +3,10 @@ import type {
   HandoffCapsuleV1,
   MemoryProposalV1,
   MemoryRecordV1,
+  MemoryScope,
   MemoryStatus,
   MemoryType,
+  ProvenanceEntry,
   ScopeKind,
   Sensitivity,
   VerificationState,
@@ -182,6 +184,204 @@ export interface OwnerMemoryDetailResult {
   vaultRevision: string;
   memory: MemoryRecordV1;
   contentIncluded: true;
+}
+
+/** Owner manual memory creation request. Server generates record id and manages timestamps/hash/version. */
+export interface OwnerMemoryCreateRequest {
+  mutationId: string;
+  title: string;
+  canonicalText: string;
+  type: MemoryType;
+  scope?: MemoryScope;
+  tags?: string[];
+  sensitivity?: Sensitivity;
+  sensitivityReasons?: string[];
+  importance?: number;
+  confidence?: number;
+  validity?: {
+    validFrom?: string;
+    validTo?: string;
+    expiresAt?: string;
+    lastReviewedAt?: string;
+    reviewAfter?: string;
+  };
+  sharing?: {
+    defaultDecision: "deny" | "allow";
+    allowedAssistantIds: string[];
+    deniedAssistantIds: string[];
+    allowedPurposes: string[];
+    deniedPurposes: string[];
+    allowedProjectIds: string[];
+  };
+  sourceNote?: string;
+}
+
+export type OwnerMemoryMutationOperation =
+  "create" | "update" | "supersede" | "expire" | "delete";
+
+export interface OwnerMemoryUpdatePatch {
+  title?: string;
+  canonicalText?: string;
+  type?: MemoryType;
+  scope?: MemoryScope;
+  tags?: string[];
+  sensitivity?: Sensitivity;
+  sensitivityReasons?: string[];
+  importance?: number;
+  confidence?: number;
+  validity?: {
+    validFrom?: string;
+    validTo?: string;
+    expiresAt?: string;
+    lastReviewedAt?: string;
+    reviewAfter?: string;
+  };
+  sharing?: {
+    defaultDecision: "deny" | "allow";
+    allowedAssistantIds: string[];
+    deniedAssistantIds: string[];
+    allowedPurposes: string[];
+    deniedPurposes: string[];
+    allowedProjectIds: string[];
+  };
+}
+
+export interface OwnerMemoryUpdateMutation {
+  operation: "update";
+  mutationId: string;
+  expectedVersion: number;
+  patch: OwnerMemoryUpdatePatch;
+  editNote?: string;
+}
+
+export interface OwnerMemorySupersedeCandidate {
+  title: string;
+  canonicalText: string;
+  type: MemoryType;
+  scope?: MemoryScope;
+  tags?: string[];
+  sensitivity?: Sensitivity;
+  sensitivityReasons?: string[];
+  importance?: number;
+  confidence?: number;
+  validity?: {
+    validFrom?: string;
+    validTo?: string;
+    expiresAt?: string;
+    lastReviewedAt?: string;
+    reviewAfter?: string;
+  };
+  sharing?: {
+    defaultDecision: "deny" | "allow";
+    allowedAssistantIds: string[];
+    deniedAssistantIds: string[];
+    allowedPurposes: string[];
+    deniedPurposes: string[];
+    allowedProjectIds: string[];
+  };
+}
+
+export interface OwnerMemorySupersedeMutation {
+  operation: "supersede";
+  mutationId: string;
+  expectedVersion: number;
+  replacement: OwnerMemorySupersedeCandidate;
+  supersedeNote?: string;
+}
+
+export interface OwnerMemoryExpireMutation {
+  operation: "expire";
+  mutationId: string;
+  expectedVersion: number;
+  expiresAt?: string;
+  expireNote?: string;
+}
+
+export interface OwnerMemoryDeleteMutation {
+  operation: "delete";
+  mutationId: string;
+  expectedVersion?: number;
+  reason: string;
+}
+
+export type OwnerMemoryMutationRequest =
+  | OwnerMemoryUpdateMutation
+  | OwnerMemorySupersedeMutation
+  | OwnerMemoryExpireMutation
+  | OwnerMemoryDeleteMutation;
+
+export type OwnerMemoryMutationStatusValue =
+  | "pending"
+  | "committed"
+  | "committed_with_index_rebuild_required"
+  | "rejected"
+  | "conflict"
+  | "cleanup_pending"
+  | "outcome_unknown";
+
+export interface OwnerMemoryMutationResult {
+  kind: "owner_memory_mutation";
+  schema: "memori-owner-memory-mutation/1";
+  vaultId: string;
+  vaultRevision: string;
+  mutationId: string;
+  operation: OwnerMemoryMutationOperation;
+  status: OwnerMemoryMutationStatusValue;
+  targetMemoryId?: string;
+  memoryId?: string;
+  version?: number;
+  contentHash?: string;
+  replay: boolean;
+  appliedAt: string;
+  deleted?: boolean;
+}
+
+export interface OwnerMemoryMutationStatusResult {
+  kind: "owner_memory_mutation_status";
+  schema: "memori-owner-memory-mutation-status/1";
+  vaultId: string;
+  vaultRevision: string;
+  mutationId: string;
+  operation: OwnerMemoryMutationOperation;
+  status: OwnerMemoryMutationStatusValue;
+  targetMemoryId?: string;
+  memoryId?: string;
+  version?: number;
+  contentHash?: string;
+  appliedAt?: string;
+  deleted?: boolean;
+}
+
+export interface OwnerMemoryHistoryRequest {
+  limit?: number;
+  cursor?: number;
+}
+
+export interface OwnerMemoryHistorySummary {
+  version: number;
+  status: MemoryStatus;
+  title: string;
+  scope: MemoryScope;
+  sensitivity: Sensitivity;
+  updatedAt: string;
+  contentHash: string;
+  provenanceType: ProvenanceEntry["sourceType"];
+  supersedes: string[];
+  supersededBy: string[];
+  isCurrent: boolean;
+}
+
+export interface OwnerMemoryHistoryResult {
+  kind: "owner_memory_history";
+  schema: "memori-owner-memory-history/1";
+  vaultId: string;
+  vaultRevision: string;
+  memoryId: string;
+  total: number;
+  truncated: boolean;
+  nextCursor?: number;
+  versions: OwnerMemoryHistorySummary[];
+  contentIncluded: false;
 }
 
 export type OwnerProposalDecisionKind =

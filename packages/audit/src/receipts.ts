@@ -809,6 +809,15 @@ export function eventLog(
   });
 }
 
+export function mutationLog(
+  vaultDir: string,
+): AppendOnlyLog<Record<string, unknown>> {
+  return boundedJsonlLog(vaultDir, "audit", "mutations.jsonl", {
+    maxLineBytes: MAX_AUDIT_LOG_LINE_BYTES,
+    validate: validateGenericRow,
+  });
+}
+
 export function isTombstoned(
   tombstones: Tombstone[],
   target: string,
