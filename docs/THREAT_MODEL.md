@@ -192,6 +192,14 @@
   reloaded on authority startup, enabling reliable client outcome recovery via
   `/v1/owner/memory-mutations/:mutationId` on network timeout without hazardous
   blind retries.
+- In-browser Memory Library, Quick Capture, and Owner CRUD UI operations (P0-CRUD-F1C)
+  maintain strict client isolation: zero usage of `localStorage`, `sessionStorage`,
+  `indexedDB`, or cookies. User memory strings and canonical text are rendered strictly
+  via safe DOM text APIs (`textContent`), completely eliminating script injection or HTML
+  interpretation sinks. Every asynchronous operation is bounded by `libraryEpoch`
+  stale-result guards to prevent post-lock repopulation. Locking, credential rejection,
+  or session close synchronously purges all in-memory arrays and DOM elements, restoring
+  the locked state.
 - Plain HTTP cannot authenticate the listener: a hostile local process may spoof
   a port or receive a bearer. Same-origin XSS, extensions, and DevTools can see
   or use the in-memory bearer. Close aborts in-flight work and drops the

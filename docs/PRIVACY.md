@@ -125,6 +125,14 @@ the lexical search projection while preserving local historical JSON files under
 private `0600` permissions for owner auditability; assistants have no access to
 historical records or tombstones.
 
+Under P0-CRUD-F1C, the owner Memory Library and Quick Capture UI preserve complete
+client-side privacy: list rows remain content-free and reveal full canonical text
+only upon explicit owner selection. Version history is metadata-only. Quick Capture
+and owner edit drafts are ephemeral and kept in memory only; zero sensitive text is
+written to `localStorage`, `sessionStorage`, `indexedDB`, Cache API, or URLs.
+Locking the interface or losing authority immediately purges all memory data, search
+queries, and drafts from the browser DOM and memory references.
+
 Plain loopback HTTP provides no listener authenticity. A hostile local process
 may spoof a port and receive a bearer; same-origin XSS, extensions, and DevTools
 can observe or use it. A hostile same-user or operating-system process is outside

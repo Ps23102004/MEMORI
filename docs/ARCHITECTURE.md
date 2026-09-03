@@ -256,21 +256,33 @@ on top of the canonical owner memory read foundation established in P0-CRUD-F1A:
   historical leaf throws `history_unavailable` (HTTP 503) fail-closed without
   quarantining or modifying files.
 - **Client Transport Hardening**: Both `LoopbackDaemonClient` and `BrowserOwnerSession`
-  expose typed mutation, history, and status methods with strict response
-  validation, CSRF lifecycle integration, and no blind retries.
+  expose typed read, mutation, history, and status methods with strict response
+  validation, byte caps, CSRF lifecycle integration, and no blind retries.
+- **Memory Library, Quick Capture, and Owner CRUD UI (P0-CRUD-F1C)**:
+  The owner web interface provides a full Memory Library with 250ms debounced
+  FTS-backed search, multi-facet filtering (type, status, sensitivity), content-free
+  queue rows, explicit-selection detail disclosure, and a metadata-only Version
+  History timeline. Manual Quick Capture creates records with locally generated
+  safe random mutation IDs and status recovery. Owner CRUD controls (Edit with
+  conflict detection, Supersede with replacement candidate, Expire with confirmation,
+  and Delete with tombstone confirmation) operate behind the active owner session with
+  zero browser persistence (`localStorage`, `sessionStorage`, `indexedDB`, `cookies`),
+  strict text DOM APIs (`textContent` only), request epoch stale guards, and synchronous
+  purge upon session lock or credential rejection.
 
 ## Deliberate residual boundaries
 
 - The complete-record hash intentionally rejects records written under the older
   partial hash contract; no automatic legacy migration exists yet.
 - Complete deletion propagation through cache/vector surfaces, a web backup
-  and restore workflow, `.mem` archive conformance, Memory Library UI and
-  Quick Capture UI, remaining owner product screens, Ollama integration, and
-  packaging as a desktop application remain future work. Truthful browser health,
-  memory-only owner session admission, strict proposal decision lifecycle,
+  and restore workflow, `.mem` archive conformance, remaining owner product screens
+  (Assistant Policy UI, Context Passport UI, Activity UI, Handoff authoring UI, Recovery UI),
+  Ollama integration, and packaging as a desktop application remain future work. Truthful
+  browser health, memory-only owner session admission, strict proposal decision lifecycle,
   read-only Review Inbox with browser/axe gate, strict local `.mbak` publication,
-  isolated absent-destination restore, owner memory reads (F1A), and versioned
-  owner memory mutations and history (F1B) exist.
+  isolated absent-destination restore, owner memory reads (F1A), versioned owner memory
+  mutations and history (F1B), and the complete Memory Library, Quick Capture, and Owner
+  CRUD UI (F1C) exist.
 - Plain HTTP provides no listener authenticity; a hostile local process can
   spoof a port or receive a bearer. Same-origin XSS, extensions, and DevTools can
   observe or use the bearer. Session close aborts and drops the JavaScript
