@@ -19,13 +19,15 @@
 - Clean-verification correction checkpoint: `0884b17`
 - P0-WEB-F3 decision-lifecycle checkpoint: `43a1874`
 - P0-CRUD-F1A owner memory read checkpoint: `43a1874`
-- P0-CRUD-F1B owner memory mutations and history checkpoint: this commit
+- P0-CRUD-F1B owner memory mutations and history checkpoint: `43a1874`
+- P0-CRUD-F1C owner memory library, quick capture, and owner CRUD UI checkpoint: this commit
 - Baseline audit date: 2026-08-30
 
 ## Working tree
 
-- This state records the shipped P0-CRUD-F1B versioned owner memory mutations and
-  history slice on top of the P0-CRUD-F1A owner memory library read slice, the
+- This state records the shipped P0-CRUD-F1C owner Memory Library, Quick Capture,
+  and owner CRUD UI slice on top of the P0-CRUD-F1B versioned owner memory mutations and
+  history slice, the P0-CRUD-F1A owner memory library read slice, the
   P0-WEB-F3 proposal decision lifecycle, the independently re-verified
   P0-RETRIEVAL checkpoint `6480f6a`, and its correction checkpoint `0884b17`.
 - The untracked legacy `apps/mcp/src/bridge.ts` was moved byte-identically into
@@ -121,18 +123,16 @@ CLI command, or MCP tool.
 
 ## Active task
 
-`P0-CRUD-F1B` — complete at this checkpoint. The versioned owner memory
-mutations and history surface exists end to end: canonical mutation wire DTOs
-and fail-closed validators in `@memori/schema`, Authority write operations with
-atomic persistence, version archiving, version conflict (409) and sensitivity
-downgrade (400) prevention, audited tombstone deletion, fail-closed (503)
-descending version history reader, restart-safe durable mutation outcome
-registry `audit/mutations.jsonl`, timeout outcome recovery, exact owner-only
-HTTP routes (`POST /v1/owner/memories/create`, `POST /v1/owner/memories/:id/mutation`,
-`GET /v1/owner/memories/:id/history`, `GET /v1/owner/memory-mutations/:mutationId`),
-strict Node client methods, and browser-owner session transport with CSRF.
-All gates pass. The next bounded slice is `P0-CRUD-F2`, Memory Library UI and
-Quick Capture UI.
+`P0-CRUD-F1C` — complete at this checkpoint. The owner Memory Library,
+FTS search UI, filters, content-free memory queue, detail inspection,
+metadata-only version history timeline, Quick Capture modal, and owner CRUD
+action modals (Edit with conflict detection, Supersede with replacement candidate,
+Expire with confirmation, and Delete with tombstone confirmation) are fully implemented
+and verified. State machine maintains strict security with zero persistence sinks,
+safe DOM text rendering, independent stale-guard protection, and synchronous purge
+upon session lock or credential rejection. Verified with 433/433 unit/integration/security
+tests, 26/26 a11y tests, deterministic builds, and 0 axe violations across 5 viewports
+in Playwright e2e.
 
 ## Task board
 

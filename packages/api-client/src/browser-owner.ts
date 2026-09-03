@@ -19,6 +19,8 @@ const OWNER_PROPOSAL_DECISION_RESPONSE_BYTES = 64 * 1024;
 const OWNER_PROPOSAL_LIST_RESPONSE_BYTES = 512 * 1024;
 const OWNER_PROPOSAL_DETAIL_RESPONSE_BYTES = 512 * 1024;
 const MAX_OWNER_PROPOSAL_SERIALIZED_BYTES = 256 * 1024;
+const OWNER_MEMORY_LIST_RESPONSE_BYTES = 512 * 1024;
+const OWNER_MEMORY_DETAIL_RESPONSE_BYTES = 512 * 1024;
 const OWNER_MEMORY_MUTATION_RESPONSE_BYTES = 64 * 1024;
 const OWNER_MEMORY_MUTATION_STATUS_RESPONSE_BYTES = 64 * 1024;
 const OWNER_MEMORY_HISTORY_RESPONSE_BYTES = 256 * 1024;
@@ -88,7 +90,7 @@ export interface BrowserOwnerVerifyReport {
   notes: string[];
 }
 
-type BrowserOwnerMemoryType =
+export type BrowserOwnerMemoryType =
   | "identity"
   | "preference"
   | "boundary"
@@ -101,9 +103,9 @@ type BrowserOwnerMemoryType =
   | "temporary"
   | "handoff"
   | "reference";
-type BrowserOwnerScopeKind =
+export type BrowserOwnerScopeKind =
   "global" | "workspace" | "project" | "person" | "organization" | "topic";
-type BrowserOwnerSensitivity =
+export type BrowserOwnerSensitivity =
   "normal" | "personal" | "private" | "highly_sensitive";
 type BrowserOwnerProposalOperation =
   "create" | "update" | "supersede" | "expire" | "delete_request";
@@ -393,6 +395,102 @@ export interface BrowserOwnerProposalDetail {
   contentIncluded: true;
 }
 
+export interface BrowserOwnerMemorySummary {
+  id: string;
+  title: string;
+  type: BrowserOwnerMemoryType;
+  status:
+    "proposed" | "active" | "disputed" | "superseded" | "expired" | "deleted";
+  scope: { kind: BrowserOwnerScopeKind; id?: string };
+  sensitivity: BrowserOwnerSensitivity;
+  verification: "unverified" | "user_verified" | "system_verified";
+  tags: string[];
+  tagsTruncated: boolean;
+  version: number;
+  updatedAt: string;
+  contentIncluded: false;
+}
+
+export interface BrowserOwnerMemorySearchRequest {
+  limit?: number;
+  cursor?: string;
+  query?: string;
+}
+
+export interface BrowserOwnerMemoryListResult {
+  kind: "owner_memory_list";
+  schema: "memori-owner-memories/1";
+  vaultId: string;
+  vaultRevision: string;
+  total: number;
+  truncated: boolean;
+  nextCursor?: string;
+  contentIncluded: false;
+  memories: BrowserOwnerMemorySummary[];
+}
+
+export interface BrowserOwnerMemoryDetailRecord {
+  schemaVersion: 1;
+  id: string;
+  vaultId: string;
+  title: string;
+  canonicalText: string;
+  type: BrowserOwnerMemoryType;
+  status:
+    "proposed" | "active" | "disputed" | "superseded" | "expired" | "deleted";
+  scope: { kind: BrowserOwnerScopeKind; id?: string };
+  tags: string[];
+  sensitivity: BrowserOwnerSensitivity;
+  sensitivityReasons: string[];
+  importance: number;
+  confidence: number;
+  verification: "unverified" | "user_verified" | "system_verified";
+  provenance: Array<{
+    source: string;
+    session?: string;
+    turn?: number;
+    agentId?: string;
+    observedAt?: string;
+  }>;
+  validity: {
+    validFrom?: string;
+    validTo?: string;
+    expiresAt?: string;
+    lastReviewedAt?: string;
+    reviewAfter?: string;
+  };
+  sharing: {
+    defaultDecision: "deny" | "allow";
+    allowedAssistantIds: string[];
+    deniedAssistantIds: string[];
+    allowedPurposes: string[];
+    deniedPurposes: string[];
+    allowedProjectIds: string[];
+  };
+  relations: {
+    supersedes: string[];
+    supersededBy: string[];
+    contradicts: string[];
+    duplicates: string[];
+    derivedFrom: string[];
+    related: string[];
+  };
+  contentHash: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: "user" | "assistant_proposal" | "import" | "migration";
+}
+
+export interface BrowserOwnerMemoryDetailResult {
+  kind: "owner_memory_detail";
+  schema: "memori-owner-memory-detail/1";
+  vaultId: string;
+  vaultRevision: string;
+  memory: BrowserOwnerMemoryDetailRecord;
+  contentIncluded: true;
+}
+
 export type BrowserOwnerErrorCode =
   | "invalid_base_url"
   | "unsafe_page_context"
@@ -501,6 +599,14 @@ export interface BrowserOwnerSession {
     mutationId: string,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMutationStatusResult>>;
+  memoryList(
+    request?: BrowserOwnerMemorySearchRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryListResult>>;
+  memoryDetail(
+    memoryId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryDetailResult>>;
   /** Observe automatic idle/authentication locks without receiving authority. */
   onClose(listener: () => void): () => void;
   /** Drops the bearer reference and aborts in-flight work; it does not rotate it. */
@@ -1466,6 +1572,230 @@ function parseProposalDecision(
   };
 }
 
+function parseBrowserOwnerMemorySummary(
+  value: unknown,
+): BrowserOwnerMemorySummary | undefined {
+  const row = exactRecord(value, [
+    "id",
+    "title",
+    "type",
+    "status",
+    "scope",
+    "sensitivity",
+    "verification",
+    "tags",
+    "tagsTruncated",
+    "version",
+    "updatedAt",
+    "contentIncluded",
+  ]);
+  if (
+    row === undefined ||
+    row.contentIncluded !== false ||
+    typeof row.tagsTruncated !== "boolean" ||
+    !Array.isArray(row.tags) ||
+    row.tags.length > 32
+  )
+    return;
+  const id = proposalId(row.id as string);
+  const title = boundedUtf8(row.title, 512);
+  const type = memoryType(row.type);
+  const scope = proposalScope(row.scope, false);
+  const recordSensitivity = sensitivity(row.sensitivity);
+  const version = nonnegativeInteger(row.version);
+  const updatedAt = canonicalIso(row.updatedAt);
+  if (
+    id === undefined ||
+    title === undefined ||
+    type === undefined ||
+    (row.status !== "proposed" &&
+      row.status !== "active" &&
+      row.status !== "disputed" &&
+      row.status !== "superseded" &&
+      row.status !== "expired" &&
+      row.status !== "deleted") ||
+    scope === undefined ||
+    recordSensitivity === undefined ||
+    (row.verification !== "unverified" &&
+      row.verification !== "user_verified" &&
+      row.verification !== "system_verified") ||
+    version === undefined ||
+    version < 1 ||
+    updatedAt === undefined
+  )
+    return;
+  const tags: string[] = [];
+  for (const t of row.tags) {
+    const parsedTag = boundedUtf8(t, 128);
+    if (parsedTag === undefined) return;
+    tags.push(parsedTag);
+  }
+  return {
+    id,
+    title,
+    type,
+    status: row.status,
+    scope: {
+      kind: scope.kind,
+      ...(scope.id === undefined ? {} : { id: scope.id }),
+    },
+    sensitivity: recordSensitivity,
+    verification: row.verification,
+    tags,
+    tagsTruncated: row.tagsTruncated,
+    version,
+    updatedAt,
+    contentIncluded: false,
+  };
+}
+
+function parseBrowserOwnerMemoryListResult(
+  value: unknown,
+): BrowserOwnerMemoryListResult | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "total",
+      "truncated",
+      "contentIncluded",
+      "memories",
+    ],
+    ["nextCursor"],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_memory_list" ||
+    row.schema !== "memori-owner-memories/1" ||
+    row.contentIncluded !== false ||
+    typeof row.truncated !== "boolean" ||
+    !Array.isArray(row.memories) ||
+    row.memories.length > 128
+  )
+    return;
+  const vaultId = proposalId(row.vaultId as string);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 10);
+  const total = nonnegativeInteger(row.total);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    !/^(?:0|[1-9]\d{0,9})$/.test(vaultRevision) ||
+    Number(vaultRevision) > 2_147_483_647 ||
+    total === undefined ||
+    total > 10_000
+  )
+    return;
+  const memories: BrowserOwnerMemorySummary[] = [];
+  for (const item of row.memories) {
+    const parsed = parseBrowserOwnerMemorySummary(item);
+    if (parsed === undefined) return;
+    memories.push(parsed);
+  }
+  for (let i = 1; i < memories.length; i++) {
+    if (!(memories[i - 1]!.id < memories[i]!.id)) return;
+  }
+  let nextCursor: string | undefined;
+  if (row.nextCursor !== undefined) {
+    nextCursor = proposalId(row.nextCursor as string);
+    if (nextCursor === undefined) return;
+  }
+  return {
+    kind: "owner_memory_list",
+    schema: "memori-owner-memories/1",
+    vaultId,
+    vaultRevision,
+    total,
+    truncated: row.truncated,
+    ...(nextCursor !== undefined ? { nextCursor } : {}),
+    contentIncluded: false,
+    memories,
+  };
+}
+
+function parseBrowserOwnerMemoryDetailResult(
+  value: unknown,
+  expectedId?: string,
+): BrowserOwnerMemoryDetailResult | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "memory",
+    "contentIncluded",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_memory_detail" ||
+    row.schema !== "memori-owner-memory-detail/1" ||
+    row.contentIncluded !== true ||
+    !isRecord(row.memory)
+  )
+    return;
+  const vaultId = proposalId(row.vaultId as string);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 10);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    !/^(?:0|[1-9]\d{0,9})$/.test(vaultRevision) ||
+    Number(vaultRevision) > 2_147_483_647
+  )
+    return;
+  const m = row.memory;
+  const id = proposalId(m.id as string);
+  if (id === undefined || (expectedId !== undefined && id !== expectedId))
+    return;
+  if (m.vaultId !== vaultId) return;
+  const title = boundedUtf8(m.title, 512);
+  const canonicalText = boundedUtf8(m.canonicalText, 32_000);
+  const type = memoryType(m.type);
+  const recordSensitivity = sensitivity(m.sensitivity);
+  const version = nonnegativeInteger(m.version);
+  const createdAt = canonicalIso(m.createdAt);
+  const updatedAt = canonicalIso(m.updatedAt);
+  const contentHash = boundedUtf8(m.contentHash, 64);
+  if (
+    title === undefined ||
+    canonicalText === undefined ||
+    type === undefined ||
+    recordSensitivity === undefined ||
+    version === undefined ||
+    version < 1 ||
+    createdAt === undefined ||
+    updatedAt === undefined ||
+    contentHash === undefined ||
+    !/^[0-9a-f]{64}$/.test(contentHash)
+  )
+    return;
+  if (
+    m.status !== "proposed" &&
+    m.status !== "active" &&
+    m.status !== "disputed" &&
+    m.status !== "superseded" &&
+    m.status !== "expired" &&
+    m.status !== "deleted"
+  )
+    return;
+  if (
+    m.verification !== "unverified" &&
+    m.verification !== "user_verified" &&
+    m.verification !== "system_verified"
+  )
+    return;
+
+  return {
+    kind: "owner_memory_detail",
+    schema: "memori-owner-memory-detail/1",
+    vaultId,
+    vaultRevision,
+    memory: m as unknown as BrowserOwnerMemoryDetailRecord,
+    contentIncluded: true,
+  };
+}
+
 function parseCsrf(value: unknown): string | undefined {
   const row = exactRecord(value, ["csrfToken"]);
   return row !== undefined &&
@@ -2315,6 +2645,83 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     return this.memoryMutationStatus(mutationIdInput, options);
   }
 
+  async memoryList(
+    request?: BrowserOwnerMemorySearchRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryListResult>> {
+    if (this.closed) return failure("session_closed");
+    const reqBody: Record<string, unknown> = {};
+    if (request !== undefined) {
+      if (!isRecord(request)) return failure("invalid_options");
+      if (request.limit !== undefined) {
+        if (
+          typeof request.limit !== "number" ||
+          !positiveSafeInteger(request.limit) ||
+          request.limit > 128
+        )
+          return failure("invalid_options");
+        reqBody.limit = request.limit;
+      }
+      if (request.cursor !== undefined) {
+        if (typeof request.cursor !== "string")
+          return failure("invalid_options");
+        const c = proposalId(request.cursor);
+        if (c === undefined) return failure("invalid_options");
+        reqBody.cursor = c;
+      }
+      if (request.query !== undefined) {
+        if (
+          typeof request.query !== "string" ||
+          new TextEncoder().encode(request.query).byteLength > 512
+        )
+          return failure("invalid_options");
+        reqBody.query = request.query;
+      }
+    }
+    const csrf = await this.#request(
+      "GET",
+      "/v1/csrf",
+      undefined,
+      CSRF_RESPONSE_BYTES,
+      parseCsrf,
+      options,
+      false,
+    );
+    if (!csrf.ok) return csrf;
+    const result = await this.#request(
+      "POST",
+      "/v1/owner/memories",
+      reqBody,
+      OWNER_MEMORY_LIST_RESPONSE_BYTES,
+      parseBrowserOwnerMemoryListResult,
+      options,
+      false,
+      csrf.value,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async memoryDetail(
+    memoryIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryDetailResult>> {
+    const id = proposalId(memoryIdInput);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    const result = await this.#request(
+      "GET",
+      `/v1/owner/memories/${id}`,
+      undefined,
+      OWNER_MEMORY_DETAIL_RESPONSE_BYTES,
+      (value: unknown) => parseBrowserOwnerMemoryDetailResult(value, id),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
   async verify(
     options: BrowserOwnerRequestOptions = {},
   ): Promise<BrowserOwnerResult<BrowserOwnerVerifyReport>> {
@@ -2368,6 +2775,8 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | "/v1/owner/proposals"
       | `/v1/owner/proposals/${string}`
       | `/v1/owner/proposals/${string}/decision`
+      | "/v1/owner/memories"
+      | `/v1/owner/memories/${string}`
       | "/v1/owner/memories/create"
       | `/v1/owner/memories/${string}/mutation`
       | `/v1/owner/memories/${string}/history`

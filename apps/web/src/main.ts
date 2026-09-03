@@ -18,6 +18,14 @@ import {
   type BrowserOwnerProposalSummary,
   type BrowserOwnerSession,
   type BrowserOwnerStatus,
+  type BrowserOwnerMemorySummary,
+  type BrowserOwnerMemoryListResult,
+  type BrowserOwnerMemoryDetailResult,
+  type BrowserOwnerMemoryDetailRecord,
+  type BrowserOwnerMemoryHistoryResult,
+  type BrowserOwnerMemoryType,
+  type BrowserOwnerSensitivity,
+  type BrowserOwnerScopeKind,
 } from "@memori/api-client/browser-owner";
 
 import { classifyHealthRecord } from "./health-state.js";
@@ -145,6 +153,137 @@ const decisionEditTitle = required<HTMLInputElement>("#decision-edit-title");
 const decisionNote = required<HTMLInputElement>("#decision-note");
 const decisionSubmit = required<HTMLButtonElement>("#decision-submit");
 const decisionCancel = required<HTMLButtonElement>("#decision-cancel");
+
+const memoryNav = required<HTMLAnchorElement>("#memory-nav");
+const quickCaptureNavBtn = required<HTMLButtonElement>("#quick-capture-open");
+const memoryLibrary = required<HTMLElement>("#memory-library");
+const libraryQuickCaptureBtn = required<HTMLButtonElement>(
+  "#library-quick-capture-btn",
+);
+const libraryStatus = required<HTMLElement>("#library-status");
+const libraryStatusTitle = required<HTMLElement>("#library-status-title");
+const libraryStatusDetail = required<HTMLElement>("#library-status-detail");
+const ownerLibrarySession = required<HTMLElement>("#owner-library-session");
+const memorySearchInput = required<HTMLInputElement>("#memory-search-input");
+const memorySearchClear = required<HTMLButtonElement>("#memory-search-clear");
+const memoryTypeFilter = required<HTMLSelectElement>("#memory-type-filter");
+const memoryStatusFilter = required<HTMLSelectElement>("#memory-status-filter");
+const memorySensitivityFilter = required<HTMLSelectElement>(
+  "#memory-sensitivity-filter",
+);
+const libraryRefreshBtn = required<HTMLButtonElement>("#library-refresh-btn");
+const libraryQueue = required<HTMLElement>(".library-queue");
+const libraryListMeta = required<HTMLElement>("#library-list-meta");
+const libraryListRetry = required<HTMLButtonElement>("#library-list-retry");
+const memoryList = required<HTMLUListElement>("#memory-list");
+const memoryPagination = required<HTMLElement>("#memory-pagination");
+const memoryPrevPage = required<HTMLButtonElement>("#memory-prev-page");
+const memoryPageInfo = required<HTMLElement>("#memory-page-info");
+const memoryNextPage = required<HTMLButtonElement>("#memory-next-page");
+const memoryDetailPanel = required<HTMLElement>("#memory-detail-panel");
+const memoryDetailTitle = required<HTMLElement>("#memory-detail-title");
+const memoryDetailMeta = required<HTMLElement>("#memory-detail-meta");
+const memoryDetailBack = required<HTMLButtonElement>("#memory-detail-back");
+const memoryDetailRetry = required<HTMLButtonElement>("#memory-detail-retry");
+const memoryActionsBar = required<HTMLElement>("#memory-actions-bar");
+const memoryEditBtn = required<HTMLButtonElement>("#memory-edit-btn");
+const memorySupersedeBtn = required<HTMLButtonElement>("#memory-supersede-btn");
+const memoryExpireBtn = required<HTMLButtonElement>("#memory-expire-btn");
+const memoryDeleteBtn = required<HTMLButtonElement>("#memory-delete-btn");
+const memoryHistoryToggle = required<HTMLButtonElement>(
+  "#memory-history-toggle",
+);
+const memoryDetailContent = required<HTMLElement>("#memory-detail-content");
+const memoryDetailPlaceholder = required<HTMLElement>(
+  "#memory-detail-placeholder",
+);
+const memoryHistoryPanel = required<HTMLElement>("#memory-history-panel");
+const memoryHistoryTitle = required<HTMLElement>("#memory-history-title");
+const memoryHistoryMeta = required<HTMLElement>("#memory-history-meta");
+const memoryHistoryList = required<HTMLOListElement>("#memory-history-list");
+
+const quickCaptureModal = required<HTMLElement>("#quick-capture-modal");
+const quickCaptureBackdrop = required<HTMLElement>("#quick-capture-backdrop");
+const quickCaptureClose = required<HTMLButtonElement>("#quick-capture-close");
+const quickCaptureForm = required<HTMLFormElement>("#quick-capture-form");
+const quickCaptureStatus = required<HTMLElement>("#quick-capture-status");
+const qcTitle = required<HTMLInputElement>("#qc-title");
+const qcCanonical = required<HTMLTextAreaElement>("#qc-canonical");
+const qcType = required<HTMLSelectElement>("#qc-type");
+const qcScope = required<HTMLSelectElement>("#qc-scope");
+const qcSensitivity = required<HTMLSelectElement>("#qc-sensitivity");
+const qcTags = required<HTMLInputElement>("#qc-tags");
+const qcSubmit = required<HTMLButtonElement>("#qc-submit");
+const qcCancel = required<HTMLButtonElement>("#qc-cancel");
+
+const memoryEditModal = required<HTMLElement>("#memory-edit-modal");
+const memoryEditBackdrop = required<HTMLElement>("#memory-edit-backdrop");
+const memoryEditClose = required<HTMLButtonElement>("#memory-edit-close");
+const memoryEditForm = required<HTMLFormElement>("#memory-edit-form");
+const memoryEditStatus = required<HTMLElement>("#memory-edit-status");
+const editTitle = required<HTMLInputElement>("#edit-title");
+const editCanonical = required<HTMLTextAreaElement>("#edit-canonical");
+const editType = required<HTMLSelectElement>("#edit-type");
+const editSensitivity = required<HTMLSelectElement>("#edit-sensitivity");
+const editTags = required<HTMLInputElement>("#edit-tags");
+const editSubmit = required<HTMLButtonElement>("#edit-submit");
+const editCancel = required<HTMLButtonElement>("#edit-cancel");
+
+const memorySupersedeModal = required<HTMLElement>("#memory-supersede-modal");
+const memorySupersedeBackdrop = required<HTMLElement>(
+  "#memory-supersede-backdrop",
+);
+const memorySupersedeClose = required<HTMLButtonElement>(
+  "#memory-supersede-close",
+);
+const memorySupersedeForm = required<HTMLFormElement>("#memory-supersede-form");
+const memorySupersedeStatus = required<HTMLElement>("#memory-supersede-status");
+const supersedeTitle = required<HTMLInputElement>("#supersede-title");
+const supersedeCanonical = required<HTMLTextAreaElement>(
+  "#supersede-canonical",
+);
+const supersedeSubmit = required<HTMLButtonElement>("#supersede-submit");
+const supersedeCancel = required<HTMLButtonElement>("#supersede-cancel");
+
+const memoryExpireModal = required<HTMLElement>("#memory-expire-modal");
+const memoryExpireBackdrop = required<HTMLElement>("#memory-expire-backdrop");
+const memoryExpireClose = required<HTMLButtonElement>("#memory-expire-close");
+const memoryExpireForm = required<HTMLFormElement>("#memory-expire-form");
+const memoryExpireStatus = required<HTMLElement>("#memory-expire-status");
+const expireSubmit = required<HTMLButtonElement>("#expire-submit");
+const expireCancel = required<HTMLButtonElement>("#expire-cancel");
+
+const memoryDeleteModal = required<HTMLElement>("#memory-delete-modal");
+const memoryDeleteBackdrop = required<HTMLElement>("#memory-delete-backdrop");
+const memoryDeleteClose = required<HTMLButtonElement>("#memory-delete-close");
+const memoryDeleteForm = required<HTMLFormElement>("#memory-delete-form");
+const memoryDeleteStatus = required<HTMLElement>("#memory-delete-status");
+const deleteReason = required<HTMLInputElement>("#delete-reason");
+const deleteSubmit = required<HTMLButtonElement>("#delete-submit");
+const deleteCancel = required<HTMLButtonElement>("#delete-cancel");
+
+let libraryEpoch = 0;
+let activeLibraryListRequest: AbortController | undefined;
+let activeLibraryDetailRequest: AbortController | undefined;
+let activeLibraryHistoryRequest: AbortController | undefined;
+let activeMutationRequest: AbortController | undefined;
+let libraryListSnapshot:
+  | {
+      vaultId: string;
+      vaultRevision: string;
+      total: number;
+      truncated: boolean;
+      query?: string;
+    }
+  | undefined;
+let loadedMemories: BrowserOwnerMemorySummary[] = [];
+let selectedMemoryId: string | undefined;
+let selectedMemoryRecord: BrowserOwnerMemoryDetailRecord | undefined;
+let selectedMemoryButton: HTMLButtonElement | undefined;
+let currentSearchQuery = "";
+let searchDebounceTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
+let activeModal: HTMLElement | undefined;
+let modalReturnFocus: HTMLElement | undefined;
 
 const theme = required<HTMLSelectElement>("#theme");
 const highContrast = required<HTMLInputElement>("#high-contrast");
@@ -355,6 +494,7 @@ function renderOwnerState(
   ownerSessionSummary.textContent = copy.title;
   ownerSessionStatus.textContent = copy.detail;
   ownerWorkflowSession.textContent = copy.workflow;
+  ownerLibrarySession.textContent = copy.workflow;
 
   const opening = state === "opening";
   const unlocked = state === "unlocked";
@@ -363,6 +503,22 @@ function renderOwnerState(
   ownerUnlock.setAttribute("aria-busy", String(opening));
   ownerLock.disabled =
     ownerSession === undefined && activeOwnerRequest === undefined;
+
+  quickCaptureNavBtn.disabled = !unlocked;
+  libraryQuickCaptureBtn.disabled = !unlocked;
+  memorySearchInput.disabled = !unlocked;
+  memoryTypeFilter.disabled = !unlocked;
+  memoryStatusFilter.disabled = !unlocked;
+  memorySensitivityFilter.disabled = !unlocked;
+  libraryRefreshBtn.disabled = !unlocked;
+
+  if (unlocked) {
+    memoryNav.classList.remove("nav-locked");
+    memoryNav.textContent = "Memory Library";
+  } else {
+    memoryNav.classList.add("nav-locked");
+    memoryNav.textContent = "Memory Library · locked";
+  }
 }
 
 function readableToken(value: string): string {
@@ -1318,6 +1474,1126 @@ function wireDecisionControls(): void {
   });
 }
 
+// ============================================================================
+// MEMORY LIBRARY & QUICK CAPTURE CONTROLLER
+// ============================================================================
+
+type LibraryState =
+  | "locked"
+  | "vault-unavailable"
+  | "loading"
+  | "empty"
+  | "ready"
+  | "no-results"
+  | ReviewFailureState;
+
+type MemoryDetailViewState =
+  "idle" | "loading" | "ready" | "stale" | ReviewFailureState;
+
+function libraryStateCopy(state: LibraryState): {
+  title: string;
+  detail: string;
+} {
+  switch (state) {
+    case "locked":
+      return {
+        title: "Owner session required",
+        detail:
+          "Unlock the private owner session above to inspect your vault's memory records.",
+      };
+    case "vault-unavailable":
+      return {
+        title: "Vault storage unavailable",
+        detail: "The daemon reported vault storage is not available.",
+      };
+    case "loading":
+      return {
+        title: "Loading memory records",
+        detail:
+          "Fetching memory records and index summaries from the local vault.",
+      };
+    case "empty":
+      return {
+        title: "Memory Library empty",
+        detail:
+          "No memory records exist in this vault. Use Quick Capture to create one.",
+      };
+    case "no-results":
+      return {
+        title: "No matching memories",
+        detail: "No records matched your search query or filter criteria.",
+      };
+    case "ready":
+      return {
+        title: "Memory Library active",
+        detail:
+          "Memory records loaded. Select any row to inspect authenticated detail and history.",
+      };
+    case "authentication-rejected":
+      return {
+        title: "Owner authentication rejected",
+        detail:
+          "The owner session was locked because the daemon rejected the credential.",
+      };
+    case "request-rejected":
+      return {
+        title: "Memory list rejected",
+        detail:
+          "The daemon rejected the memory request as invalid or unauthorized.",
+      };
+    case "unreachable":
+      return {
+        title: "No memory response",
+        detail:
+          "The daemon could not be reached at the configured loopback address.",
+      };
+    case "timeout":
+      return {
+        title: "Memory list timed out",
+        detail: "The request exceeded its bounded response window.",
+      };
+    case "too-large":
+      return {
+        title: "Memory payload too large",
+        detail: "The response exceeded the safe memory list size limit.",
+      };
+    case "malformed":
+      return {
+        title: "Memory response malformed",
+        detail:
+          "The response did not conform to the strict memory list wire schema.",
+      };
+    case "cancelled":
+      return {
+        title: "Memory request cancelled",
+        detail: "The in-flight memory list request was cancelled.",
+      };
+  }
+}
+
+function renderLibraryState(state: LibraryState): void {
+  const copy = libraryStateCopy(state);
+  memoryLibrary.dataset.libraryState = state;
+  libraryStatus.dataset.libraryState = state;
+  libraryStatusTitle.textContent = copy.title;
+  libraryStatusDetail.textContent = copy.detail;
+  libraryStatus.setAttribute("aria-busy", String(state === "loading"));
+  libraryQueue.setAttribute("aria-busy", String(state === "loading"));
+
+  const retryable =
+    state === "request-rejected" ||
+    state === "unreachable" ||
+    state === "timeout" ||
+    state === "too-large" ||
+    state === "malformed";
+  libraryListRetry.hidden = !retryable;
+  libraryListRetry.disabled = !retryable || ownerSession === undefined;
+
+  if (state === "locked" || state === "vault-unavailable") {
+    libraryListMeta.textContent = "No owner data loaded";
+  } else if (state === "loading") {
+    libraryListMeta.textContent = "Loading…";
+  } else if (state === "empty") {
+    libraryListMeta.textContent = "0 memory records";
+  } else if (retryable || state === "cancelled") {
+    libraryListMeta.textContent = "No memory data retained";
+  }
+}
+
+function renderMemoryDetailState(state: MemoryDetailViewState): void {
+  memoryDetailPanel.dataset.detailState = state;
+  memoryDetailPanel.setAttribute("aria-busy", String(state === "loading"));
+
+  if (state === "idle") {
+    memoryDetailTitle.textContent = "Memory detail";
+    memoryDetailMeta.textContent = "No memory selected";
+    memoryActionsBar.hidden = true;
+    memoryHistoryPanel.hidden = true;
+    memoryDetailContent.replaceChildren(memoryDetailPlaceholder);
+    memoryLibrary.dataset.detailOpen = "false";
+  } else if (state === "loading") {
+    memoryDetailTitle.textContent = "Loading memory detail…";
+    memoryDetailMeta.textContent =
+      "Fetching full canonical text and record verification";
+    memoryActionsBar.hidden = true;
+    memoryHistoryPanel.hidden = true;
+    const p = document.createElement("p");
+    p.className = "review-placeholder";
+    p.textContent = "Loading authenticated memory record…";
+    memoryDetailContent.replaceChildren(p);
+    memoryLibrary.dataset.detailOpen = "true";
+  } else if (state === "stale") {
+    memoryDetailTitle.textContent = "Memory detail stale";
+    memoryDetailMeta.textContent = "Vault index changed";
+    memoryActionsBar.hidden = true;
+    const p = document.createElement("p");
+    p.className = "review-placeholder";
+    p.textContent =
+      "The vault changed after loading the list. Please refresh the memory list.";
+    memoryDetailContent.replaceChildren(p);
+  } else if (state !== "ready") {
+    memoryDetailTitle.textContent = "Detail unavailable";
+    memoryDetailMeta.textContent = "Failed to load memory detail";
+    memoryActionsBar.hidden = true;
+    const p = document.createElement("p");
+    p.className = "review-placeholder";
+    p.textContent = `Could not load detail: ${state}`;
+    memoryDetailContent.replaceChildren(p);
+  }
+
+  const retryable =
+    state === "request-rejected" ||
+    state === "unreachable" ||
+    state === "timeout" ||
+    state === "too-large" ||
+    state === "malformed";
+  memoryDetailRetry.hidden =
+    !retryable || selectedMemoryId === undefined || ownerSession === undefined;
+  memoryDetailRetry.disabled = memoryDetailRetry.hidden;
+  memoryDetailBack.hidden = state === "idle";
+}
+
+function clearMemoryLibrary(state: LibraryState = "locked"): void {
+  libraryEpoch += 1;
+  activeLibraryListRequest?.abort();
+  activeLibraryDetailRequest?.abort();
+  activeLibraryHistoryRequest?.abort();
+  activeMutationRequest?.abort();
+  activeLibraryListRequest = undefined;
+  activeLibraryDetailRequest = undefined;
+  activeLibraryHistoryRequest = undefined;
+  activeMutationRequest = undefined;
+  libraryListSnapshot = undefined;
+  loadedMemories = [];
+  selectedMemoryId = undefined;
+  selectedMemoryRecord = undefined;
+  selectedMemoryButton = undefined;
+  currentSearchQuery = "";
+  if (searchDebounceTimer !== undefined) {
+    globalThis.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = undefined;
+  }
+  memorySearchInput.value = "";
+  memorySearchClear.hidden = true;
+  memoryTypeFilter.value = "";
+  memoryStatusFilter.value = "";
+  memorySensitivityFilter.value = "";
+  memoryList.replaceChildren();
+  memoryHistoryList.replaceChildren();
+  memoryHistoryPanel.hidden = true;
+  memoryHistoryToggle.textContent = "Version History";
+  memoryPagination.hidden = true;
+  closeActiveModal();
+  renderMemoryDetailState("idle");
+  renderLibraryState(state);
+}
+
+function discardMemoryDetail(
+  state: MemoryDetailViewState = "idle",
+  restoreFocus = false,
+): void {
+  const previousButton = selectedMemoryButton;
+  libraryEpoch += 1;
+  activeLibraryDetailRequest?.abort();
+  activeLibraryDetailRequest = undefined;
+  selectedMemoryId = undefined;
+  selectedMemoryRecord = undefined;
+  selectedMemoryButton?.removeAttribute("aria-current");
+  selectedMemoryButton = undefined;
+  renderMemoryDetailState(state);
+  if (restoreFocus && previousButton?.isConnected) {
+    previousButton.focus({ preventScroll: true });
+  }
+}
+
+async function loadMemoryList(query?: string): Promise<void> {
+  const session = ownerSession;
+  if (session === undefined || session.closed) {
+    clearMemoryLibrary("locked");
+    return;
+  }
+
+  const epoch = libraryEpoch + 1;
+  libraryEpoch = epoch;
+  activeLibraryListRequest?.abort();
+  activeLibraryDetailRequest?.abort();
+  const request = new AbortController();
+  activeLibraryListRequest = request;
+  activeLibraryDetailRequest = undefined;
+  selectedMemoryId = undefined;
+  selectedMemoryButton = undefined;
+  selectedMemoryRecord = undefined;
+  memoryList.replaceChildren();
+  renderMemoryDetailState("idle");
+  renderLibraryState("loading");
+
+  const trimmedQuery = query?.trim();
+  currentSearchQuery = trimmedQuery || "";
+  memorySearchClear.hidden = !trimmedQuery;
+
+  const searchReq = {
+    limit: 100,
+    ...(trimmedQuery ? { query: trimmedQuery } : {}),
+  };
+
+  const result = await session.memoryList(searchReq, {
+    signal: request.signal,
+  });
+
+  if (
+    activeLibraryListRequest !== request ||
+    libraryEpoch !== epoch ||
+    ownerSession !== session ||
+    session.closed
+  ) {
+    return;
+  }
+  activeLibraryListRequest = undefined;
+
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    const failState = reviewFailureFromError(result.error.code);
+    renderLibraryState(failState);
+    return;
+  }
+
+  const list = result.value;
+  libraryListSnapshot = {
+    vaultId: list.vaultId,
+    vaultRevision: list.vaultRevision,
+    total: list.total,
+    truncated: list.truncated,
+    query: trimmedQuery,
+  };
+  loadedMemories = list.memories;
+
+  renderFilteredMemoryList();
+}
+
+function renderFilteredMemoryList(): void {
+  const typeFilter = memoryTypeFilter.value;
+  const statusFilter = memoryStatusFilter.value;
+  const sensFilter = memorySensitivityFilter.value;
+
+  const filtered = loadedMemories.filter((m) => {
+    if (typeFilter && m.type !== typeFilter) return false;
+    if (statusFilter && m.status !== statusFilter) return false;
+    if (sensFilter && m.sensitivity !== sensFilter) return false;
+    return true;
+  });
+
+  memoryList.replaceChildren();
+
+  if (loadedMemories.length === 0) {
+    if (currentSearchQuery) {
+      renderLibraryState("no-results");
+      libraryListMeta.textContent = `0 results for "${currentSearchQuery}"`;
+    } else {
+      renderLibraryState("empty");
+      libraryListMeta.textContent = "0 memory records in vault";
+    }
+    return;
+  }
+
+  if (filtered.length === 0) {
+    renderLibraryState("no-results");
+    libraryListMeta.textContent = "0 records matching filters";
+    return;
+  }
+
+  renderLibraryState("ready");
+  const totalCount = libraryListSnapshot?.total ?? loadedMemories.length;
+  if (currentSearchQuery) {
+    libraryListMeta.textContent = `${filtered.length} matching "${currentSearchQuery}" (${totalCount} total)`;
+  } else if (filtered.length !== loadedMemories.length) {
+    libraryListMeta.textContent = `${filtered.length} filtered records (${totalCount} total)`;
+  } else {
+    libraryListMeta.textContent = `${totalCount} memory record${totalCount === 1 ? "" : "s"}${libraryListSnapshot?.truncated ? " (truncated)" : ""}`;
+  }
+
+  const fragment = document.createDocumentFragment();
+  for (const summary of filtered) {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "memory-row";
+    button.dataset.memoryId = summary.id;
+    if (summary.id === selectedMemoryId) {
+      button.setAttribute("aria-current", "true");
+      selectedMemoryButton = button;
+    }
+
+    const header = document.createElement("div");
+    header.className = "memory-row-header";
+
+    const title = document.createElement("span");
+    title.className = "memory-row-title";
+    title.textContent = summary.title;
+
+    const ver = document.createElement("span");
+    ver.className = "memory-row-version";
+    ver.textContent = `v${summary.version}`;
+
+    header.appendChild(title);
+    header.appendChild(ver);
+    button.appendChild(header);
+
+    const badges = document.createElement("div");
+    badges.className = "memory-row-badges";
+
+    const typeBadge = document.createElement("span");
+    typeBadge.className = "badge badge-type";
+    typeBadge.textContent = summary.type;
+    badges.appendChild(typeBadge);
+
+    const statusBadge = document.createElement("span");
+    statusBadge.className = `badge badge-status-${summary.status}`;
+    statusBadge.textContent = summary.status;
+    badges.appendChild(statusBadge);
+
+    if (summary.sensitivity !== "normal") {
+      const sensBadge = document.createElement("span");
+      sensBadge.className = `badge badge-sens-${summary.sensitivity}`;
+      sensBadge.textContent = summary.sensitivity;
+      badges.appendChild(sensBadge);
+    }
+
+    button.appendChild(badges);
+
+    const meta = document.createElement("div");
+    meta.className = "memory-row-meta";
+
+    const scopeSpan = document.createElement("span");
+    scopeSpan.textContent = `scope: ${summary.scope.kind}${summary.scope.id ? ` (${summary.scope.id})` : ""}`;
+
+    const dateSpan = document.createElement("span");
+    dateSpan.textContent = summary.updatedAt.slice(0, 10);
+
+    meta.appendChild(scopeSpan);
+    meta.appendChild(dateSpan);
+    button.appendChild(meta);
+
+    button.addEventListener("click", () => {
+      selectMemory(summary, button);
+    });
+
+    li.appendChild(button);
+    fragment.appendChild(li);
+  }
+  memoryList.appendChild(fragment);
+}
+
+function selectMemory(
+  summary: BrowserOwnerMemorySummary,
+  button: HTMLButtonElement,
+): void {
+  if (selectedMemoryButton !== undefined) {
+    selectedMemoryButton.removeAttribute("aria-current");
+  }
+  selectedMemoryButton = button;
+  button.setAttribute("aria-current", "true");
+  selectedMemoryId = summary.id;
+  selectedMemoryRecord = undefined;
+
+  memoryDetailTitle.focus({ preventScroll: true });
+  void loadMemoryDetail(summary.id);
+}
+
+async function loadMemoryDetail(memoryId: string): Promise<void> {
+  const session = ownerSession;
+  if (session === undefined || session.closed) {
+    clearMemoryLibrary("locked");
+    return;
+  }
+
+  const epoch = libraryEpoch;
+  const snapshot = libraryListSnapshot;
+  activeLibraryDetailRequest?.abort();
+  const request = new AbortController();
+  activeLibraryDetailRequest = request;
+  renderMemoryDetailState("loading");
+
+  const result = await session.memoryDetail(memoryId, {
+    signal: request.signal,
+  });
+
+  if (
+    activeLibraryDetailRequest !== request ||
+    libraryEpoch !== epoch ||
+    ownerSession !== session ||
+    session.closed
+  ) {
+    return;
+  }
+  activeLibraryDetailRequest = undefined;
+
+  if (selectedMemoryId !== memoryId) return;
+
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    const failState = reviewFailureFromError(result.error.code);
+    renderMemoryDetailState(failState);
+    return;
+  }
+
+  const detail = result.value;
+  if (
+    snapshot !== undefined &&
+    (detail.vaultId !== snapshot.vaultId ||
+      detail.vaultRevision !== snapshot.vaultRevision)
+  ) {
+    renderMemoryDetailState("stale");
+    return;
+  }
+
+  selectedMemoryRecord = detail.memory;
+  renderMemoryDetail(detail.memory);
+}
+
+function renderMemoryDetail(record: BrowserOwnerMemoryDetailRecord): void {
+  renderMemoryDetailState("ready");
+  memoryDetailTitle.textContent = record.title;
+  memoryDetailMeta.textContent = `${record.type} · ${record.status} · v${record.version}`;
+  memoryActionsBar.hidden = false;
+  memoryHistoryPanel.hidden = true;
+  memoryHistoryToggle.textContent = "Version History";
+
+  const fragment = document.createDocumentFragment();
+
+  // Canonical text card (rendered safely via textContent)
+  const card = document.createElement("div");
+  card.className = "memory-canonical-card";
+  const label = document.createElement("div");
+  label.style.fontSize = "0.76rem";
+  label.style.fontWeight = "700";
+  label.style.textTransform = "uppercase";
+  label.style.letterSpacing = "0.04em";
+  label.style.color = "var(--muted)";
+  label.style.marginBottom = "8px";
+  label.textContent = "Canonical Content";
+  card.appendChild(label);
+
+  const pre = document.createElement("pre");
+  pre.className = "memory-canonical-text";
+  pre.textContent = record.canonicalText;
+  card.appendChild(pre);
+  fragment.appendChild(card);
+
+  // Metadata Grid
+  const dl = document.createElement("dl");
+  dl.className = "memory-meta-grid";
+
+  function addMeta(term: string, val: string, isMono = false): void {
+    const div = document.createElement("div");
+    div.className = "meta-item";
+    const dt = document.createElement("dt");
+    dt.textContent = term;
+    const dd = document.createElement("dd");
+    if (isMono) dd.className = "hash-string";
+    dd.textContent = val;
+    div.appendChild(dt);
+    div.appendChild(dd);
+    dl.appendChild(div);
+  }
+
+  addMeta("Record ID", record.id, true);
+  addMeta("Type", record.type);
+  addMeta("Status", record.status);
+  addMeta(
+    "Scope",
+    `${record.scope.kind}${record.scope.id ? ` : ${record.scope.id}` : ""}`,
+  );
+  addMeta("Sensitivity", record.sensitivity);
+  addMeta("Verification", record.verification);
+  addMeta("Version", String(record.version));
+  addMeta("Created", record.createdAt);
+  addMeta("Updated", record.updatedAt);
+  addMeta("Content Hash", record.contentHash, true);
+
+  if (record.tags && record.tags.length > 0) {
+    addMeta("Tags", record.tags.join(", "));
+  }
+  if (record.importance !== undefined) {
+    addMeta("Importance", String(record.importance));
+  }
+  if (record.confidence !== undefined) {
+    addMeta("Confidence", String(record.confidence));
+  }
+  if (record.provenance && record.provenance.length > 0) {
+    const prov = record.provenance[0]!;
+    addMeta(
+      "Provenance",
+      `${prov.source}${prov.agentId ? ` (${prov.agentId})` : ""}`,
+    );
+  }
+
+  fragment.appendChild(dl);
+  memoryDetailContent.replaceChildren(fragment);
+}
+
+async function loadMemoryHistory(memoryId: string): Promise<void> {
+  const session = ownerSession;
+  if (session === undefined || session.closed) {
+    clearMemoryLibrary("locked");
+    return;
+  }
+
+  memoryHistoryPanel.hidden = false;
+  memoryHistoryToggle.textContent = "Hide History";
+  memoryHistoryMeta.textContent = "Loading version history…";
+  memoryHistoryList.replaceChildren();
+
+  activeLibraryHistoryRequest?.abort();
+  const request = new AbortController();
+  activeLibraryHistoryRequest = request;
+
+  const result = await session.memoryHistory(memoryId, undefined, {
+    signal: request.signal,
+  });
+
+  if (
+    activeLibraryHistoryRequest !== request ||
+    ownerSession !== session ||
+    session.closed
+  ) {
+    return;
+  }
+  activeLibraryHistoryRequest = undefined;
+
+  if (!result.ok) {
+    memoryHistoryMeta.textContent = "Could not load version history";
+    return;
+  }
+
+  const hist = result.value;
+  memoryHistoryMeta.textContent = `${hist.total} version snapshot${hist.total === 1 ? "" : "s"} · Content-free audit`;
+
+  const sorted = [...hist.versions].sort((a, b) => b.version - a.version);
+  const fragment = document.createDocumentFragment();
+
+  for (const v of sorted) {
+    const li = document.createElement("li");
+    li.className = "history-entry";
+    if (selectedMemoryRecord && v.version === selectedMemoryRecord.version) {
+      li.classList.add("current-version");
+    }
+
+    const header = document.createElement("div");
+    header.className = "history-entry-header";
+
+    const ver = document.createElement("span");
+    ver.className = "history-version-num";
+    ver.textContent = `v${v.version}${selectedMemoryRecord && v.version === selectedMemoryRecord.version ? " (current)" : ""}`;
+
+    const date = document.createElement("span");
+    date.textContent = v.updatedAt.slice(0, 10);
+
+    header.appendChild(ver);
+    header.appendChild(date);
+    li.appendChild(header);
+
+    const meta = document.createElement("div");
+    meta.className = "history-entry-meta";
+    meta.textContent = `status: ${v.status} · scope: ${v.scope.kind} · sensitivity: ${v.sensitivity}`;
+    li.appendChild(meta);
+
+    fragment.appendChild(li);
+  }
+
+  memoryHistoryList.appendChild(fragment);
+}
+
+function generateMutationId(): string {
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return (
+    "mut_" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+  );
+}
+
+function openModal(modal: HTMLElement, focusTarget?: HTMLElement): void {
+  closeActiveModal();
+  modalReturnFocus = (document.activeElement as HTMLElement) || undefined;
+  activeModal = modal;
+  modal.hidden = false;
+  const firstInput =
+    focusTarget ||
+    modal.querySelector<HTMLElement>("input, textarea, select, button");
+  firstInput?.focus({ preventScroll: true });
+}
+
+function closeActiveModal(): void {
+  if (activeModal === undefined) return;
+  activeModal.hidden = true;
+  const returnTo = modalReturnFocus;
+  activeModal = undefined;
+  modalReturnFocus = undefined;
+  if (returnTo && returnTo.isConnected) {
+    returnTo.focus({ preventScroll: true });
+  }
+}
+
+function wireModal(
+  modal: HTMLElement,
+  closeBtn: HTMLElement,
+  backdrop: HTMLElement,
+): void {
+  closeBtn.addEventListener("click", closeActiveModal);
+  backdrop.addEventListener("click", closeActiveModal);
+  modal.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeActiveModal();
+      return;
+    }
+    if (event.key === "Tab") {
+      const focusables = Array.from(
+        modal.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]',
+        ),
+      ).filter((el) => el.offsetParent !== null);
+      if (focusables.length === 0) return;
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  });
+}
+
+async function submitQuickCapture(event: Event): Promise<void> {
+  event.preventDefault();
+  const session = ownerSession;
+  if (session === undefined || session.closed) {
+    quickCaptureStatus.textContent =
+      "Owner session locked. Unlock session first.";
+    quickCaptureStatus.dataset.type = "error";
+    return;
+  }
+
+  const title = qcTitle.value.trim();
+  const canonicalText = qcCanonical.value.trim();
+  const type = qcType.value as BrowserOwnerMemoryType;
+  const scopeKind = qcScope.value as BrowserOwnerScopeKind;
+  const sensitivity = qcSensitivity.value as BrowserOwnerSensitivity;
+  const tagsStr = qcTags.value.trim();
+  const tags = tagsStr
+    ? tagsStr
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+
+  if (!title) {
+    quickCaptureStatus.textContent = "Title is required.";
+    quickCaptureStatus.dataset.type = "error";
+    qcTitle.focus();
+    return;
+  }
+  if (!canonicalText) {
+    quickCaptureStatus.textContent = "Canonical text is required.";
+    quickCaptureStatus.dataset.type = "error";
+    qcCanonical.focus();
+    return;
+  }
+
+  const mutationId = generateMutationId();
+  qcSubmit.disabled = true;
+  quickCaptureStatus.textContent = "Creating memory record in vault…";
+  quickCaptureStatus.removeAttribute("data-type");
+
+  const result = await session.createMemory({
+    mutationId,
+    title,
+    canonicalText,
+    type,
+    scope: { kind: scopeKind },
+    sensitivity,
+    tags,
+  });
+
+  qcSubmit.disabled = false;
+
+  if (!result.ok) {
+    if (result.error.code === "outcome_unknown") {
+      quickCaptureStatus.textContent =
+        "Request status uncertain. Checking outcome…";
+      const statusRes = await session.memoryMutationStatus(mutationId);
+      if (
+        statusRes.ok &&
+        statusRes.value.status === "committed" &&
+        statusRes.value.memoryId
+      ) {
+        const newId = statusRes.value.memoryId;
+        closeActiveModal();
+        quickCaptureForm.reset();
+        await loadMemoryList();
+        await loadMemoryDetail(newId);
+        return;
+      }
+    }
+    quickCaptureStatus.textContent = `Creation failed: ${result.error.message || result.error.code}`;
+    quickCaptureStatus.dataset.type = "error";
+    return;
+  }
+
+  const createdId = result.value.memoryId;
+  closeActiveModal();
+  quickCaptureForm.reset();
+  await loadMemoryList();
+  if (createdId) {
+    await loadMemoryDetail(createdId);
+  }
+}
+
+async function submitMemoryEdit(event: Event): Promise<void> {
+  event.preventDefault();
+  const session = ownerSession;
+  const record = selectedMemoryRecord;
+  if (session === undefined || session.closed || record === undefined) {
+    memoryEditStatus.textContent = "Session or selected record unavailable.";
+    memoryEditStatus.dataset.type = "error";
+    return;
+  }
+
+  const title = editTitle.value.trim();
+  const canonicalText = editCanonical.value.trim();
+  const type = editType.value as BrowserOwnerMemoryType;
+  const sensitivity = editSensitivity.value as BrowserOwnerSensitivity;
+  const tagsStr = editTags.value.trim();
+  const tags = tagsStr
+    ? tagsStr
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+
+  if (!title || !canonicalText) {
+    memoryEditStatus.textContent = "Title and canonical text are required.";
+    memoryEditStatus.dataset.type = "error";
+    return;
+  }
+
+  const mutationId = generateMutationId();
+  editSubmit.disabled = true;
+  memoryEditStatus.textContent = "Saving changes…";
+  memoryEditStatus.removeAttribute("data-type");
+
+  const result = await session.mutateMemory(record.id, {
+    operation: "update",
+    mutationId,
+    expectedVersion: record.version,
+    patch: {
+      title,
+      canonicalText,
+      type,
+      sensitivity,
+      tags,
+    },
+  });
+
+  editSubmit.disabled = false;
+
+  if (!result.ok) {
+    if (result.error.code === "request_rejected") {
+      memoryEditStatus.textContent =
+        "Conflict: Memory was updated concurrently. Current version changed.";
+      memoryEditStatus.dataset.type = "conflict";
+      return;
+    }
+    memoryEditStatus.textContent = `Update failed: ${result.error.message || result.error.code}`;
+    memoryEditStatus.dataset.type = "error";
+    return;
+  }
+
+  closeActiveModal();
+  await loadMemoryList(currentSearchQuery);
+  await loadMemoryDetail(record.id);
+}
+
+async function submitMemorySupersede(event: Event): Promise<void> {
+  event.preventDefault();
+  const session = ownerSession;
+  const record = selectedMemoryRecord;
+  if (session === undefined || session.closed || record === undefined) {
+    memorySupersedeStatus.textContent =
+      "Session or selected record unavailable.";
+    memorySupersedeStatus.dataset.type = "error";
+    return;
+  }
+
+  const title = supersedeTitle.value.trim();
+  const canonicalText = supersedeCanonical.value.trim();
+  if (!title || !canonicalText) {
+    memorySupersedeStatus.textContent =
+      "Replacement title and content are required.";
+    memorySupersedeStatus.dataset.type = "error";
+    return;
+  }
+
+  const mutationId = generateMutationId();
+  supersedeSubmit.disabled = true;
+  memorySupersedeStatus.textContent = "Superseding record…";
+  memorySupersedeStatus.removeAttribute("data-type");
+
+  const result = await session.mutateMemory(record.id, {
+    operation: "supersede",
+    mutationId,
+    expectedVersion: record.version,
+    replacement: {
+      title,
+      canonicalText,
+      type: record.type,
+      sensitivity: record.sensitivity,
+    },
+  });
+
+  supersedeSubmit.disabled = false;
+
+  if (!result.ok) {
+    memorySupersedeStatus.textContent = `Supersede failed: ${result.error.message || result.error.code}`;
+    memorySupersedeStatus.dataset.type = "error";
+    return;
+  }
+
+  closeActiveModal();
+  const newId = result.value.memoryId;
+  await loadMemoryList(currentSearchQuery);
+  if (newId) {
+    await loadMemoryDetail(newId);
+  } else {
+    await loadMemoryDetail(record.id);
+  }
+}
+
+async function submitMemoryExpire(event: Event): Promise<void> {
+  event.preventDefault();
+  const session = ownerSession;
+  const record = selectedMemoryRecord;
+  if (session === undefined || session.closed || record === undefined) {
+    memoryExpireStatus.textContent = "Session or selected record unavailable.";
+    memoryExpireStatus.dataset.type = "error";
+    return;
+  }
+
+  const mutationId = generateMutationId();
+  expireSubmit.disabled = true;
+  memoryExpireStatus.textContent = "Expiring record…";
+  memoryExpireStatus.removeAttribute("data-type");
+
+  const result = await session.mutateMemory(record.id, {
+    operation: "expire",
+    mutationId,
+    expectedVersion: record.version,
+  });
+
+  expireSubmit.disabled = false;
+
+  if (!result.ok) {
+    memoryExpireStatus.textContent = `Expire failed: ${result.error.message || result.error.code}`;
+    memoryExpireStatus.dataset.type = "error";
+    return;
+  }
+
+  closeActiveModal();
+  await loadMemoryList(currentSearchQuery);
+  await loadMemoryDetail(record.id);
+}
+
+async function submitMemoryDelete(event: Event): Promise<void> {
+  event.preventDefault();
+  const session = ownerSession;
+  const record = selectedMemoryRecord;
+  if (session === undefined || session.closed || record === undefined) {
+    memoryDeleteStatus.textContent = "Session or selected record unavailable.";
+    memoryDeleteStatus.dataset.type = "error";
+    return;
+  }
+
+  const reason =
+    deleteReason.value.trim() || "Owner deleted memory via Memory Library";
+  const mutationId = generateMutationId();
+  deleteSubmit.disabled = true;
+  memoryDeleteStatus.textContent = "Permanently deleting from vault…";
+  memoryDeleteStatus.removeAttribute("data-type");
+
+  const result = await session.mutateMemory(record.id, {
+    operation: "delete",
+    mutationId,
+    expectedVersion: record.version,
+    reason,
+  });
+
+  deleteSubmit.disabled = false;
+
+  if (!result.ok) {
+    memoryDeleteStatus.textContent = `Delete failed: ${result.error.message || result.error.code}`;
+    memoryDeleteStatus.dataset.type = "error";
+    return;
+  }
+
+  closeActiveModal();
+  discardMemoryDetail("idle", true);
+  await loadMemoryList(currentSearchQuery);
+}
+
+function wireMemoryLibraryControls(): void {
+  memorySearchInput.addEventListener("input", () => {
+    if (searchDebounceTimer !== undefined) {
+      globalThis.clearTimeout(searchDebounceTimer);
+    }
+    const val = memorySearchInput.value.trim();
+    memorySearchClear.hidden = val.length === 0;
+    searchDebounceTimer = globalThis.setTimeout(() => {
+      searchDebounceTimer = undefined;
+      void loadMemoryList(val);
+    }, 250);
+  });
+
+  memorySearchInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (searchDebounceTimer !== undefined) {
+        globalThis.clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = undefined;
+      }
+      void loadMemoryList(memorySearchInput.value.trim());
+    }
+  });
+
+  memorySearchClear.addEventListener("click", () => {
+    memorySearchInput.value = "";
+    memorySearchClear.hidden = true;
+    if (searchDebounceTimer !== undefined) {
+      globalThis.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = undefined;
+    }
+    void loadMemoryList();
+    memorySearchInput.focus();
+  });
+
+  memoryTypeFilter.addEventListener("change", renderFilteredMemoryList);
+  memoryStatusFilter.addEventListener("change", renderFilteredMemoryList);
+  memorySensitivityFilter.addEventListener("change", renderFilteredMemoryList);
+
+  libraryRefreshBtn.addEventListener("click", () => {
+    void loadMemoryList(memorySearchInput.value.trim());
+  });
+  libraryListRetry.addEventListener("click", () => {
+    void loadMemoryList(memorySearchInput.value.trim());
+  });
+  memoryDetailRetry.addEventListener("click", () => {
+    if (selectedMemoryId !== undefined) {
+      void loadMemoryDetail(selectedMemoryId);
+    }
+  });
+  memoryDetailBack.addEventListener("click", () => {
+    discardMemoryDetail("idle", true);
+  });
+
+  memoryDetailPanel.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || selectedMemoryId === undefined) return;
+    event.preventDefault();
+    discardMemoryDetail("idle", true);
+  });
+
+  memoryHistoryToggle.addEventListener("click", () => {
+    if (!memoryHistoryPanel.hidden) {
+      memoryHistoryPanel.hidden = true;
+      memoryHistoryToggle.textContent = "Version History";
+    } else if (selectedMemoryId) {
+      void loadMemoryHistory(selectedMemoryId);
+    }
+  });
+
+  quickCaptureNavBtn.addEventListener("click", () => {
+    quickCaptureStatus.textContent = "";
+    quickCaptureStatus.removeAttribute("data-type");
+    openModal(quickCaptureModal, qcTitle);
+  });
+  libraryQuickCaptureBtn.addEventListener("click", () => {
+    quickCaptureStatus.textContent = "";
+    quickCaptureStatus.removeAttribute("data-type");
+    openModal(quickCaptureModal, qcTitle);
+  });
+  qcCancel.addEventListener("click", closeActiveModal);
+  quickCaptureForm.addEventListener("submit", (event) => {
+    void submitQuickCapture(event);
+  });
+  wireModal(quickCaptureModal, quickCaptureClose, quickCaptureBackdrop);
+
+  memoryEditBtn.addEventListener("click", () => {
+    if (!selectedMemoryRecord) return;
+    editTitle.value = selectedMemoryRecord.title;
+    editCanonical.value = selectedMemoryRecord.canonicalText;
+    editType.value = selectedMemoryRecord.type;
+    editSensitivity.value = selectedMemoryRecord.sensitivity;
+    editTags.value = (selectedMemoryRecord.tags || []).join(", ");
+    memoryEditStatus.textContent = "";
+    memoryEditStatus.removeAttribute("data-type");
+    openModal(memoryEditModal, editTitle);
+  });
+  editCancel.addEventListener("click", closeActiveModal);
+  memoryEditForm.addEventListener("submit", (event) => {
+    void submitMemoryEdit(event);
+  });
+  wireModal(memoryEditModal, memoryEditClose, memoryEditBackdrop);
+
+  memorySupersedeBtn.addEventListener("click", () => {
+    if (!selectedMemoryRecord) return;
+    supersedeTitle.value = `[Supersedes v${selectedMemoryRecord.version}] ${selectedMemoryRecord.title}`;
+    supersedeCanonical.value = selectedMemoryRecord.canonicalText;
+    memorySupersedeStatus.textContent = "";
+    memorySupersedeStatus.removeAttribute("data-type");
+    openModal(memorySupersedeModal, supersedeTitle);
+  });
+  supersedeCancel.addEventListener("click", closeActiveModal);
+  memorySupersedeForm.addEventListener("submit", (event) => {
+    void submitMemorySupersede(event);
+  });
+  wireModal(
+    memorySupersedeModal,
+    memorySupersedeClose,
+    memorySupersedeBackdrop,
+  );
+
+  memoryExpireBtn.addEventListener("click", () => {
+    if (!selectedMemoryRecord) return;
+    memoryExpireStatus.textContent = "";
+    memoryExpireStatus.removeAttribute("data-type");
+    openModal(memoryExpireModal, expireSubmit);
+  });
+  expireCancel.addEventListener("click", closeActiveModal);
+  memoryExpireForm.addEventListener("submit", (event) => {
+    void submitMemoryExpire(event);
+  });
+  wireModal(memoryExpireModal, memoryExpireClose, memoryExpireBackdrop);
+
+  memoryDeleteBtn.addEventListener("click", () => {
+    if (!selectedMemoryRecord) return;
+    deleteReason.value = "";
+    memoryDeleteStatus.textContent = "";
+    memoryDeleteStatus.removeAttribute("data-type");
+    openModal(memoryDeleteModal, deleteSubmit);
+  });
+  deleteCancel.addEventListener("click", closeActiveModal);
+  memoryDeleteForm.addEventListener("submit", (event) => {
+    void submitMemoryDelete(event);
+  });
+  wireModal(memoryDeleteModal, memoryDeleteClose, memoryDeleteBackdrop);
+}
+
 function clearOwnerCloseListener(): void {
   ownerSessionCloseUnsubscribe?.();
   ownerSessionCloseUnsubscribe = undefined;
@@ -1333,6 +2609,7 @@ function settleOwnerAuthenticationRejection(
   )
     return false;
   clearReviewInbox("authentication-rejected");
+  clearMemoryLibrary("authentication-rejected");
   ownerSession = undefined;
   clearOwnerCloseListener();
   renderOwnerState("authentication-rejected");
@@ -1346,6 +2623,9 @@ function lockOwnerSession(state: OwnerSessionState = "locked"): void {
   activeOwnerRequest = undefined;
   const session = ownerSession;
   clearReviewInbox(
+    state === "authentication-rejected" ? "authentication-rejected" : "locked",
+  );
+  clearMemoryLibrary(
     state === "authentication-rejected" ? "authentication-rejected" : "locked",
   );
   ownerSession = undefined;
@@ -1554,8 +2834,10 @@ async function openOwnerSession(): Promise<void> {
     if (ownerSession !== session) return;
     const restoreOwnerFocus =
       ownerForm.contains(document.activeElement) ||
-      reviewInbox.contains(document.activeElement);
+      reviewInbox.contains(document.activeElement) ||
+      memoryLibrary.contains(document.activeElement);
     clearReviewInbox("locked");
+    clearMemoryLibrary("locked");
     ownerSession = undefined;
     ownerSessionCloseUnsubscribe = undefined;
     renderOwnerState("locked");
@@ -1563,7 +2845,11 @@ async function openOwnerSession(): Promise<void> {
   });
   renderOwnerState("unlocked", result.value.status);
   if (result.value.status.vault.available) void loadProposalList();
-  else clearReviewInbox("vault-unavailable");
+  if (result.value.status.vault.available) void loadMemoryList();
+  else {
+    clearReviewInbox("vault-unavailable");
+    clearMemoryLibrary("vault-unavailable");
+  }
   ownerLock.focus({ preventScroll: true });
 }
 
@@ -1655,6 +2941,7 @@ reviewDetailBack.addEventListener("click", () => {
   discardProposalDetail("idle", true);
 });
 wireDecisionControls();
+wireMemoryLibraryControls();
 proposalDetailPanel.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || selectedProposalId === undefined) return;
   event.preventDefault();

@@ -39,6 +39,17 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         <a id="review-nav" class="nav-locked" href="#review-inbox"
           >Review Inbox · locked</a
         >
+        <a id="memory-nav" class="nav-locked" href="#memory-library"
+          >Memory Library · locked</a
+        >
+        <button
+          id="quick-capture-open"
+          class="quick-capture-nav-btn"
+          type="button"
+          disabled
+        >
+          Quick Capture
+        </button>
       </nav>
       <details class="appearance-menu">
         <summary>Appearance</summary>
@@ -404,6 +415,573 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         <p class="review-session-line">
           Owner session <span id="owner-workflow-session">Locked</span>
         </p>
+      </section>
+
+      <section
+        id="memory-library"
+        class="memory-library"
+        aria-labelledby="library-title"
+        data-library-state="locked"
+      >
+        <header class="library-heading">
+          <div>
+            <h2 id="library-title">Memory Library</h2>
+            <p>
+              Content-free memory list and full-text search. Selecting a memory
+              reveals its full authenticated detail, mutation controls, and
+              version history.
+            </p>
+          </div>
+          <div class="library-top-actions">
+            <button
+              id="library-quick-capture-btn"
+              class="quick-capture-btn"
+              type="button"
+              disabled
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+              >
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              <span>Quick Capture</span>
+            </button>
+          </div>
+        </header>
+
+        <div
+          id="library-status"
+          class="library-status"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          <span class="library-status-shape" aria-hidden="true"></span>
+          <div>
+            <h3 id="library-status-title">Owner session required</h3>
+            <p id="library-status-detail">
+              Unlock the private owner session above to inspect your vault's
+              memory records.
+            </p>
+          </div>
+        </div>
+
+        <div
+          id="library-controls"
+          class="library-controls"
+          role="search"
+          aria-label="Search and filter memories"
+        >
+          <div class="search-input-group">
+            <label for="memory-search-input" class="visually-hidden"
+              >Search memories</label
+            >
+            <input
+              id="memory-search-input"
+              type="search"
+              placeholder="Search memories (full-text SQLite FTS5)…"
+              maxlength="512"
+              autocomplete="off"
+              spellcheck="false"
+              disabled
+            />
+            <button
+              id="memory-search-clear"
+              type="button"
+              aria-label="Clear search"
+              hidden
+            >
+              Clear
+            </button>
+          </div>
+          <div class="filter-controls">
+            <div class="filter-field">
+              <label for="memory-type-filter">Type</label>
+              <select id="memory-type-filter" disabled>
+                <option value="">All types</option>
+                <option value="fact">Fact</option>
+                <option value="preference">Preference</option>
+                <option value="decision">Decision</option>
+                <option value="goal">Goal</option>
+                <option value="context">Context</option>
+                <option value="constraint">Constraint</option>
+                <option value="procedure">Procedure</option>
+                <option value="reflection">Reflection</option>
+              </select>
+            </div>
+            <div class="filter-field">
+              <label for="memory-status-filter">Status</label>
+              <select id="memory-status-filter" disabled>
+                <option value="">All statuses</option>
+                <option value="active">Active</option>
+                <option value="proposed">Proposed</option>
+                <option value="disputed">Disputed</option>
+                <option value="superseded">Superseded</option>
+                <option value="expired">Expired</option>
+                <option value="deleted">Deleted</option>
+              </select>
+            </div>
+            <div class="filter-field">
+              <label for="memory-sensitivity-filter">Sensitivity</label>
+              <select id="memory-sensitivity-filter" disabled>
+                <option value="">All sensitivities</option>
+                <option value="public">Public</option>
+                <option value="internal">Internal</option>
+                <option value="confidential">Confidential</option>
+                <option value="highly_sensitive">Highly Sensitive</option>
+              </select>
+            </div>
+            <button id="library-refresh-btn" type="button" disabled>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="library-workspace">
+          <section
+            class="library-queue"
+            aria-labelledby="library-queue-title"
+            aria-busy="false"
+          >
+            <div class="review-pane-heading">
+              <div>
+                <h3 id="library-queue-title">Memory records</h3>
+                <p id="library-list-meta">No owner data loaded</p>
+              </div>
+              <button id="library-list-retry" type="button" hidden>
+                Refresh list
+              </button>
+            </div>
+            <ul id="memory-list" aria-label="Owner memory summaries"></ul>
+            <div id="memory-pagination" class="memory-pagination" hidden>
+              <button id="memory-prev-page" type="button" disabled>
+                Previous
+              </button>
+              <span id="memory-page-info">Page 1</span>
+              <button id="memory-next-page" type="button" disabled>Next</button>
+            </div>
+          </section>
+
+          <article
+            id="memory-detail-panel"
+            class="memory-detail-panel"
+            aria-labelledby="memory-detail-title"
+            aria-busy="false"
+            data-detail-state="idle"
+            tabindex="-1"
+          >
+            <div class="review-pane-heading">
+              <div>
+                <h3 id="memory-detail-title" tabindex="-1">Memory detail</h3>
+                <p id="memory-detail-meta">No memory selected</p>
+              </div>
+              <div class="review-detail-actions">
+                <button id="memory-detail-back" type="button" hidden>
+                  Back to memory list
+                </button>
+                <button id="memory-detail-retry" type="button" hidden>
+                  Retry detail
+                </button>
+              </div>
+            </div>
+
+            <div id="memory-actions-bar" class="memory-actions-bar" hidden>
+              <button id="memory-edit-btn" type="button">Edit memory</button>
+              <button id="memory-supersede-btn" type="button">
+                Supersede memory
+              </button>
+              <button id="memory-expire-btn" type="button">
+                Expire memory
+              </button>
+              <button id="memory-delete-btn" type="button" class="btn-danger">
+                Delete memory
+              </button>
+              <button id="memory-history-toggle" type="button">
+                Version History
+              </button>
+            </div>
+
+            <div id="memory-detail-content" class="memory-detail-content">
+              <p id="memory-detail-placeholder" class="review-placeholder">
+                Select a content-free memory row after unlocking to inspect its
+                full authenticated detail.
+              </p>
+            </div>
+
+            <section
+              id="memory-history-panel"
+              class="memory-history-panel"
+              hidden
+              aria-labelledby="memory-history-title"
+            >
+              <div class="history-pane-heading">
+                <h4 id="memory-history-title">Version History</h4>
+                <p id="memory-history-meta">Metadata-only version audit</p>
+              </div>
+              <ol
+                id="memory-history-list"
+                class="memory-history-list"
+                aria-label="Version history timeline"
+              ></ol>
+            </section>
+          </article>
+        </div>
+
+        <p class="library-session-line">
+          Owner session <span id="owner-library-session">Locked</span>
+        </p>
+
+        <div
+          id="quick-capture-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="quick-capture-title"
+        >
+          <div class="modal-backdrop" id="quick-capture-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="quick-capture-title">Quick Capture</h3>
+              <button
+                id="quick-capture-close"
+                type="button"
+                aria-label="Close Quick Capture"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="quick-capture-form" novalidate>
+              <p class="form-hint">
+                Capture an approved memory directly into your local vault.
+              </p>
+              <p
+                id="quick-capture-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+
+              <label for="qc-title">Title <span class="req">*</span></label>
+              <input
+                id="qc-title"
+                type="text"
+                maxlength="512"
+                required
+                placeholder="Concise title"
+              />
+
+              <label for="qc-canonical"
+                >Canonical Text <span class="req">*</span></label
+              >
+              <textarea
+                id="qc-canonical"
+                rows="6"
+                maxlength="32000"
+                required
+                placeholder="Memory content in markdown or plain text…"
+              ></textarea>
+
+              <div class="form-grid-2">
+                <div>
+                  <label for="qc-type">Type <span class="req">*</span></label>
+                  <select id="qc-type" required>
+                    <option value="fact">Fact</option>
+                    <option value="preference">Preference</option>
+                    <option value="decision">Decision</option>
+                    <option value="goal">Goal</option>
+                    <option value="context">Context</option>
+                    <option value="constraint">Constraint</option>
+                    <option value="procedure">Procedure</option>
+                    <option value="reflection">Reflection</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="qc-scope">Scope</label>
+                  <select id="qc-scope">
+                    <option value="user">User</option>
+                    <option value="assistant">Assistant</option>
+                    <option value="vault">Vault</option>
+                    <option value="global">Global</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div>
+                  <label for="qc-sensitivity">Sensitivity</label>
+                  <select id="qc-sensitivity">
+                    <option value="internal">Internal (default)</option>
+                    <option value="public">Public</option>
+                    <option value="confidential">Confidential</option>
+                    <option value="highly_sensitive">Highly Sensitive</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="qc-tags">Tags (comma-separated)</label>
+                  <input
+                    id="qc-tags"
+                    type="text"
+                    placeholder="e.g. preferences, routing"
+                  />
+                </div>
+              </div>
+
+              <div class="modal-actions">
+                <button id="qc-submit" type="submit" class="btn-signal">
+                  Save to Vault
+                </button>
+                <button id="qc-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div
+          id="memory-edit-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="memory-edit-title"
+        >
+          <div class="modal-backdrop" id="memory-edit-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="memory-edit-title">Edit Memory</h3>
+              <button
+                id="memory-edit-close"
+                type="button"
+                aria-label="Close edit"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="memory-edit-form" novalidate>
+              <p
+                id="memory-edit-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+
+              <label for="edit-title">Title</label>
+              <input id="edit-title" type="text" maxlength="512" required />
+
+              <label for="edit-canonical">Canonical Text</label>
+              <textarea
+                id="edit-canonical"
+                rows="6"
+                maxlength="32000"
+                required
+              ></textarea>
+
+              <div class="form-grid-2">
+                <div>
+                  <label for="edit-type">Type</label>
+                  <select id="edit-type">
+                    <option value="fact">Fact</option>
+                    <option value="preference">Preference</option>
+                    <option value="decision">Decision</option>
+                    <option value="goal">Goal</option>
+                    <option value="context">Context</option>
+                    <option value="constraint">Constraint</option>
+                    <option value="procedure">Procedure</option>
+                    <option value="reflection">Reflection</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="edit-sensitivity">Sensitivity</label>
+                  <select id="edit-sensitivity">
+                    <option value="public">Public</option>
+                    <option value="internal">Internal</option>
+                    <option value="confidential">Confidential</option>
+                    <option value="highly_sensitive">Highly Sensitive</option>
+                  </select>
+                </div>
+              </div>
+
+              <label for="edit-tags">Tags (comma-separated)</label>
+              <input id="edit-tags" type="text" />
+
+              <div class="modal-actions">
+                <button id="edit-submit" type="submit" class="btn-signal">
+                  Save Changes
+                </button>
+                <button id="edit-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div
+          id="memory-supersede-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="memory-supersede-title"
+        >
+          <div class="modal-backdrop" id="memory-supersede-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="memory-supersede-title">Supersede Memory</h3>
+              <button
+                id="memory-supersede-close"
+                type="button"
+                aria-label="Close supersede"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="memory-supersede-form" novalidate>
+              <div class="callout-note">
+                <strong>Creates a linked replacement record.</strong>
+                <p>
+                  The current record becomes superseded and stops participating
+                  in active assistant retrieval. Historical audit and symmetric
+                  relationship links are preserved. This is not deletion.
+                </p>
+              </div>
+              <p
+                id="memory-supersede-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+
+              <label for="supersede-title"
+                >Replacement Title <span class="req">*</span></label
+              >
+              <input
+                id="supersede-title"
+                type="text"
+                maxlength="512"
+                required
+              />
+
+              <label for="supersede-canonical"
+                >Replacement Canonical Text <span class="req">*</span></label
+              >
+              <textarea
+                id="supersede-canonical"
+                rows="6"
+                maxlength="32000"
+                required
+              ></textarea>
+
+              <div class="modal-actions">
+                <button id="supersede-submit" type="submit" class="btn-signal">
+                  Confirm Supersede
+                </button>
+                <button id="supersede-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div
+          id="memory-expire-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="memory-expire-title"
+        >
+          <div class="modal-backdrop" id="memory-expire-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="memory-expire-title">Expire Memory</h3>
+              <button
+                id="memory-expire-close"
+                type="button"
+                aria-label="Close expire"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="memory-expire-form" novalidate>
+              <div class="callout-note">
+                <strong>Marks this memory as expired.</strong>
+                <p>
+                  Expired memories remain in your vault’s history and archive,
+                  but are excluded from active retrieval by default. This is not
+                  deletion.
+                </p>
+              </div>
+              <p
+                id="memory-expire-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+
+              <div class="modal-actions">
+                <button id="expire-submit" type="submit" class="btn-warning">
+                  Confirm Expire
+                </button>
+                <button id="expire-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div
+          id="memory-delete-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="memory-delete-title"
+        >
+          <div class="modal-backdrop" id="memory-delete-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="memory-delete-title">Delete / Forget Memory</h3>
+              <button
+                id="memory-delete-close"
+                type="button"
+                aria-label="Close delete"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="memory-delete-form" novalidate>
+              <div class="callout-danger">
+                <strong>Permanent Removal from Active Vault</strong>
+                <p>
+                  MEMORI removes this memory from the active vault and
+                  controlled retrieval routes. Copies already shared with
+                  external systems or old external backups are outside MEMORI’s
+                  control.
+                </p>
+              </div>
+              <p
+                id="memory-delete-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+
+              <label for="delete-reason">Deletion Reason (optional)</label>
+              <input
+                id="delete-reason"
+                type="text"
+                placeholder="e.g. obsolete, private, requested"
+              />
+
+              <div class="modal-actions">
+                <button id="delete-submit" type="submit" class="btn-danger">
+                  Permanently Delete
+                </button>
+                <button id="delete-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
       </section>
     </main>
 

@@ -533,6 +533,51 @@ describe(
       assert.ok(!css.includes("linear-gradient"));
       assert.ok(!css.includes("radial-gradient"));
     });
+
+    it("provides accessible, semantic Memory Library, Quick Capture, and CRUD modal controls", () => {
+      assert.ok(html.includes('id="memory-library"'));
+      assert.ok(html.includes('id="memory-search-input"'));
+      assert.ok(html.includes('id="memory-search-clear"'));
+      assert.ok(html.includes('id="memory-type-filter"'));
+      assert.ok(html.includes('id="memory-status-filter"'));
+      assert.ok(html.includes('id="memory-sensitivity-filter"'));
+      assert.ok(html.includes('id="library-refresh-btn"'));
+      assert.ok(html.includes('id="memory-list"'));
+      assert.ok(html.includes('id="memory-detail-panel"'));
+      assert.ok(html.includes('id="memory-actions-bar"'));
+      assert.ok(html.includes('id="memory-edit-btn"'));
+      assert.ok(html.includes('id="memory-supersede-btn"'));
+      assert.ok(html.includes('id="memory-expire-btn"'));
+      assert.ok(html.includes('id="memory-delete-btn"'));
+      assert.ok(html.includes('id="memory-history-toggle"'));
+      assert.ok(html.includes('id="quick-capture-open"'));
+      assert.ok(html.includes('id="quick-capture-modal"'));
+      assert.ok(html.includes('id="memory-edit-modal"'));
+      assert.ok(html.includes('id="memory-supersede-modal"'));
+      assert.ok(html.includes('id="memory-expire-modal"'));
+      assert.ok(html.includes('id="memory-delete-modal"'));
+
+      for (const modalId of [
+        "quick-capture-modal",
+        "memory-edit-modal",
+        "memory-supersede-modal",
+        "memory-expire-modal",
+        "memory-delete-modal",
+      ]) {
+        assert.ok(html.includes(`id="${modalId}"`));
+      }
+      assert.ok(!html.includes("<dialog"));
+
+      assert.ok(main.includes("clearMemoryLibrary("));
+      assert.ok(main.includes("loadMemoryList("));
+      assert.ok(main.includes("loadMemoryDetail("));
+      assert.ok(main.includes("loadMemoryHistory("));
+      assert.ok(main.includes("submitQuickCapture("));
+      assert.ok(main.includes("submitMemoryEdit("));
+      assert.ok(main.includes("submitMemorySupersede("));
+      assert.ok(main.includes("submitMemoryExpire("));
+      assert.ok(main.includes("submitMemoryDelete("));
+    });
   },
   ["a11y"],
 );

@@ -90,8 +90,35 @@ restarts and enables outcome recovery on client timeout, exact owner-authenticat
 loopback HTTP routes (`POST /v1/owner/memories/create`, `POST /v1/owner/memories/:id/mutation`,
 `GET /v1/owner/memories/:id/history`, `GET /v1/owner/memory-mutations/:mutationId`),
 strict Node client methods, and browser-owner session transport with fresh CSRF
-tokens and no blind retries. It adds no Memory Library UI or Quick Capture UI,
-no assistant MCP expansion, and leaves the benchmark output untouched.
+tokens and no blind retries.
+`P0-CRUD-F1C` then shipped the real owner Memory Library, FTS search UI, Memory
+Detail/History UI, Quick Capture, and browser controls for the owner mutation backend:
+
+- Browser-owner transport extensions for memory reads: `session.memoryList()` and
+  `session.memoryDetail()` with CSRF token management, exact byte caps (512 KiB),
+  and fail-closed response validation.
+- Memory Library UI in `apps/web/index.html` and `apps/web/src/styles.css`:
+  - FTS search input with 250ms debouncing, live status announcements, and clear button.
+  - Multi-facet filtering by type, status, and sensitivity.
+  - Content-free memory queue with accessible buttons showing title, type badge, status badge,
+    sensitivity badge, and formatted dates.
+  - Explicit-selection Memory Detail panel with canonical text rendered in
+    `<pre class="memory-canonical-text">` and metadata grid using pure text DOM APIs (`textContent`).
+  - Metadata-only Version History timeline showing descending version archive history without
+    body leakage.
+- Quick Capture modal and Owner CRUD mutation modals (Edit, Supersede, Expire, Delete):
+  - Accessible modal dialogs with `role="dialog"`, `aria-modal="true"`, heading associations,
+    Escape key dismissal, backdrop click dismissal, and visible close buttons.
+  - Quick Capture with random hex `mutationId` generation, validation, and status recovery.
+  - Edit modal with field population and 409 version conflict warnings.
+  - Supersede modal for atomically retiring a memory with a replacement candidate.
+  - Expire and Delete confirmation dialogs with explicit audit-backed confirmations.
+- Strict security & privacy guarantees:
+  - Zero persistence sinks (`localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`).
+  - Strict text DOM APIs: zero `innerHTML`, `outerHTML`, or `document.write`.
+  - Independent stale guards (`libraryEpoch`) and `AbortController` cancellation for all asynchronous operations.
+  - Full memory purge on authority loss: lock, authentication rejection, and session close synchronously
+    clear in-memory state and DOM.
 
 ## Current revision and working tree
 
@@ -113,15 +140,17 @@ no assistant MCP expansion, and leaves the benchmark output untouched.
 - Clean-verification correction checkpoint: `0884b17`
 - P0-WEB-F3 decision-lifecycle checkpoint: `43a1874`
 - P0-CRUD-F1A owner memory read checkpoint: `43a1874`
-- P0-CRUD-F1B owner memory mutations and history checkpoint: this commit
+- P0-CRUD-F1B owner memory mutations and history checkpoint: `43a1874`
+- P0-CRUD-F1C owner memory library, quick capture, and owner CRUD UI checkpoint: this commit
 - This document now records the independently verified P0-RETRIEVAL state, the
   clean-worktree verification of `6480f6a`, the correction checkpoint's gates,
-  the P0-CRUD-F1A owner memory read slice, and the completed P0-CRUD-F1B
-  versioned owner memory mutations and history vertical slice; earlier sections
-  retain their historical review evidence.
+  the P0-CRUD-F1A owner memory read slice, the P0-CRUD-F1B versioned owner memory
+  mutations and history slice, and the completed P0-CRUD-F1C owner Memory Library,
+  Quick Capture, and owner CRUD UI vertical slice; earlier sections retain their
+  historical review evidence.
   Generated `dist` artifacts and the `quarantine/` directory remain ignored.
 
-## P0-CRUD-F1B versioned owner memory mutations and history (current)
+## P0-CRUD-F1C owner Memory Library, Quick Capture, and owner CRUD UI (current)
 
 ### Scope shipped
 

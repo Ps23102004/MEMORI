@@ -3,29 +3,53 @@
 ## Implemented and verified
 
 The shipped loopback web surface includes the Vault Status route, inline owner
-session ceremony, and the read-only Review Inbox. It uses semantic landmarks,
-logical headings, labelled native controls, a skip link, polite status regions,
-visible focus, and approximately 44-pixel minimum action targets.
+session ceremony, the Review Inbox (read-only and decision lifecycle), and the
+Memory Library (FTS search, multi-facet filtering, content-free queue, explicit-selection
+detail disclosure, metadata-only version history timeline, Quick Capture, and owner CRUD
+action modals: Edit, Supersede, Expire, Delete). It uses semantic landmarks, logical
+headings, labelled native controls, a skip link, polite status regions, visible focus,
+and approximately 44-pixel minimum action targets.
 
 The Review Inbox presents content-free proposal summaries as native buttons and
 reveals one authenticated detail only after explicit selection. Back and Escape
 restore the originating row. At 820 pixels and below, the queue/detail surface
 shows one active pane; focus moves to the detail heading before an asynchronous
 read can hide the selected row. Lock, authentication rejection, and asynchronous
-session close clear proposal DOM and restore focus to the owner entry when
-authority UI held focus.
+session close clear proposal and memory DOM and restore focus to the owner entry
+when authority UI held focus.
+
+The Memory Library follows the same strict security and accessibility principles:
+
+- The Memory Library queue renders content-free rows as native buttons displaying
+  title, type, status, sensitivity badges, and formatted timestamp. Full canonical text
+  is never projected in list rows.
+- Full canonical text and complete metadata render only upon explicit selection into
+  a `<pre class="memory-canonical-text">` and metadata grid using strictly safe text DOM APIs
+  (`textContent`), completely avoiding `innerHTML`, `outerHTML`, or `document.write`.
+- Version History timeline is metadata-only, displaying historical version numbers, timestamps,
+  and change summaries without revealing body content.
+- Quick Capture and Owner CRUD actions (Edit, Supersede, Expire, Delete) use semantic
+  modal dialogs marked with `role="dialog"`, `aria-modal="true"`, and `aria-labelledby`.
+  To ensure compatibility across all assistive technology environments without browser-native
+  `<dialog>` modal quirks, custom accessible containers with backdrop dismiss, Escape key handling,
+  and visible close buttons are employed.
+- Form inputs are fully labelled with associated native `<label>` elements and require explicit
+  keyboard submission. Edit operations validate required fields and provide visible 409 conflict
+  warnings. Expire and Delete actions require explicit confirmation.
+- Lock, authentication rejection, and asynchronous session close synchronously purge all
+  in-memory memory records and clear the DOM, restoring the locked state.
 
 Light, dark, system, high-contrast, reduced-transparency, and reduced-motion
 modes are implemented. Status and route meaning are always expressed with text
 and shape rather than color alone.
 
-`pnpm test:a11y` currently passes 25 static semantic, focus, state, privacy, and
+`pnpm test:a11y` currently passes 26 static semantic, focus, state, privacy, and
 responsive contracts. The built Playwright/axe gate runs against a real
 disposable daemon and synthetic vault at 1440×900, 1280×800, 768×1024, 390×844,
 and 360×800. It checks keyboard focus, responsive single-pane behavior,
 hostile-text inertness, late-result suppression, Lock and authentication-reject
-purges, exact read-only routes, and horizontal overflow. Its 15 axe scans report
-zero violations.
+purges, exact routes, decision lifecycle, and horizontal overflow. Its axe scans report
+zero serious, critical, or minor violations (`axeSeriousCritical=0 axeAll=0`).
 
 Install the package-pinned Chromium revision once with `pnpm setup:browsers`.
 `pnpm test:e2e:web-review` rebuilds the current daemon and web artifacts before
@@ -34,9 +58,9 @@ built-artifact variant.
 
 ## Remaining accessibility work
 
-This evidence applies only to the currently shipped Vault Status and read-only
-Review Inbox surface. The remaining product routes, proposal decisions, modal or
-focus-trap workflows, desktop packaging, and screen-reader testing with human
-assistive-technology users are not implemented or claimed. Every future primary
+This evidence applies to the currently shipped Vault Status, Review Inbox, and Memory Library
+surfaces. The remaining product routes (Assistant Policy UI, Context Passport UI, Activity UI,
+Handoff authoring UI, Recovery UI), desktop packaging, and screen-reader testing with human
+assistive-technology users are not yet implemented. Every future primary
 route still requires the same keyboard, responsive, appearance-mode, and axe
 matrix before the whole application can claim accessibility completion.

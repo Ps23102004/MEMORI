@@ -773,6 +773,106 @@ describe(
       assert.ok(!source.includes("route: string"));
       assert.ok(source.includes('"/v1/owner/proposals"'));
       assert.ok(source.includes("`/v1/owner/proposals/${string}`"));
+      assert.ok(source.includes('"/v1/owner/memories"'));
+      assert.ok(source.includes("`/v1/owner/memories/${string}`"));
+    });
+
+    it("runs the browser memory list and detail transport with CSRF and schema validation", async () => {
+      let csrfCalls = 0;
+      let memoryListCalls = 0;
+      let memoryDetailCalls = 0;
+
+      const MEMORY_SUMMARY = {
+        id: "mem_browser_test",
+        title: "Test Memory",
+        type: "preference",
+        status: "active",
+        scope: { kind: "global" },
+        sensitivity: "normal",
+        verification: "user_verified",
+        tags: ["test"],
+        tagsTruncated: false,
+        version: 1,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        contentIncluded: false,
+      };
+
+      const MEMORY_LIST = {
+        kind: "owner_memory_list",
+        schema: "memori-owner-memories/1",
+        vaultId: "vault_browser",
+        vaultRevision: "7",
+        total: 1,
+        truncated: false,
+        contentIncluded: false,
+        memories: [MEMORY_SUMMARY],
+      };
+
+      const MEMORY_DETAIL = {
+        kind: "owner_memory_detail",
+        schema: "memori-owner-memory-detail/1",
+        vaultId: "vault_browser",
+        vaultRevision: "7",
+        memory: {
+          id: "mem_browser_test",
+          vaultId: "vault_browser",
+          title: "Test Memory",
+          canonicalText: "Browser authenticated memory text",
+          type: "preference",
+          status: "active",
+          scope: { kind: "global" },
+          sensitivity: "normal",
+          verification: "user_verified",
+          contentHash: "a".repeat(64),
+          tags: ["test"],
+          version: 1,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+        contentIncluded: true,
+      };
+
+      const session = await openedSession(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith("/status")) return jsonResponse(STATUS);
+        if (url.endsWith("/csrf")) {
+          csrfCalls++;
+          return jsonResponse({ csrfToken: CSRF_TOKEN });
+        }
+        if (url.endsWith("/v1/owner/memories") && init?.method === "POST") {
+          memoryListCalls++;
+          const headers = init.headers as Record<string, string>;
+          assert.eq(headers["x-csrf-token"], CSRF_TOKEN);
+          return jsonResponse(MEMORY_LIST);
+        }
+        if (
+          url.includes("/v1/owner/memories/mem_browser_test") &&
+          init?.method === "GET"
+        ) {
+          memoryDetailCalls++;
+          return jsonResponse(MEMORY_DETAIL);
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      });
+
+      const listRes = await session.memoryList({ limit: 10, query: "Test" });
+      assert.ok(listRes.ok);
+      if (!listRes.ok) throw new Error("memoryList failed");
+      assert.eq(listRes.value.total, 1);
+      assert.eq(listRes.value.memories[0]?.id, "mem_browser_test");
+      assert.eq(csrfCalls, 1);
+      assert.eq(memoryListCalls, 1);
+
+      const detailRes = await session.memoryDetail("mem_browser_test");
+      assert.ok(detailRes.ok);
+      if (!detailRes.ok) throw new Error("memoryDetail failed");
+      assert.eq(
+        detailRes.value.memory.canonicalText,
+        "Browser authenticated memory text",
+      );
+      assert.eq(memoryDetailCalls, 1);
+
+      session.close();
     });
   },
   ["unit", "integration", "security"],
