@@ -2,6 +2,7 @@ import { contentHashOf } from "./hashing.ts";
 import {
   SENSITIVITY_RANK,
   type AccessReceiptV1,
+  type AssistPolicyScope,
   type AssistantPolicyV1,
   type MemoryRecordV1,
   type MemoryProposalV1,
@@ -10,6 +11,17 @@ import {
   type VaultManifest,
 } from "./types.ts";
 import type {
+  OwnerAssistantConnectionTestResult,
+  OwnerAssistantKnowledgeSimulationRequest,
+  OwnerAssistantKnowledgeSimulationResult,
+  OwnerAssistantProfileCreateRequest,
+  OwnerAssistantProfileDetailResult,
+  OwnerAssistantProfileListResult,
+  OwnerAssistantProfileMutationRequest,
+  OwnerAssistantProfileMutationResult,
+  OwnerAssistantProfileMutationStatusResult,
+  OwnerAssistantProfileSummary,
+  OwnerAssistantConfigResult,
   OwnerMemoryCreateRequest,
   OwnerMemoryHistoryRequest,
   OwnerMemoryHistoryResult,
@@ -1726,4 +1738,936 @@ export function validateOwnerMemoryHistoryResult(
   }
   if (Buffer.byteLength(serialized, "utf8") > 256 * 1024)
     throw new SchemaError("historyResult", "exceeds maximum byte length");
+}
+
+// ---- Owner assistant profile validators (P0-POLICY-UI-A) -----------------
+
+const OWNER_ASSISTANT_OPERATIONS = [
+  "create",
+  "update",
+  "enable",
+  "disable",
+  "set_expiry",
+  "rotate_credential",
+] as const;
+const OWNER_ASSISTANT_STATUS_VALUES = [
+  "pending",
+  "committed",
+  "rejected",
+  "conflict",
+  "outcome_unknown",
+] as const;
+const OWNER_ASSISTANT_CLASSIFICATIONS = [
+  "success",
+  "daemon_unreachable",
+  "credential_invalid",
+  "identity_mismatch",
+  "disabled",
+  "expired",
+  "mcp_start_failed",
+  "protocol_failed",
+  "timeout",
+] as const;
+
+export const MAX_OWNER_ASSISTANT_LIST_BYTES = 512 * 1024;
+export const MAX_OWNER_ASSISTANT_DETAIL_BYTES = 256 * 1024;
+export const MAX_OWNER_ASSISTANT_MUTATION_BYTES = 64 * 1024;
+export const MAX_OWNER_ASSISTANT_STATUS_BYTES = 64 * 1024;
+export const MAX_OWNER_ASSISTANT_CONFIG_BYTES = 64 * 1024;
+export const MAX_OWNER_ASSISTANT_CONNECTION_BYTES = 64 * 1024;
+export const MAX_OWNER_ASSISTANT_SIMULATION_BYTES = 512 * 1024;
+export const MAX_OWNER_ASSISTANT_CREATE_REQUEST_BYTES = 64 * 1024;
+export const MAX_OWNER_ASSISTANT_MUTATION_REQUEST_BYTES = 64 * 1024;
+export const MAX_OWNER_ASSISTANT_SIMULATION_REQUEST_BYTES = 16 * 1024;
+
+const ASSISTANT_CREATE_OPTIONAL = [
+  "enabled",
+  "sensitivityCeiling",
+  "allowedScopes",
+  "allowedProjectIds",
+  "defaultProjectId",
+  "allowedMemoryTypes",
+  "allowedPurposes",
+  "tokenBudget",
+  "maxItems",
+  "requirePreview",
+  "expiresAt",
+] as const;
+const ASSISTANT_PATCH_OPTIONAL = [
+  "displayName",
+  "enabled",
+  "sensitivityCeiling",
+  "allowedScopes",
+  "allowedProjectIds",
+  "defaultProjectId",
+  "allowedMemoryTypes",
+  "allowedPurposes",
+  "tokenBudget",
+  "maxItems",
+  "requirePreview",
+  "expiresAt",
+] as const;
+
+function validateAssistantPolicyScopeArray(
+  value: unknown,
+  field: string,
+): void {
+  validatePolicyScopeArray(value, field);
+}
+
+function assistantProfileSummary(
+  value: unknown,
+  field: string,
+): OwnerAssistantProfileSummary {
+  const row = objectAt(value, field);
+  exactKeys(
+    row,
+    [
+      "assistantId",
+      "displayName",
+      "enabled",
+      "expired",
+      "policyId",
+      "policyVersion",
+      "sensitivityCeiling",
+      "allowedScopeCount",
+      "allowedMemoryTypeCount",
+      "allowedPurposeCount",
+      "hasDefaultProject",
+      "tokenBudget",
+      "maxItems",
+      "requirePreview",
+      "credentialPresent",
+      "configurationAvailable",
+      "contentIncluded",
+    ],
+    ["expiresAt"],
+    field,
+  );
+  rejectPresentUndefined(row, ["expiresAt"], field);
+  safeResourceId(row.assistantId, `${field}.assistantId`, 64);
+  boundedText(row.displayName, `${field}.displayName`, 256, false);
+  for (const key of [
+    "enabled",
+    "expired",
+    "hasDefaultProject",
+    "requirePreview",
+    "credentialPresent",
+    "configurationAvailable",
+    "contentIncluded",
+  ] as const) {
+    if (typeof row[key] !== "boolean")
+      throw new SchemaError(`${field}.${key}`, "must be a boolean");
+  }
+  if (row.contentIncluded !== false)
+    throw new SchemaError(`${field}.contentIncluded`, "must be false");
+  safeResourceId(row.policyId, `${field}.policyId`, 128);
+  positiveInteger(row.policyVersion, `${field}.policyVersion`, 2_147_483_647);
+  member(row.sensitivityCeiling, SENSITIVITIES, `${field}.sensitivityCeiling`);
+  nonNegativeInteger(row.allowedScopeCount, `${field}.allowedScopeCount`, 4096);
+  nonNegativeInteger(
+    row.allowedMemoryTypeCount,
+    `${field}.allowedMemoryTypeCount`,
+    64,
+  );
+  nonNegativeInteger(
+    row.allowedPurposeCount,
+    `${field}.allowedPurposeCount`,
+    4096,
+  );
+  positiveInteger(row.tokenBudget, `${field}.tokenBudget`, 20_000);
+  positiveInteger(row.maxItems, `${field}.maxItems`, 1000);
+  if (Object.hasOwn(row, "expiresAt"))
+    canonicalIso(row.expiresAt, `${field}.expiresAt`);
+  return row as unknown as OwnerAssistantProfileSummary;
+}
+
+function boundedCountTable(
+  value: unknown,
+  field: string,
+  maxKeys: number,
+  maxCount: number,
+): void {
+  const table = objectAt(value, field);
+  const keys = Object.keys(table);
+  if (keys.length > maxKeys)
+    throw new SchemaError(field, "must be a bounded table");
+  for (const key of keys) {
+    boundedText(key, `${field} key`, 64, false);
+    nonNegativeInteger(
+      (table as Record<string, unknown>)[key],
+      `${field}.${key}`,
+      maxCount,
+    );
+  }
+}
+
+function serializedBytes(
+  value: unknown,
+  field: string,
+  maxBytes: number,
+): void {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    throw new SchemaError(field, "must be serializable JSON data");
+  }
+  if (Buffer.byteLength(serialized, "utf8") > maxBytes)
+    throw new SchemaError(field, "exceeds maximum byte length");
+}
+
+export function validateOwnerAssistantProfileCreateRequest(
+  value: unknown,
+): asserts value is OwnerAssistantProfileCreateRequest {
+  const root = objectAt(value, "createRequest");
+  exactKeys(
+    root,
+    ["mutationId", "assistantId", "displayName"],
+    ASSISTANT_CREATE_OPTIONAL,
+    "createRequest",
+  );
+  rejectPresentUndefined(root, ASSISTANT_CREATE_OPTIONAL, "createRequest");
+  safeResourceId(root.mutationId, "createRequest.mutationId", 128);
+  safeResourceId(root.assistantId, "createRequest.assistantId", 64);
+  boundedText(root.displayName, "createRequest.displayName", 256, false);
+  if (Object.hasOwn(root, "enabled") && typeof root.enabled !== "boolean")
+    throw new SchemaError("createRequest.enabled", "must be a boolean");
+  if (Object.hasOwn(root, "sensitivityCeiling"))
+    member(
+      root.sensitivityCeiling,
+      SENSITIVITIES,
+      "createRequest.sensitivityCeiling",
+    );
+  if (Object.hasOwn(root, "allowedScopes"))
+    validateAssistantPolicyScopeArray(
+      root.allowedScopes,
+      "createRequest.allowedScopes",
+    );
+  if (Object.hasOwn(root, "allowedProjectIds"))
+    resourceIdArray(
+      root.allowedProjectIds,
+      "createRequest.allowedProjectIds",
+      256,
+    );
+  if (Object.hasOwn(root, "defaultProjectId"))
+    safeResourceId(
+      root.defaultProjectId,
+      "createRequest.defaultProjectId",
+      128,
+    );
+  if (Object.hasOwn(root, "allowedMemoryTypes"))
+    validateMemoryTypeArray(
+      root.allowedMemoryTypes,
+      "createRequest.allowedMemoryTypes",
+    );
+  if (Object.hasOwn(root, "allowedPurposes"))
+    textArray(root.allowedPurposes, "createRequest.allowedPurposes", 256, 256);
+  if (Object.hasOwn(root, "tokenBudget"))
+    positiveInteger(root.tokenBudget, "createRequest.tokenBudget", 20_000);
+  if (Object.hasOwn(root, "maxItems"))
+    positiveInteger(root.maxItems, "createRequest.maxItems", 1000);
+  if (
+    Object.hasOwn(root, "requirePreview") &&
+    typeof root.requirePreview !== "boolean"
+  )
+    throw new SchemaError("createRequest.requirePreview", "must be a boolean");
+  if (Object.hasOwn(root, "expiresAt"))
+    canonicalIso(root.expiresAt, "createRequest.expiresAt");
+  // Scope convenience lists are exclusive: a request either names scopes or
+  // expands project ids, never both at once.
+  if (
+    Object.hasOwn(root, "allowedScopes") &&
+    (root.allowedScopes as unknown[]).length > 0 &&
+    Object.hasOwn(root, "allowedProjectIds") &&
+    (root.allowedProjectIds as unknown[]).length > 0
+  )
+    throw new SchemaError(
+      "createRequest.allowedScopes",
+      "allowedScopes and allowedProjectIds are mutually exclusive",
+    );
+  serializedBytes(
+    root,
+    "createRequest",
+    MAX_OWNER_ASSISTANT_CREATE_REQUEST_BYTES,
+  );
+}
+
+function validateAssistantPatchObject(patch: JsonObject, field: string): void {
+  exactKeys(patch, [], ASSISTANT_PATCH_OPTIONAL, field);
+  rejectPresentUndefined(patch, ASSISTANT_PATCH_OPTIONAL, field);
+  if (Object.keys(patch).length === 0)
+    throw new SchemaError(field, "must not be empty");
+  if (Object.hasOwn(patch, "displayName"))
+    boundedText(patch.displayName, `${field}.displayName`, 256, false);
+  if (Object.hasOwn(patch, "enabled") && typeof patch.enabled !== "boolean")
+    throw new SchemaError(`${field}.enabled`, "must be a boolean");
+  if (Object.hasOwn(patch, "sensitivityCeiling"))
+    member(
+      patch.sensitivityCeiling,
+      SENSITIVITIES,
+      `${field}.sensitivityCeiling`,
+    );
+  if (Object.hasOwn(patch, "allowedScopes"))
+    validateAssistantPolicyScopeArray(
+      patch.allowedScopes,
+      `${field}.allowedScopes`,
+    );
+  if (Object.hasOwn(patch, "allowedProjectIds"))
+    resourceIdArray(patch.allowedProjectIds, `${field}.allowedProjectIds`, 256);
+  if (Object.hasOwn(patch, "defaultProjectId")) {
+    if (patch.defaultProjectId !== null)
+      safeResourceId(patch.defaultProjectId, `${field}.defaultProjectId`, 128);
+  }
+  if (Object.hasOwn(patch, "allowedMemoryTypes"))
+    validateMemoryTypeArray(
+      patch.allowedMemoryTypes,
+      `${field}.allowedMemoryTypes`,
+    );
+  if (Object.hasOwn(patch, "allowedPurposes"))
+    textArray(patch.allowedPurposes, `${field}.allowedPurposes`, 256, 256);
+  if (Object.hasOwn(patch, "tokenBudget"))
+    positiveInteger(patch.tokenBudget, `${field}.tokenBudget`, 20_000);
+  if (Object.hasOwn(patch, "maxItems"))
+    positiveInteger(patch.maxItems, `${field}.maxItems`, 1000);
+  if (
+    Object.hasOwn(patch, "requirePreview") &&
+    typeof patch.requirePreview !== "boolean"
+  )
+    throw new SchemaError(`${field}.requirePreview`, "must be a boolean");
+  if (Object.hasOwn(patch, "expiresAt")) {
+    if (patch.expiresAt !== null)
+      canonicalIso(patch.expiresAt, `${field}.expiresAt`);
+  }
+}
+
+export function validateOwnerAssistantProfileMutationRequest(
+  value: unknown,
+): asserts value is OwnerAssistantProfileMutationRequest {
+  const root = objectAt(value, "mutationRequest");
+  if (!Object.hasOwn(root, "operation"))
+    throw new SchemaError(
+      "mutationRequest.operation",
+      "is missing a required field",
+    );
+  member(
+    root.operation,
+    ["update", "enable", "disable", "set_expiry", "rotate_credential"],
+    "mutationRequest.operation",
+  );
+  safeResourceId(root.mutationId, "mutationRequest.mutationId", 128);
+  if (root.operation === "update") {
+    exactKeys(
+      root,
+      ["operation", "mutationId", "expectedPolicyVersion", "patch"],
+      [],
+      "mutationRequest",
+    );
+    positiveInteger(
+      root.expectedPolicyVersion,
+      "mutationRequest.expectedPolicyVersion",
+      2_147_483_647,
+    );
+    validateAssistantPatchObject(
+      objectAt(root.patch, "mutationRequest.patch"),
+      "mutationRequest.patch",
+    );
+  } else if (root.operation === "set_expiry") {
+    exactKeys(
+      root,
+      ["operation", "mutationId", "expectedPolicyVersion", "expiresAt"],
+      [],
+      "mutationRequest",
+    );
+    positiveInteger(
+      root.expectedPolicyVersion,
+      "mutationRequest.expectedPolicyVersion",
+      2_147_483_647,
+    );
+    if (root.expiresAt !== null)
+      canonicalIso(root.expiresAt, "mutationRequest.expiresAt");
+  } else {
+    exactKeys(
+      root,
+      ["operation", "mutationId", "expectedPolicyVersion"],
+      [],
+      "mutationRequest",
+    );
+    positiveInteger(
+      root.expectedPolicyVersion,
+      "mutationRequest.expectedPolicyVersion",
+      2_147_483_647,
+    );
+  }
+  serializedBytes(
+    root,
+    "mutationRequest",
+    MAX_OWNER_ASSISTANT_MUTATION_REQUEST_BYTES,
+  );
+}
+
+function validateAssistantMutationOutcomeShape(
+  value: unknown,
+  field: string,
+  withReplay: boolean,
+): void {
+  const root = objectAt(value, field);
+  exactKeys(
+    root,
+    withReplay
+      ? [
+          "kind",
+          "schema",
+          "vaultId",
+          "vaultRevision",
+          "mutationId",
+          "assistantId",
+          "operation",
+          "status",
+          "replay",
+          "appliedAt",
+        ]
+      : [
+          "kind",
+          "schema",
+          "vaultId",
+          "vaultRevision",
+          "mutationId",
+          "assistantId",
+          "operation",
+          "status",
+        ],
+    withReplay
+      ? ["policyVersion", "credentialRotated", "expiresAt"]
+      : ["policyVersion", "credentialRotated", "expiresAt", "appliedAt"],
+    field,
+  );
+  rejectPresentUndefined(
+    root,
+    withReplay
+      ? ["policyVersion", "credentialRotated", "expiresAt"]
+      : ["policyVersion", "credentialRotated", "expiresAt", "appliedAt"],
+    field,
+  );
+  if (withReplay) {
+    if (typeof root.replay !== "boolean")
+      throw new SchemaError(`${field}.replay`, "must be a boolean");
+    canonicalIso(root.appliedAt, `${field}.appliedAt`);
+  } else if (Object.hasOwn(root, "appliedAt"))
+    canonicalIso(root.appliedAt, `${field}.appliedAt`);
+  safeResourceId(root.vaultId, `${field}.vaultId`, 128);
+  boundedText(root.vaultRevision, `${field}.vaultRevision`, 128, false);
+  safeResourceId(root.mutationId, `${field}.mutationId`, 128);
+  safeResourceId(root.assistantId, `${field}.assistantId`, 64);
+  member(root.operation, OWNER_ASSISTANT_OPERATIONS, `${field}.operation`);
+  member(root.status, OWNER_ASSISTANT_STATUS_VALUES, `${field}.status`);
+  if (Object.hasOwn(root, "policyVersion"))
+    positiveInteger(
+      root.policyVersion,
+      `${field}.policyVersion`,
+      2_147_483_647,
+    );
+  if (Object.hasOwn(root, "credentialRotated")) {
+    if (typeof root.credentialRotated !== "boolean")
+      throw new SchemaError(`${field}.credentialRotated`, "must be a boolean");
+  }
+  if (Object.hasOwn(root, "expiresAt"))
+    canonicalIso(root.expiresAt, `${field}.expiresAt`);
+  serializedBytes(
+    root,
+    field,
+    withReplay
+      ? MAX_OWNER_ASSISTANT_MUTATION_BYTES
+      : MAX_OWNER_ASSISTANT_STATUS_BYTES,
+  );
+}
+
+export function validateOwnerAssistantProfileMutationResult(
+  value: unknown,
+): asserts value is OwnerAssistantProfileMutationResult {
+  validateAssistantMutationOutcomeShape(value, "mutationResult", true);
+  const root = value as Record<string, unknown>;
+  if (root.kind !== "owner_assistant_mutation")
+    throw new SchemaError(
+      "mutationResult.kind",
+      "must be owner_assistant_mutation",
+    );
+  if (root.schema !== "memori-owner-assistant-mutation/1")
+    throw new SchemaError(
+      "mutationResult.schema",
+      "must be memori-owner-assistant-mutation/1",
+    );
+}
+
+export function validateOwnerAssistantProfileMutationStatusResult(
+  value: unknown,
+): asserts value is OwnerAssistantProfileMutationStatusResult {
+  validateAssistantMutationOutcomeShape(value, "mutationStatusResult", false);
+  const root = value as Record<string, unknown>;
+  if (root.kind !== "owner_assistant_mutation_status")
+    throw new SchemaError(
+      "mutationStatusResult.kind",
+      "must be owner_assistant_mutation_status",
+    );
+  if (root.schema !== "memori-owner-assistant-mutation-status/1")
+    throw new SchemaError(
+      "mutationStatusResult.schema",
+      "must be memori-owner-assistant-mutation-status/1",
+    );
+}
+
+export function validateOwnerAssistantProfileListResult(
+  value: unknown,
+): asserts value is OwnerAssistantProfileListResult {
+  const root = objectAt(value, "listResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "total",
+      "truncated",
+      "contentIncluded",
+      "profiles",
+    ],
+    [],
+    "listResult",
+  );
+  if (root.kind !== "owner_assistant_profiles")
+    throw new SchemaError(
+      "listResult.kind",
+      "must be owner_assistant_profiles",
+    );
+  if (root.schema !== "memori-owner-assistants/1")
+    throw new SchemaError(
+      "listResult.schema",
+      "must be memori-owner-assistants/1",
+    );
+  safeResourceId(root.vaultId, "listResult.vaultId", 128);
+  boundedText(root.vaultRevision, "listResult.vaultRevision", 128, false);
+  nonNegativeInteger(root.total, "listResult.total", 100_000);
+  if (typeof root.truncated !== "boolean")
+    throw new SchemaError("listResult.truncated", "must be a boolean");
+  if (root.contentIncluded !== false)
+    throw new SchemaError("listResult.contentIncluded", "must be false");
+  const profiles = arrayAt(root.profiles, "listResult.profiles", 512);
+  let previousId = "";
+  for (const [index, entry] of profiles.entries()) {
+    const summary = assistantProfileSummary(
+      entry,
+      `listResult.profiles[${index}]`,
+    );
+    if (index > 0 && !(previousId < summary.assistantId))
+      throw new SchemaError(
+        `listResult.profiles[${index}]`,
+        "must be ordered by assistant id",
+      );
+    previousId = summary.assistantId;
+  }
+  serializedBytes(root, "listResult", MAX_OWNER_ASSISTANT_LIST_BYTES);
+}
+
+export function validateOwnerAssistantProfileDetailResult(
+  value: unknown,
+): asserts value is OwnerAssistantProfileDetailResult {
+  const root = objectAt(value, "detailResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "assistantId",
+      "policy",
+      "expired",
+      "credentialPresent",
+      "configurationAvailable",
+      "contentIncluded",
+    ],
+    [],
+    "detailResult",
+  );
+  if (root.kind !== "owner_assistant_profile_detail")
+    throw new SchemaError(
+      "detailResult.kind",
+      "must be owner_assistant_profile_detail",
+    );
+  if (root.schema !== "memori-owner-assistant-detail/1")
+    throw new SchemaError(
+      "detailResult.schema",
+      "must be memori-owner-assistant-detail/1",
+    );
+  safeResourceId(root.vaultId, "detailResult.vaultId", 128);
+  boundedText(root.vaultRevision, "detailResult.vaultRevision", 128, false);
+  safeResourceId(root.assistantId, "detailResult.assistantId", 64);
+  try {
+    validateAssistantPolicy(root.policy);
+  } catch {
+    throw new SchemaError("detailResult.policy", "must be a valid policy");
+  }
+  const policy = root.policy as AssistantPolicyV1;
+  if (policy.assistantId !== root.assistantId)
+    throw new SchemaError(
+      "detailResult.assistantId",
+      "must match the policy identity",
+    );
+  for (const key of [
+    "expired",
+    "credentialPresent",
+    "configurationAvailable",
+  ] as const) {
+    if (typeof root[key] !== "boolean")
+      throw new SchemaError(`detailResult.${key}`, "must be a boolean");
+  }
+  if (root.contentIncluded !== true)
+    throw new SchemaError("detailResult.contentIncluded", "must be true");
+  serializedBytes(root, "detailResult", MAX_OWNER_ASSISTANT_DETAIL_BYTES);
+}
+
+export function validateOwnerAssistantConfigResult(
+  value: unknown,
+): asserts value is OwnerAssistantConfigResult {
+  const root = objectAt(value, "configResult");
+  exactKeys(
+    root,
+    ["kind", "schema", "assistantId", "tokenFile", "generic", "qwen"],
+    [],
+    "configResult",
+  );
+  if (root.kind !== "owner_assistant_config")
+    throw new SchemaError(
+      "configResult.kind",
+      "must be owner_assistant_config",
+    );
+  if (root.schema !== "memori-owner-assistant-config/1")
+    throw new SchemaError(
+      "configResult.schema",
+      "must be memori-owner-assistant-config/1",
+    );
+  safeResourceId(root.assistantId, "configResult.assistantId", 64);
+  const tokenFile = boundedText(
+    root.tokenFile,
+    "configResult.tokenFile",
+    1024,
+    false,
+  );
+
+  const descriptor = (value: unknown, field: string): void => {
+    const d = objectAt(value, field);
+    exactKeys(d, ["command", "args", "env"], [], field);
+    boundedText(d.command, `${field}.command`, 1024, false);
+    const args = arrayAt(d.args, `${field}.args`, 64);
+    for (const [index, arg] of args.entries())
+      boundedText(arg, `${field}.args[${index}]`, 1024, false);
+    const env = objectAt(d.env, `${field}.env`);
+    exactKeys(
+      env,
+      ["MEMORI_ASSISTANT_ID", "MEMORI_DAEMON_URL", "MEMORI_TOKEN_FILE"],
+      [],
+      `${field}.env`,
+    );
+    safeResourceId(
+      env.MEMORI_ASSISTANT_ID,
+      `${field}.env.MEMORI_ASSISTANT_ID`,
+      64,
+    );
+    boundedText(
+      env.MEMORI_DAEMON_URL,
+      `${field}.env.MEMORI_DAEMON_URL`,
+      2048,
+      false,
+    );
+    const envTokenFile = boundedText(
+      env.MEMORI_TOKEN_FILE,
+      `${field}.env.MEMORI_TOKEN_FILE`,
+      1024,
+      false,
+    );
+    if (envTokenFile !== tokenFile)
+      throw new SchemaError(
+        `${field}.env.MEMORI_TOKEN_FILE`,
+        "must reference the managed credential file",
+      );
+    if (env.MEMORI_ASSISTANT_ID !== root.assistantId)
+      throw new SchemaError(
+        `${field}.env.MEMORI_ASSISTANT_ID`,
+        "must match the configured assistant",
+      );
+  };
+  descriptor(root.generic, "configResult.generic");
+  const qwen = objectAt(root.qwen, "configResult.qwen");
+  exactKeys(qwen, ["mcpServers"], [], "configResult.qwen");
+  const servers = objectAt(qwen.mcpServers, "configResult.qwen.mcpServers");
+  exactKeys(servers, ["memori"], [], "configResult.qwen.mcpServers");
+  descriptor(servers.memori, "configResult.qwen.mcpServers.memori");
+  serializedBytes(root, "configResult", MAX_OWNER_ASSISTANT_CONFIG_BYTES);
+}
+
+export function validateOwnerAssistantConnectionTestResult(
+  value: unknown,
+): asserts value is OwnerAssistantConnectionTestResult {
+  const root = objectAt(value, "connectionResult");
+  exactKeys(
+    root,
+    ["kind", "schema", "assistantId", "classification", "checks", "durationMs"],
+    ["observedToolCount"],
+    "connectionResult",
+  );
+  rejectPresentUndefined(root, ["observedToolCount"], "connectionResult");
+  if (root.kind !== "owner_assistant_connection_test")
+    throw new SchemaError(
+      "connectionResult.kind",
+      "must be owner_assistant_connection_test",
+    );
+  if (root.schema !== "memori-owner-assistant-connection-test/1")
+    throw new SchemaError(
+      "connectionResult.schema",
+      "must be memori-owner-assistant-connection-test/1",
+    );
+  safeResourceId(root.assistantId, "connectionResult.assistantId", 64);
+  member(
+    root.classification,
+    OWNER_ASSISTANT_CLASSIFICATIONS,
+    "connectionResult.classification",
+  );
+  const checks = objectAt(root.checks, "connectionResult.checks");
+  exactKeys(
+    checks,
+    [
+      "daemonReachable",
+      "profilePresent",
+      "profileEnabled",
+      "profileUnexpired",
+      "credentialReadable",
+      "credentialAccepted",
+      "identityMatched",
+      "mcpStarted",
+      "initializeOk",
+      "toolSurfaceOk",
+      "cleanShutdown",
+    ],
+    [],
+    "connectionResult.checks",
+  );
+  for (const key of Object.keys(checks)) {
+    if (typeof (checks as Record<string, unknown>)[key] !== "boolean")
+      throw new SchemaError(
+        `connectionResult.checks.${key}`,
+        "must be a boolean",
+      );
+  }
+  if (Object.hasOwn(root, "observedToolCount"))
+    nonNegativeInteger(
+      root.observedToolCount,
+      "connectionResult.observedToolCount",
+      64,
+    );
+  nonNegativeInteger(root.durationMs, "connectionResult.durationMs", 3_600_000);
+  serializedBytes(
+    root,
+    "connectionResult",
+    MAX_OWNER_ASSISTANT_CONNECTION_BYTES,
+  );
+}
+
+export function validateOwnerAssistantKnowledgeSimulationRequest(
+  value: unknown,
+): asserts value is OwnerAssistantKnowledgeSimulationRequest {
+  const root = objectAt(value, "simulationRequest");
+  exactKeys(
+    root,
+    [],
+    ["query", "purpose", "projectId", "tokenBudget", "includeActiveHandoff"],
+    "simulationRequest",
+  );
+  rejectPresentUndefined(
+    root,
+    ["query", "purpose", "projectId", "tokenBudget", "includeActiveHandoff"],
+    "simulationRequest",
+  );
+  if (Object.hasOwn(root, "query"))
+    boundedText(root.query, "simulationRequest.query", 8_000, false);
+  if (Object.hasOwn(root, "purpose"))
+    boundedText(root.purpose, "simulationRequest.purpose", 256, false);
+  if (Object.hasOwn(root, "projectId"))
+    safeResourceId(root.projectId, "simulationRequest.projectId", 128);
+  if (Object.hasOwn(root, "tokenBudget"))
+    positiveInteger(root.tokenBudget, "simulationRequest.tokenBudget", 20_000);
+  if (
+    Object.hasOwn(root, "includeActiveHandoff") &&
+    typeof root.includeActiveHandoff !== "boolean"
+  )
+    throw new SchemaError(
+      "simulationRequest.includeActiveHandoff",
+      "must be a boolean",
+    );
+  serializedBytes(
+    root,
+    "simulationRequest",
+    MAX_OWNER_ASSISTANT_SIMULATION_REQUEST_BYTES,
+  );
+}
+
+export function validateOwnerAssistantKnowledgeSimulationResult(
+  value: unknown,
+): asserts value is OwnerAssistantKnowledgeSimulationResult {
+  const root = objectAt(value, "simulationResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "assistantId",
+      "policyId",
+      "policyVersion",
+      "selected",
+      "selectedCount",
+      "estimatedTokens",
+      "effectiveTokenBudget",
+      "maxItems",
+      "truncated",
+      "omittedReasonCounts",
+      "payloadHash",
+      "contentIncluded",
+    ],
+    [
+      "effectiveQuery",
+      "effectivePurpose",
+      "effectiveProjectId",
+      "activeHandoffId",
+    ],
+    "simulationResult",
+  );
+  rejectPresentUndefined(
+    root,
+    [
+      "effectiveQuery",
+      "effectivePurpose",
+      "effectiveProjectId",
+      "activeHandoffId",
+    ],
+    "simulationResult",
+  );
+  if (root.kind !== "owner_assistant_knowledge_simulation")
+    throw new SchemaError(
+      "simulationResult.kind",
+      "must be owner_assistant_knowledge_simulation",
+    );
+  if (root.schema !== "memori-owner-assistant-knowledge-simulation/1")
+    throw new SchemaError(
+      "simulationResult.schema",
+      "must be memori-owner-assistant-knowledge-simulation/1",
+    );
+  safeResourceId(root.assistantId, "simulationResult.assistantId", 64);
+  safeResourceId(root.policyId, "simulationResult.policyId", 128);
+  positiveInteger(
+    root.policyVersion,
+    "simulationResult.policyVersion",
+    2_147_483_647,
+  );
+  if (Object.hasOwn(root, "effectiveQuery"))
+    boundedText(
+      root.effectiveQuery,
+      "simulationResult.effectiveQuery",
+      8_000,
+      false,
+    );
+  if (Object.hasOwn(root, "effectivePurpose"))
+    boundedText(
+      root.effectivePurpose,
+      "simulationResult.effectivePurpose",
+      256,
+      false,
+    );
+  if (Object.hasOwn(root, "effectiveProjectId"))
+    safeResourceId(
+      root.effectiveProjectId,
+      "simulationResult.effectiveProjectId",
+      128,
+    );
+  const selected = arrayAt(root.selected, "simulationResult.selected", 1024);
+  for (const [index, entry] of selected.entries()) {
+    const item = objectAt(entry, `simulationResult.selected[${index}]`);
+    exactKeys(
+      item,
+      ["memoryId", "version", "title", "type", "sensitivity"],
+      [],
+      `simulationResult.selected[${index}]`,
+    );
+    safeResourceId(
+      item.memoryId,
+      `simulationResult.selected[${index}].memoryId`,
+      128,
+    );
+    positiveInteger(
+      item.version,
+      `simulationResult.selected[${index}].version`,
+      2_147_483_647,
+    );
+    boundedText(
+      item.title,
+      `simulationResult.selected[${index}].title`,
+      512,
+      false,
+    );
+    member(item.type, MEMORY_TYPES, `simulationResult.selected[${index}].type`);
+    member(
+      item.sensitivity,
+      SENSITIVITIES,
+      `simulationResult.selected[${index}].sensitivity`,
+    );
+  }
+  nonNegativeInteger(
+    root.selectedCount,
+    "simulationResult.selectedCount",
+    1024,
+  );
+  if (root.selectedCount !== selected.length)
+    throw new SchemaError(
+      "simulationResult.selectedCount",
+      "must match the selected item count",
+    );
+  nonNegativeInteger(
+    root.estimatedTokens,
+    "simulationResult.estimatedTokens",
+    100_000_000,
+  );
+  positiveInteger(
+    root.effectiveTokenBudget,
+    "simulationResult.effectiveTokenBudget",
+    20_000,
+  );
+  positiveInteger(root.maxItems, "simulationResult.maxItems", 1000);
+  if (typeof root.truncated !== "boolean")
+    throw new SchemaError("simulationResult.truncated", "must be a boolean");
+  boundedCountTable(
+    root.omittedReasonCounts,
+    "simulationResult.omittedReasonCounts",
+    64,
+    1_000_000,
+  );
+  if (
+    typeof root.payloadHash !== "string" ||
+    !LOWER_HEX_64.test(root.payloadHash)
+  )
+    throw new SchemaError(
+      "simulationResult.payloadHash",
+      "must be lowercase hex sha256",
+    );
+  if (Object.hasOwn(root, "activeHandoffId"))
+    safeResourceId(
+      root.activeHandoffId,
+      "simulationResult.activeHandoffId",
+      128,
+    );
+  if (root.contentIncluded !== false)
+    throw new SchemaError("simulationResult.contentIncluded", "must be false");
+  serializedBytes(
+    root,
+    "simulationResult",
+    MAX_OWNER_ASSISTANT_SIMULATION_BYTES,
+  );
 }

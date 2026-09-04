@@ -20,7 +20,6 @@ import {
   type BackupFileRequest,
   type ContextPreviewRequest,
   type ContextPreviewResult,
-  type CreatePolicyInput,
   type DaemonClient,
   type DaemonStatus,
   type HandoffRequest,
@@ -29,6 +28,9 @@ import {
   type IsolatedRestoreCommitRequest,
   type IsolatedRestoreOutcomeRequest,
   type IsolatedRestorePlanSummary,
+  type OwnerAssistantProfileCreateRequest,
+  type OwnerAssistantConfigResult,
+  type OwnerAssistantProfileMutationResult,
   type OwnerMemorySearchRequest,
   type OwnerMemoryCreateRequest,
   type OwnerMemoryMutationRequest,
@@ -286,12 +288,74 @@ function makeFakeClient(tokenPath = "/unavailable/token"): {
       calls.push({ tool: "ownerReceipts" });
       return [];
     },
-    async ownerCreateAssistantProfile(input: CreatePolicyInput): Promise<{
-      assistantId: string;
-      tokenPath: string;
-    }> {
-      calls.push({ tool: "ownerCreateAssistantProfile", args: input });
-      return { assistantId: input.assistantId, tokenPath };
+    async ownerAssistantProfiles() {
+      throw new Error("not used in CLI tests");
+    },
+    async ownerAssistantProfile() {
+      throw new Error("not used in CLI tests");
+    },
+    async ownerMutateAssistantProfile() {
+      throw new Error("not used in CLI tests");
+    },
+    async ownerAssistantMutationStatus() {
+      throw new Error("not used in CLI tests");
+    },
+    async ownerTestAssistantConnection() {
+      throw new Error("not used in CLI tests");
+    },
+    async ownerSimulateAssistantKnowledge() {
+      throw new Error("not used in CLI tests");
+    },
+    async ownerCreateAssistantProfile(
+      request: OwnerAssistantProfileCreateRequest,
+    ): Promise<OwnerAssistantProfileMutationResult> {
+      calls.push({ tool: "ownerCreateAssistantProfile", args: request });
+      return {
+        kind: "owner_assistant_mutation",
+        schema: "memori-owner-assistant-mutation/1",
+        vaultId: "vault_fake",
+        vaultRevision: "1",
+        mutationId: request.mutationId,
+        assistantId: request.assistantId,
+        operation: "create",
+        policyVersion: 1,
+        status: "committed",
+        replay: false,
+        appliedAt: "2026-01-01T00:00:00.000Z",
+      };
+    },
+    async ownerAssistantConfig(
+      assistantId: string,
+    ): Promise<OwnerAssistantConfigResult> {
+      calls.push({ tool: "ownerAssistantConfig", args: { assistantId } });
+      return {
+        kind: "owner_assistant_config",
+        schema: "memori-owner-assistant-config/1",
+        assistantId,
+        tokenFile: tokenPath,
+        generic: {
+          command: process.execPath,
+          args: ["--experimental-strip-types", "/apps/mcp/src/index.ts"],
+          env: {
+            MEMORI_ASSISTANT_ID: assistantId,
+            MEMORI_DAEMON_URL: "http://127.0.0.1:1",
+            MEMORI_TOKEN_FILE: tokenPath,
+          },
+        },
+        qwen: {
+          mcpServers: {
+            memori: {
+              command: process.execPath,
+              args: ["--experimental-strip-types", "/apps/mcp/src/index.ts"],
+              env: {
+                MEMORI_ASSISTANT_ID: assistantId,
+                MEMORI_DAEMON_URL: "http://127.0.0.1:1",
+                MEMORI_TOKEN_FILE: tokenPath,
+              },
+            },
+          },
+        },
+      };
     },
     async ownerCreateBackup(input: BackupFileRequest) {
       calls.push({ tool: "ownerCreateBackup", args: input });
@@ -959,24 +1023,35 @@ describe(
           response.result.out,
           "CliResult.out exactly matches emitted JSON",
         );
-        assert.eq(calls, [
-          {
-            tool: "ownerCreateAssistantProfile",
-            args: {
-              assistantId: "asst_qwen",
-              displayName: "Qwen Code",
-              sensitivityCeiling: "private",
-              allowedPurposes: ["review", "coding"],
-              defaultProjectId: "project_safe",
-              tokenBudget: 1200,
-              maxItems: 8,
-              requirePreview: true,
-            },
-          },
-        ]);
+        assert.eq(calls.length, 2, "setup creates then reads config");
+        const createCall = calls[0]! as {
+          tool: string;
+          args: OwnerAssistantProfileCreateRequest;
+        };
+        assert.eq(createCall.tool, "ownerCreateAssistantProfile");
+        assert.ok(
+          createCall.args.mutationId.startsWith("mut_cli_"),
+          "setup supplies an idempotency mutation id",
+        );
+        assert.eq(createCall.args.assistantId, "asst_qwen");
+        assert.eq(createCall.args.displayName, "Qwen Code");
+        assert.eq(createCall.args.sensitivityCeiling, "private");
+        assert.eq(createCall.args.allowedPurposes, ["review", "coding"]);
+        assert.eq(createCall.args.defaultProjectId, "project_safe");
+        assert.eq(createCall.args.tokenBudget, 1200);
+        assert.eq(createCall.args.maxItems, 8);
+        assert.eq(createCall.args.requirePreview, true);
+        assert.eq(createCall.args.enabled, true);
+        assert.eq(createCall.args.allowedScopes, [{ kind: "global" }]);
+        assert.eq(createCall.args.allowedMemoryTypes?.length, 12);
+        const configCall = calls[1]! as { tool: string; args: unknown };
+        assert.eq(configCall, {
+          tool: "ownerAssistantConfig",
+          args: { assistantId: "asst_qwen" },
+        });
         const config = JSON.parse(response.stdout) as AssistantConfigOutput;
         assert.eq(config.assistantId, "asst_qwen");
-        assert.eq(config.tokenPath, tokenPath);
+        assert.eq(config.tokenFile, tokenPath);
         assert.eq(config.generic.command, process.execPath);
         assert.eq(config.generic.args[0], "--experimental-strip-types");
         assert.ok(config.generic.args[1]!.endsWith("/apps/mcp/src/index.ts"));
@@ -986,7 +1061,7 @@ describe(
           "MEMORI_TOKEN_FILE",
         ]);
         assert.eq(
-          config.qwenCode,
+          config.qwen,
           { mcpServers: { memori: config.generic } },
           "Qwen Code uses its official top-level mcpServers stdio shape",
         );
@@ -1031,7 +1106,7 @@ describe(
         );
         assert.eq(setup.result.code, 0);
         const setupConfig = JSON.parse(setup.stdout) as AssistantConfigOutput;
-        const rawToken = readFileSync(setupConfig.tokenPath, "utf8");
+        const rawToken = readFileSync(setupConfig.tokenFile, "utf8");
         assert.ok(!setup.stdout.includes(rawToken));
 
         const statusBeforeConfig = await owner.ownerStatus();
@@ -1041,7 +1116,7 @@ describe(
             "config",
             "asst_process_smoke",
             "--token-file",
-            setupConfig.tokenPath,
+            setupConfig.tokenFile,
             "--daemon-url",
             daemon.url,
           ],
@@ -1059,7 +1134,7 @@ describe(
         const generated = JSON.parse(
           configOnly.stdout,
         ) as AssistantConfigOutput;
-        assert.eq(generated.qwenCode.mcpServers.memori, generated.generic);
+        assert.eq(generated.qwen.mcpServers.memori, generated.generic);
 
         const transport = new StdioClientTransport({
           ...generated.generic,

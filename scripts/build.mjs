@@ -92,7 +92,14 @@ async function compile(source, output, kind) {
     write: false,
     logLevel: "silent",
     conditions: kind === "node" ? ["source", "node"] : ["source", "browser"],
-    external: source === "apps/cli/src/index.ts" ? ["@memori/daemon"] : [],
+    external:
+      source === "apps/cli/src/index.ts"
+        ? ["@memori/daemon"]
+        : source.startsWith("apps/daemon/")
+          ? // The MCP SDK ships its own CJS dependency tree that cannot be
+            // inlined into an ESM bundle; resolve it at runtime instead.
+            ["@modelcontextprotocol/sdk"]
+          : [],
     banner:
       kind !== "node" || source === "apps/cli/src/index.ts"
         ? undefined

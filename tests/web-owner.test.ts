@@ -324,7 +324,11 @@ describe(
       const headers = capturedInit?.headers as Record<string, string>;
       assert.eq(headers.accept, "application/json");
       assert.eq(headers.authorization, `Bearer ${TEST_OWNER_CREDENTIAL}`);
-      assert.eq(headers.origin, undefined);
+      assert.eq(
+        headers.origin,
+        "http://127.0.0.1:4173",
+        "the session sends the exact page origin for the CSRF ceremony",
+      );
       assert.eq(headers.cookie, undefined);
       assert.eq(headers["content-type"], undefined);
       assert.eq(headers["x-csrf-token"], undefined);
@@ -610,7 +614,7 @@ describe(
         const headers = issue.init?.headers as Record<string, string>;
         assert.eq(headers.authorization, `Bearer ${TEST_OWNER_CREDENTIAL}`);
         assert.eq(headers.cookie, undefined);
-        assert.eq(headers.origin, undefined);
+        assert.eq(headers.origin, "http://127.0.0.1:4173");
         assert.eq(headers["x-csrf-token"], undefined);
       }
       for (const [index, token] of [
@@ -628,8 +632,12 @@ describe(
         assert.eq(headers.authorization, `Bearer ${TEST_OWNER_CREDENTIAL}`);
         assert.eq(headers["content-type"], "application/json");
         assert.eq(headers["x-csrf-token"], token);
-        assert.eq(headers.cookie, undefined);
-        assert.eq(headers.origin, undefined);
+        assert.eq(headers.origin, "http://127.0.0.1:4173");
+        assert.eq(
+          headers.cookie,
+          undefined,
+          "fake fetch responses set no cookies, so the jar stays empty",
+        );
       }
       session.close();
     });
@@ -753,6 +761,9 @@ describe(
       );
       for (const forbidden of [
         'from "node:',
+        "node:fs",
+        "readFileSync",
+        "readFile(",
         "Buffer",
         "localStorage",
         "sessionStorage",
@@ -764,7 +775,6 @@ describe(
         "clipboard",
         "document.cookie",
         "console.",
-        "tokenFile",
       ])
         assert.ok(
           !source.includes(forbidden),
@@ -775,6 +785,13 @@ describe(
       assert.ok(source.includes("`/v1/owner/proposals/${string}`"));
       assert.ok(source.includes('"/v1/owner/memories"'));
       assert.ok(source.includes("`/v1/owner/memories/${string}`"));
+      // The owner config surface names the managed credential file as an
+      // explicit wire field; it must never read or write the file itself.
+      assert.ok(source.includes("tokenFile: string"));
+      assert.ok(source.includes('"/v1/owner/assistants"'));
+      assert.ok(source.includes("`/v1/owner/assistants/${string}`"));
+      assert.ok(source.includes('"/v1/owner/assistants/create"'));
+      assert.ok(source.includes("`/v1/owner/assistant-mutations/${string}`"));
     });
 
     it("runs the browser memory list and detail transport with CSRF and schema validation", async () => {

@@ -24,6 +24,13 @@ const OWNER_MEMORY_DETAIL_RESPONSE_BYTES = 512 * 1024;
 const OWNER_MEMORY_MUTATION_RESPONSE_BYTES = 64 * 1024;
 const OWNER_MEMORY_MUTATION_STATUS_RESPONSE_BYTES = 64 * 1024;
 const OWNER_MEMORY_HISTORY_RESPONSE_BYTES = 256 * 1024;
+const OWNER_ASSISTANT_LIST_RESPONSE_BYTES = 512 * 1024;
+const OWNER_ASSISTANT_DETAIL_RESPONSE_BYTES = 512 * 1024;
+const OWNER_ASSISTANT_MUTATION_RESPONSE_BYTES = 64 * 1024;
+const OWNER_ASSISTANT_MUTATION_STATUS_RESPONSE_BYTES = 64 * 1024;
+const OWNER_ASSISTANT_CONFIG_RESPONSE_BYTES = 64 * 1024;
+const OWNER_ASSISTANT_CONNECTION_RESPONSE_BYTES = 64 * 1024;
+const OWNER_ASSISTANT_SIMULATION_RESPONSE_BYTES = 512 * 1024;
 
 export interface BrowserOwnerStatus {
   vault: { id: string; indexRevision: number; available: boolean };
@@ -607,10 +614,354 @@ export interface BrowserOwnerSession {
     memoryId: string,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerMemoryDetailResult>>;
+  assistantProfiles(
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantProfileListResult>>;
+  ownerAssistantProfiles(
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantProfileListResult>>;
+  assistantProfile(
+    assistantId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantProfileDetailResult>>;
+  ownerAssistantProfile(
+    assistantId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantProfileDetailResult>>;
+  createAssistantProfile(
+    request: BrowserOwnerAssistantCreateRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationResult>>;
+  ownerCreateAssistantProfile(
+    request: BrowserOwnerAssistantCreateRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationResult>>;
+  mutateAssistantProfile(
+    assistantId: string,
+    mutation: BrowserOwnerAssistantMutationRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationResult>>;
+  ownerMutateAssistantProfile(
+    assistantId: string,
+    mutation: BrowserOwnerAssistantMutationRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationResult>>;
+  assistantMutationStatus(
+    mutationId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationStatusResult>>;
+  ownerAssistantMutationStatus(
+    mutationId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationStatusResult>>;
+  assistantConfig(
+    assistantId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantConfigResult>>;
+  ownerAssistantConfig(
+    assistantId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantConfigResult>>;
+  testAssistantConnection(
+    assistantId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantConnectionTestResult>>;
+  ownerTestAssistantConnection(
+    assistantId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantConnectionTestResult>>;
+  simulateAssistantKnowledge(
+    assistantId: string,
+    request: BrowserOwnerAssistantSimulationRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantSimulationResult>>;
+  ownerSimulateAssistantKnowledge(
+    assistantId: string,
+    request: BrowserOwnerAssistantSimulationRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantSimulationResult>>;
   /** Observe automatic idle/authentication locks without receiving authority. */
   onClose(listener: () => void): () => void;
   /** Drops the bearer reference and aborts in-flight work; it does not rotate it. */
   close(): void;
+}
+
+// ---- Owner assistant profile surfaces (P0-POLICY-UI-A) --------------------
+
+export type BrowserOwnerAssistantScopeKind =
+  "global" | "workspace" | "project" | "person" | "organization" | "topic";
+
+export interface BrowserOwnerAssistantScope {
+  kind: BrowserOwnerAssistantScopeKind;
+  id?: string;
+}
+
+export type BrowserOwnerAssistantSensitivity =
+  "normal" | "personal" | "private" | "highly_sensitive";
+
+export type BrowserOwnerAssistantMemoryType =
+  | "identity"
+  | "preference"
+  | "boundary"
+  | "project"
+  | "decision"
+  | "procedure"
+  | "commitment"
+  | "relationship"
+  | "correction"
+  | "temporary"
+  | "handoff"
+  | "reference";
+
+export interface BrowserOwnerAssistantProfileSummary {
+  kind: "owner_assistant_profiles";
+  schema: "memori-owner-assistants/1";
+  assistantId: string;
+  displayName: string;
+  enabled: boolean;
+  expired: boolean;
+  policyId: string;
+  policyVersion: number;
+  sensitivityCeiling: BrowserOwnerAssistantSensitivity;
+  allowedScopeCount: number;
+  allowedMemoryTypeCount: number;
+  allowedPurposeCount: number;
+  hasDefaultProject: boolean;
+  tokenBudget: number;
+  maxItems: number;
+  requirePreview: boolean;
+  expiresAt?: string;
+  credentialPresent: boolean;
+  configurationAvailable: boolean;
+  contentIncluded: false;
+}
+
+export interface BrowserOwnerAssistantProfileListResult {
+  kind: "owner_assistant_profiles";
+  schema: "memori-owner-assistants/1";
+  vaultId: string;
+  vaultRevision: string;
+  total: number;
+  truncated: boolean;
+  contentIncluded: false;
+  profiles: BrowserOwnerAssistantProfileSummary[];
+}
+
+export interface BrowserOwnerAssistantPolicy {
+  schemaVersion: 1;
+  policyId: string;
+  version: number;
+  assistantId: string;
+  displayName: string;
+  enabled: boolean;
+  defaultDecision: "deny";
+  allowedScopes: BrowserOwnerAssistantScope[];
+  deniedScopes: BrowserOwnerAssistantScope[];
+  allowedMemoryTypes: BrowserOwnerAssistantMemoryType[];
+  deniedMemoryTypes: BrowserOwnerAssistantMemoryType[];
+  sensitivityCeiling: BrowserOwnerAssistantSensitivity;
+  allowedPurposes: string[];
+  deniedPurposes: string[];
+  defaultProjectId?: string;
+  maxItems: number;
+  tokenBudget: number;
+  requirePreview: boolean;
+  writeMode: "propose-only";
+  expiresAt?: string;
+}
+
+export interface BrowserOwnerAssistantProfileDetailResult {
+  kind: "owner_assistant_profile_detail";
+  schema: "memori-owner-assistant-detail/1";
+  vaultId: string;
+  vaultRevision: string;
+  assistantId: string;
+  policy: BrowserOwnerAssistantPolicy;
+  expired: boolean;
+  credentialPresent: boolean;
+  configurationAvailable: boolean;
+  contentIncluded: true;
+}
+
+export interface BrowserOwnerAssistantCreateRequest {
+  mutationId: string;
+  assistantId: string;
+  displayName: string;
+  enabled?: boolean;
+  sensitivityCeiling?: BrowserOwnerAssistantSensitivity;
+  allowedScopes?: BrowserOwnerAssistantScope[];
+  allowedProjectIds?: string[];
+  defaultProjectId?: string;
+  allowedMemoryTypes?: BrowserOwnerAssistantMemoryType[];
+  allowedPurposes?: string[];
+  tokenBudget?: number;
+  maxItems?: number;
+  requirePreview?: boolean;
+  expiresAt?: string;
+}
+
+export interface BrowserOwnerAssistantPatch {
+  displayName?: string;
+  enabled?: boolean;
+  sensitivityCeiling?: BrowserOwnerAssistantSensitivity;
+  allowedScopes?: BrowserOwnerAssistantScope[];
+  allowedProjectIds?: string[];
+  defaultProjectId?: string | null;
+  allowedMemoryTypes?: BrowserOwnerAssistantMemoryType[];
+  allowedPurposes?: string[];
+  tokenBudget?: number;
+  maxItems?: number;
+  requirePreview?: boolean;
+  expiresAt?: string | null;
+}
+
+export type BrowserOwnerAssistantMutationRequest =
+  | {
+      operation: "update";
+      mutationId: string;
+      expectedPolicyVersion: number;
+      patch: BrowserOwnerAssistantPatch;
+    }
+  | {
+      operation: "enable" | "disable" | "rotate_credential";
+      mutationId: string;
+      expectedPolicyVersion: number;
+    }
+  | {
+      operation: "set_expiry";
+      mutationId: string;
+      expectedPolicyVersion: number;
+      expiresAt: string | null;
+    };
+
+export interface BrowserOwnerAssistantMutationResult {
+  kind: "owner_assistant_mutation";
+  schema: "memori-owner-assistant-mutation/1";
+  vaultId: string;
+  vaultRevision: string;
+  mutationId: string;
+  assistantId: string;
+  operation:
+    | "create"
+    | "update"
+    | "enable"
+    | "disable"
+    | "set_expiry"
+    | "rotate_credential";
+  status: "pending" | "committed" | "rejected" | "conflict" | "outcome_unknown";
+  policyVersion?: number;
+  replay: boolean;
+  appliedAt: string;
+  credentialRotated?: boolean;
+  expiresAt?: string;
+}
+
+export interface BrowserOwnerAssistantMutationStatusResult {
+  kind: "owner_assistant_mutation_status";
+  schema: "memori-owner-assistant-mutation-status/1";
+  vaultId: string;
+  vaultRevision: string;
+  mutationId: string;
+  assistantId: string;
+  operation:
+    | "create"
+    | "update"
+    | "enable"
+    | "disable"
+    | "set_expiry"
+    | "rotate_credential";
+  status: "pending" | "committed" | "rejected" | "conflict" | "outcome_unknown";
+  policyVersion?: number;
+  appliedAt?: string;
+  credentialRotated?: boolean;
+  expiresAt?: string;
+}
+
+export interface BrowserOwnerAssistantStdioDescriptor {
+  command: string;
+  args: string[];
+  env: {
+    MEMORI_ASSISTANT_ID: string;
+    MEMORI_DAEMON_URL: string;
+    MEMORI_TOKEN_FILE: string;
+  };
+}
+
+export interface BrowserOwnerAssistantConfigResult {
+  kind: "owner_assistant_config";
+  schema: "memori-owner-assistant-config/1";
+  assistantId: string;
+  tokenFile: string;
+  generic: BrowserOwnerAssistantStdioDescriptor;
+  qwen: { mcpServers: { memori: BrowserOwnerAssistantStdioDescriptor } };
+}
+
+export interface BrowserOwnerAssistantConnectionTestResult {
+  kind: "owner_assistant_connection_test";
+  schema: "memori-owner-assistant-connection-test/1";
+  assistantId: string;
+  classification:
+    | "success"
+    | "daemon_unreachable"
+    | "credential_invalid"
+    | "identity_mismatch"
+    | "disabled"
+    | "expired"
+    | "mcp_start_failed"
+    | "protocol_failed"
+    | "timeout";
+  checks: {
+    daemonReachable: boolean;
+    profilePresent: boolean;
+    profileEnabled: boolean;
+    profileUnexpired: boolean;
+    credentialReadable: boolean;
+    credentialAccepted: boolean;
+    identityMatched: boolean;
+    mcpStarted: boolean;
+    initializeOk: boolean;
+    toolSurfaceOk: boolean;
+    cleanShutdown: boolean;
+  };
+  observedToolCount?: number;
+  durationMs: number;
+}
+
+export interface BrowserOwnerAssistantSimulationRequest {
+  query?: string;
+  purpose?: string;
+  projectId?: string;
+  tokenBudget?: number;
+  includeActiveHandoff?: boolean;
+}
+
+export interface BrowserOwnerAssistantKnowledgeSimulationItem {
+  memoryId: string;
+  version: number;
+  title: string;
+  type: BrowserOwnerAssistantMemoryType;
+  sensitivity: BrowserOwnerAssistantSensitivity;
+}
+
+export interface BrowserOwnerAssistantSimulationResult {
+  kind: "owner_assistant_knowledge_simulation";
+  schema: "memori-owner-assistant-knowledge-simulation/1";
+  assistantId: string;
+  policyId: string;
+  policyVersion: number;
+  effectiveQuery?: string;
+  effectivePurpose?: string;
+  effectiveProjectId?: string;
+  selected: BrowserOwnerAssistantKnowledgeSimulationItem[];
+  selectedCount: number;
+  estimatedTokens: number;
+  effectiveTokenBudget: number;
+  maxItems: number;
+  truncated: boolean;
+  omittedReasonCounts: Record<string, number>;
+  payloadHash: string;
+  activeHandoffId?: string;
+  contentIncluded: false;
 }
 
 const ERROR_MESSAGES: Record<BrowserOwnerErrorCode, string> = {
@@ -1796,6 +2147,1200 @@ function parseBrowserOwnerMemoryDetailResult(
   };
 }
 
+const ASSISTANT_SCOPE_KINDS = [
+  "global",
+  "workspace",
+  "project",
+  "person",
+  "organization",
+  "topic",
+] as const;
+
+const ASSISTANT_SENSITIVITIES = [
+  "normal",
+  "personal",
+  "private",
+  "highly_sensitive",
+] as const;
+
+const ASSISTANT_MEMORY_TYPES = [
+  "identity",
+  "preference",
+  "boundary",
+  "project",
+  "decision",
+  "procedure",
+  "commitment",
+  "relationship",
+  "correction",
+  "temporary",
+  "handoff",
+  "reference",
+] as const;
+
+function assistantSensitivity(
+  value: unknown,
+): BrowserOwnerAssistantSensitivity | undefined {
+  return (ASSISTANT_SENSITIVITIES as readonly string[]).includes(
+    value as string,
+  )
+    ? (value as BrowserOwnerAssistantSensitivity)
+    : undefined;
+}
+
+function assistantMemoryType(
+  value: unknown,
+): BrowserOwnerAssistantMemoryType | undefined {
+  return (ASSISTANT_MEMORY_TYPES as readonly string[]).includes(value as string)
+    ? (value as BrowserOwnerAssistantMemoryType)
+    : undefined;
+}
+
+function assistantScope(
+  value: unknown,
+): BrowserOwnerAssistantScope | undefined {
+  if (!isRecord(value)) return;
+  const keys = Object.keys(value).sort();
+  if (
+    keys.length !== 1 &&
+    !(keys.length === 2 && keys[0] === "id" && keys[1] === "kind")
+  )
+    return;
+  const kind = value.kind;
+  if (!(ASSISTANT_SCOPE_KINDS as readonly string[]).includes(kind as string))
+    return;
+  if (value.id === undefined)
+    return { kind: kind as BrowserOwnerAssistantScopeKind };
+  const id = proposalId(value.id);
+  if (id === undefined) return;
+  return {
+    kind: kind as BrowserOwnerAssistantScopeKind,
+    id,
+  };
+}
+
+function assistantScopeArray(
+  value: unknown,
+): BrowserOwnerAssistantScope[] | undefined {
+  if (!Array.isArray(value) || value.length > 256) return;
+  const scopes: BrowserOwnerAssistantScope[] = [];
+  for (const entry of value) {
+    const scope = assistantScope(entry);
+    if (scope === undefined) return;
+    scopes.push(scope);
+  }
+  return scopes;
+}
+
+function assistantIdArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > 256) return;
+  const ids: string[] = [];
+  for (const entry of value) {
+    const id = proposalId(entry);
+    if (id === undefined) return;
+    ids.push(id);
+  }
+  return ids;
+}
+
+function assistantMemoryTypeArray(
+  value: unknown,
+): BrowserOwnerAssistantMemoryType[] | undefined {
+  if (!Array.isArray(value) || value.length > 12) return;
+  const types: BrowserOwnerAssistantMemoryType[] = [];
+  for (const entry of value) {
+    const type = assistantMemoryType(entry);
+    if (type === undefined) return;
+    types.push(type);
+  }
+  return types;
+}
+
+function assistantPurposeArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > 256) return;
+  const purposes: string[] = [];
+  for (const entry of value) {
+    const purpose = boundedUtf8(entry, 256);
+    if (purpose === undefined) return;
+    purposes.push(purpose);
+  }
+  return purposes;
+}
+
+function assistantBudget(value: unknown, maximum: number): number | undefined {
+  return typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= maximum
+    ? value
+    : undefined;
+}
+
+interface AssistantProfileFields {
+  displayName?: string;
+  enabled?: boolean;
+  sensitivityCeiling?: BrowserOwnerAssistantSensitivity;
+  allowedScopes?: BrowserOwnerAssistantScope[];
+  allowedProjectIds?: string[];
+  defaultProjectId?: string | null;
+  allowedMemoryTypes?: BrowserOwnerAssistantMemoryType[];
+  allowedPurposes?: string[];
+  tokenBudget?: number;
+  maxItems?: number;
+  requirePreview?: boolean;
+  expiresAt?: string | null;
+}
+
+/** Strict bounded profile-field validation shared by create and patch. */
+function assistantProfileFields(
+  value: unknown,
+  allowNullClears: boolean,
+): AssistantProfileFields | undefined {
+  if (!isRecord(value)) return;
+  const fields: AssistantProfileFields = {};
+  let seen = false;
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    seen = true;
+    const entry = record[key];
+    if (key === "displayName") {
+      const displayName = boundedUtf8(entry, 256);
+      if (displayName === undefined) return;
+      fields.displayName = displayName;
+    } else if (key === "enabled" || key === "requirePreview") {
+      if (typeof entry !== "boolean") return;
+      if (key === "enabled") fields.enabled = entry;
+      else fields.requirePreview = entry;
+    } else if (key === "sensitivityCeiling") {
+      const ceiling = assistantSensitivity(entry);
+      if (ceiling === undefined) return;
+      fields.sensitivityCeiling = ceiling;
+    } else if (key === "allowedScopes") {
+      const scopes = assistantScopeArray(entry);
+      if (scopes === undefined) return;
+      fields.allowedScopes = scopes;
+    } else if (key === "allowedProjectIds") {
+      const ids = assistantIdArray(entry);
+      if (ids === undefined) return;
+      fields.allowedProjectIds = ids;
+    } else if (key === "defaultProjectId") {
+      if (entry === null && allowNullClears) {
+        fields.defaultProjectId = null;
+        continue;
+      }
+      const id = proposalId(entry);
+      if (id === undefined) return;
+      fields.defaultProjectId = id;
+    } else if (key === "allowedMemoryTypes") {
+      const types = assistantMemoryTypeArray(entry);
+      if (types === undefined) return;
+      fields.allowedMemoryTypes = types;
+    } else if (key === "allowedPurposes") {
+      const purposes = assistantPurposeArray(entry);
+      if (purposes === undefined) return;
+      fields.allowedPurposes = purposes;
+    } else if (key === "tokenBudget") {
+      const budget = assistantBudget(entry, 20_000);
+      if (budget === undefined) return;
+      fields.tokenBudget = budget;
+    } else if (key === "maxItems") {
+      const items = assistantBudget(entry, 1000);
+      if (items === undefined) return;
+      fields.maxItems = items;
+    } else if (key === "expiresAt") {
+      if (entry === null && allowNullClears) {
+        fields.expiresAt = null;
+        continue;
+      }
+      const expiresAt = canonicalIso(entry);
+      if (expiresAt === undefined) return;
+      fields.expiresAt = expiresAt;
+    } else {
+      return;
+    }
+  }
+  return seen ? fields : undefined;
+}
+
+function buildAssistantCreateBody(request: BrowserOwnerAssistantCreateRequest):
+  | (BrowserOwnerAssistantCreateRequest & {
+      mutationId: string;
+      assistantId: string;
+    })
+  | undefined {
+  if (!isRecord(request)) return;
+  const mutationId = proposalId(request.mutationId);
+  const assistantId = proposalId(request.assistantId, 64);
+  const displayName = boundedUtf8(request.displayName, 256);
+  if (
+    mutationId === undefined ||
+    assistantId === undefined ||
+    displayName === undefined
+  )
+    return;
+  const body: Record<string, unknown> = {
+    mutationId,
+    assistantId,
+    displayName,
+  };
+  if (request.enabled !== undefined) {
+    if (typeof request.enabled !== "boolean") return;
+    body.enabled = request.enabled;
+  }
+  if (request.sensitivityCeiling !== undefined) {
+    const ceiling = assistantSensitivity(request.sensitivityCeiling);
+    if (ceiling === undefined) return;
+    body.sensitivityCeiling = ceiling;
+  }
+  if (request.allowedScopes !== undefined) {
+    const scopes = assistantScopeArray(request.allowedScopes);
+    if (scopes === undefined) return;
+    body.allowedScopes = scopes;
+  }
+  if (request.allowedProjectIds !== undefined) {
+    const ids = assistantIdArray(request.allowedProjectIds);
+    if (ids === undefined) return;
+    body.allowedProjectIds = ids;
+  }
+  if (request.defaultProjectId !== undefined) {
+    const id = proposalId(request.defaultProjectId);
+    if (id === undefined) return;
+    body.defaultProjectId = id;
+  }
+  if (request.allowedMemoryTypes !== undefined) {
+    const types = assistantMemoryTypeArray(request.allowedMemoryTypes);
+    if (types === undefined) return;
+    body.allowedMemoryTypes = types;
+  }
+  if (request.allowedPurposes !== undefined) {
+    const purposes = assistantPurposeArray(request.allowedPurposes);
+    if (purposes === undefined) return;
+    body.allowedPurposes = purposes;
+  }
+  if (request.tokenBudget !== undefined) {
+    const budget = assistantBudget(request.tokenBudget, 20_000);
+    if (budget === undefined) return;
+    body.tokenBudget = budget;
+  }
+  if (request.maxItems !== undefined) {
+    const items = assistantBudget(request.maxItems, 1000);
+    if (items === undefined) return;
+    body.maxItems = items;
+  }
+  if (request.requirePreview !== undefined) {
+    if (typeof request.requirePreview !== "boolean") return;
+    body.requirePreview = request.requirePreview;
+  }
+  if (request.expiresAt !== undefined) {
+    const expiresAt = canonicalIso(request.expiresAt);
+    if (expiresAt === undefined) return;
+    body.expiresAt = expiresAt;
+  }
+  return body as unknown as BrowserOwnerAssistantCreateRequest & {
+    mutationId: string;
+    assistantId: string;
+  };
+}
+
+function buildAssistantMutationBody(
+  mutation: BrowserOwnerAssistantMutationRequest,
+): (Record<string, unknown> & { mutationId: string }) | undefined {
+  if (!isRecord(mutation)) return;
+  const mutationId = proposalId(mutation.mutationId);
+  const version = assistantBudget(
+    mutation.expectedPolicyVersion,
+    Number.MAX_SAFE_INTEGER,
+  );
+  if (mutationId === undefined || version === undefined) return;
+  const operation = mutation.operation;
+  if (operation === "update") {
+    const patch = assistantProfileFields(mutation.patch, true);
+    if (patch === undefined) return;
+    return { operation, mutationId, expectedPolicyVersion: version, patch };
+  }
+  if (operation === "set_expiry") {
+    if (mutation.expiresAt === null)
+      return {
+        operation,
+        mutationId,
+        expectedPolicyVersion: version,
+        expiresAt: null,
+      };
+    const expiresAt = canonicalIso(mutation.expiresAt);
+    if (expiresAt === undefined) return;
+    return { operation, mutationId, expectedPolicyVersion: version, expiresAt };
+  }
+  if (
+    operation === "enable" ||
+    operation === "disable" ||
+    operation === "rotate_credential"
+  )
+    return { operation, mutationId, expectedPolicyVersion: version };
+  return;
+}
+
+function buildAssistantSimulationBody(
+  request: BrowserOwnerAssistantSimulationRequest,
+): Record<string, unknown> | undefined {
+  if (!isRecord(request)) return;
+  const body: Record<string, unknown> = {};
+  const keys = Object.keys(request);
+  if (keys.length > 5) return;
+  if (request.query !== undefined) {
+    const query = boundedUtf8(request.query, 8000);
+    if (query === undefined || query.length === 0) return;
+    body.query = query;
+  }
+  if (request.purpose !== undefined) {
+    const purpose = boundedUtf8(request.purpose, 256);
+    if (purpose === undefined || purpose.length === 0) return;
+    body.purpose = purpose;
+  }
+  if (request.projectId !== undefined) {
+    const projectId = proposalId(request.projectId);
+    if (projectId === undefined) return;
+    body.projectId = projectId;
+  }
+  if (request.tokenBudget !== undefined) {
+    const budget = assistantBudget(request.tokenBudget, 20_000);
+    if (budget === undefined) return;
+    body.tokenBudget = budget;
+  }
+  if (request.includeActiveHandoff !== undefined) {
+    if (typeof request.includeActiveHandoff !== "boolean") return;
+    body.includeActiveHandoff = request.includeActiveHandoff;
+  }
+  return body;
+}
+
+function parseBrowserOwnerAssistantProfileRow(
+  value: unknown,
+): Omit<BrowserOwnerAssistantProfileSummary, "kind" | "schema"> | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "assistantId",
+      "displayName",
+      "enabled",
+      "expired",
+      "policyId",
+      "policyVersion",
+      "sensitivityCeiling",
+      "allowedScopeCount",
+      "allowedMemoryTypeCount",
+      "allowedPurposeCount",
+      "hasDefaultProject",
+      "tokenBudget",
+      "maxItems",
+      "requirePreview",
+      "credentialPresent",
+      "configurationAvailable",
+      "contentIncluded",
+    ],
+    ["expiresAt"],
+  );
+  if (row === undefined) return;
+  const assistantId = proposalId(row.assistantId as string, 64);
+  const displayName = boundedUtf8(row.displayName, 256);
+  const policyId = proposalId(row.policyId as string);
+  if (
+    assistantId === undefined ||
+    displayName === undefined ||
+    policyId === undefined ||
+    typeof row.enabled !== "boolean" ||
+    typeof row.expired !== "boolean" ||
+    typeof row.hasDefaultProject !== "boolean" ||
+    typeof row.credentialPresent !== "boolean" ||
+    typeof row.configurationAvailable !== "boolean" ||
+    row.contentIncluded !== false
+  )
+    return;
+  const ceiling = assistantSensitivity(row.sensitivityCeiling);
+  if (ceiling === undefined) return;
+  const counts = [
+    row.policyVersion,
+    row.allowedScopeCount,
+    row.allowedMemoryTypeCount,
+    row.allowedPurposeCount,
+    row.tokenBudget,
+    row.maxItems,
+  ];
+  for (const count of counts) {
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
+      return;
+  }
+  if (typeof row.requirePreview !== "boolean") return;
+  let expiresAt: string | undefined;
+  if (row.expiresAt !== undefined) {
+    expiresAt = canonicalIso(row.expiresAt);
+    if (expiresAt === undefined) return;
+  }
+  return {
+    assistantId,
+    displayName,
+    enabled: row.enabled,
+    expired: row.expired,
+    policyId,
+    policyVersion: row.policyVersion as number,
+    sensitivityCeiling: ceiling,
+    allowedScopeCount: row.allowedScopeCount as number,
+    allowedMemoryTypeCount: row.allowedMemoryTypeCount as number,
+    allowedPurposeCount: row.allowedPurposeCount as number,
+    hasDefaultProject: row.hasDefaultProject,
+    tokenBudget: row.tokenBudget as number,
+    maxItems: row.maxItems as number,
+    requirePreview: row.requirePreview,
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+    credentialPresent: row.credentialPresent,
+    configurationAvailable: row.configurationAvailable,
+    contentIncluded: false,
+  };
+}
+
+function parseBrowserOwnerAssistantProfileList(
+  value: unknown,
+): BrowserOwnerAssistantProfileListResult | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "total",
+    "truncated",
+    "contentIncluded",
+    "profiles",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_assistant_profiles" ||
+    row.schema !== "memori-owner-assistants/1" ||
+    typeof row.truncated !== "boolean" ||
+    row.contentIncluded !== false ||
+    !Array.isArray(row.profiles)
+  )
+    return;
+  const vaultId = proposalId(row.vaultId as string);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    typeof row.total !== "number" ||
+    !Number.isSafeInteger(row.total) ||
+    row.total < 0 ||
+    row.profiles.length > 512 ||
+    row.profiles.length > row.total
+  )
+    return;
+  const profiles: BrowserOwnerAssistantProfileSummary[] = [];
+  let previous = "";
+  for (const entry of row.profiles) {
+    const profile = parseBrowserOwnerAssistantProfileRow(entry);
+    if (profile === undefined) return;
+    if (profile.assistantId <= previous) return;
+    previous = profile.assistantId;
+    profiles.push({
+      kind: "owner_assistant_profiles",
+      schema: "memori-owner-assistants/1",
+      ...profile,
+    });
+  }
+  return {
+    kind: "owner_assistant_profiles",
+    schema: "memori-owner-assistants/1",
+    vaultId,
+    vaultRevision,
+    total: row.total,
+    truncated: row.truncated,
+    contentIncluded: false,
+    profiles,
+  };
+}
+
+function parseBrowserOwnerAssistantPolicy(
+  value: unknown,
+  expectedAssistantId: string,
+): BrowserOwnerAssistantPolicy | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "schemaVersion",
+      "policyId",
+      "version",
+      "assistantId",
+      "displayName",
+      "enabled",
+      "defaultDecision",
+      "allowedScopes",
+      "deniedScopes",
+      "allowedMemoryTypes",
+      "deniedMemoryTypes",
+      "sensitivityCeiling",
+      "allowedPurposes",
+      "deniedPurposes",
+      "maxItems",
+      "tokenBudget",
+      "requirePreview",
+      "writeMode",
+    ],
+    ["defaultProjectId", "expiresAt"],
+  );
+  if (
+    row === undefined ||
+    row.schemaVersion !== 1 ||
+    row.defaultDecision !== "deny" ||
+    row.writeMode !== "propose-only"
+  )
+    return;
+  const policyId = proposalId(row.policyId as string);
+  if (
+    policyId === undefined ||
+    typeof row.version !== "number" ||
+    !Number.isSafeInteger(row.version) ||
+    row.version < 1 ||
+    typeof row.assistantId !== "string" ||
+    row.assistantId !== expectedAssistantId
+  )
+    return;
+  const displayName = boundedUtf8(row.displayName, 256);
+  const ceiling = assistantSensitivity(row.sensitivityCeiling);
+  const allowedScopes = assistantScopeArray(row.allowedScopes);
+  const deniedScopes = assistantScopeArray(row.deniedScopes);
+  const allowedTypes = assistantMemoryTypeArray(row.allowedMemoryTypes);
+  const deniedTypes = assistantMemoryTypeArray(row.deniedMemoryTypes);
+  const allowedPurposes = assistantPurposeArray(row.allowedPurposes);
+  const deniedPurposes = assistantPurposeArray(row.deniedPurposes);
+  if (
+    displayName === undefined ||
+    ceiling === undefined ||
+    allowedScopes === undefined ||
+    deniedScopes === undefined ||
+    allowedTypes === undefined ||
+    deniedTypes === undefined ||
+    allowedPurposes === undefined ||
+    deniedPurposes === undefined ||
+    typeof row.enabled !== "boolean" ||
+    typeof row.requirePreview !== "boolean"
+  )
+    return;
+  const maxItems = assistantBudget(row.maxItems, 1000);
+  const tokenBudget = assistantBudget(row.tokenBudget, 20_000);
+  if (maxItems === undefined || tokenBudget === undefined) return;
+  let defaultProjectId: string | undefined;
+  if (row.defaultProjectId !== undefined) {
+    defaultProjectId = proposalId(row.defaultProjectId);
+    if (defaultProjectId === undefined) return;
+  }
+  let expiresAt: string | undefined;
+  if (row.expiresAt !== undefined) {
+    expiresAt = canonicalIso(row.expiresAt);
+    if (expiresAt === undefined) return;
+  }
+  return {
+    schemaVersion: 1,
+    policyId,
+    version: row.version,
+    assistantId: expectedAssistantId,
+    displayName,
+    enabled: row.enabled,
+    defaultDecision: "deny",
+    allowedScopes,
+    deniedScopes,
+    allowedMemoryTypes: allowedTypes,
+    deniedMemoryTypes: deniedTypes,
+    sensitivityCeiling: ceiling,
+    allowedPurposes,
+    deniedPurposes,
+    ...(defaultProjectId !== undefined ? { defaultProjectId } : {}),
+    maxItems,
+    tokenBudget,
+    requirePreview: row.requirePreview,
+    writeMode: "propose-only",
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+  };
+}
+
+function parseBrowserOwnerAssistantProfileDetail(
+  value: unknown,
+  expectedAssistantId: string,
+): BrowserOwnerAssistantProfileDetailResult | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "assistantId",
+    "policy",
+    "expired",
+    "credentialPresent",
+    "configurationAvailable",
+    "contentIncluded",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_assistant_profile_detail" ||
+    row.schema !== "memori-owner-assistant-detail/1" ||
+    row.contentIncluded !== true ||
+    typeof row.expired !== "boolean" ||
+    typeof row.credentialPresent !== "boolean" ||
+    typeof row.configurationAvailable !== "boolean"
+  )
+    return;
+  const vaultId = proposalId(row.vaultId as string);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    typeof row.assistantId !== "string" ||
+    row.assistantId !== expectedAssistantId
+  )
+    return;
+  const policy = parseBrowserOwnerAssistantPolicy(
+    row.policy,
+    expectedAssistantId,
+  );
+  if (policy === undefined) return;
+  return {
+    kind: "owner_assistant_profile_detail",
+    schema: "memori-owner-assistant-detail/1",
+    vaultId,
+    vaultRevision,
+    assistantId: expectedAssistantId,
+    policy,
+    expired: row.expired,
+    credentialPresent: row.credentialPresent,
+    configurationAvailable: row.configurationAvailable,
+    contentIncluded: true,
+  };
+}
+
+function parseBrowserOwnerAssistantMutationResult(
+  value: unknown,
+  expectedMutationId: string,
+  expectedAssistantId: string,
+): BrowserOwnerAssistantMutationResult | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "mutationId",
+      "assistantId",
+      "operation",
+      "status",
+      "replay",
+      "appliedAt",
+    ],
+    ["policyVersion", "credentialRotated", "expiresAt"],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_assistant_mutation" ||
+    row.schema !== "memori-owner-assistant-mutation/1" ||
+    typeof row.replay !== "boolean"
+  )
+    return;
+  const vaultId = proposalId(row.vaultId as string);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  const mutationId = proposalId(row.mutationId as string);
+  const assistantId = proposalId(row.assistantId as string, 64);
+  const appliedAt = canonicalIso(row.appliedAt);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    mutationId !== expectedMutationId ||
+    assistantId !== expectedAssistantId ||
+    appliedAt === undefined
+  )
+    return;
+  const operation = row.operation;
+  if (
+    operation !== "create" &&
+    operation !== "update" &&
+    operation !== "enable" &&
+    operation !== "disable" &&
+    operation !== "set_expiry" &&
+    operation !== "rotate_credential"
+  )
+    return;
+  const status = row.status;
+  if (
+    status !== "pending" &&
+    status !== "committed" &&
+    status !== "rejected" &&
+    status !== "conflict" &&
+    status !== "outcome_unknown"
+  )
+    return;
+  let policyVersion: number | undefined;
+  if (row.policyVersion !== undefined) {
+    if (
+      typeof row.policyVersion !== "number" ||
+      !Number.isSafeInteger(row.policyVersion) ||
+      row.policyVersion < 1
+    )
+      return;
+    policyVersion = row.policyVersion;
+  }
+  let credentialRotated: boolean | undefined;
+  if (row.credentialRotated !== undefined) {
+    if (typeof row.credentialRotated !== "boolean") return;
+    credentialRotated = row.credentialRotated;
+  }
+  let expiresAt: string | undefined;
+  if (row.expiresAt !== undefined) {
+    expiresAt = canonicalIso(row.expiresAt);
+    if (expiresAt === undefined) return;
+  }
+  return {
+    kind: "owner_assistant_mutation",
+    schema: "memori-owner-assistant-mutation/1",
+    vaultId,
+    vaultRevision,
+    mutationId,
+    assistantId,
+    operation,
+    status,
+    ...(policyVersion !== undefined ? { policyVersion } : {}),
+    replay: row.replay,
+    appliedAt,
+    ...(credentialRotated !== undefined ? { credentialRotated } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+  };
+}
+
+function parseBrowserOwnerAssistantMutationStatus(
+  value: unknown,
+  expectedMutationId: string,
+): BrowserOwnerAssistantMutationStatusResult | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "mutationId",
+      "assistantId",
+      "operation",
+      "status",
+    ],
+    ["policyVersion", "appliedAt", "credentialRotated", "expiresAt"],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_assistant_mutation_status" ||
+    row.schema !== "memori-owner-assistant-mutation-status/1"
+  )
+    return;
+  const vaultId = proposalId(row.vaultId as string);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  const mutationId = proposalId(row.mutationId as string);
+  const assistantId = proposalId(row.assistantId as string, 64);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    mutationId !== expectedMutationId ||
+    assistantId === undefined
+  )
+    return;
+  const operation = row.operation;
+  if (
+    operation !== "create" &&
+    operation !== "update" &&
+    operation !== "enable" &&
+    operation !== "disable" &&
+    operation !== "set_expiry" &&
+    operation !== "rotate_credential"
+  )
+    return;
+  const status = row.status;
+  if (
+    status !== "pending" &&
+    status !== "committed" &&
+    status !== "rejected" &&
+    status !== "conflict" &&
+    status !== "outcome_unknown"
+  )
+    return;
+  let policyVersion: number | undefined;
+  if (row.policyVersion !== undefined) {
+    if (
+      typeof row.policyVersion !== "number" ||
+      !Number.isSafeInteger(row.policyVersion) ||
+      row.policyVersion < 1
+    )
+      return;
+    policyVersion = row.policyVersion;
+  }
+  let appliedAt: string | undefined;
+  if (row.appliedAt !== undefined) {
+    appliedAt = canonicalIso(row.appliedAt);
+    if (appliedAt === undefined) return;
+  }
+  let credentialRotated: boolean | undefined;
+  if (row.credentialRotated !== undefined) {
+    if (typeof row.credentialRotated !== "boolean") return;
+    credentialRotated = row.credentialRotated;
+  }
+  let expiresAt: string | undefined;
+  if (row.expiresAt !== undefined) {
+    expiresAt = canonicalIso(row.expiresAt);
+    if (expiresAt === undefined) return;
+  }
+  return {
+    kind: "owner_assistant_mutation_status",
+    schema: "memori-owner-assistant-mutation-status/1",
+    vaultId,
+    vaultRevision,
+    mutationId,
+    assistantId,
+    operation,
+    status,
+    ...(policyVersion !== undefined ? { policyVersion } : {}),
+    ...(appliedAt !== undefined ? { appliedAt } : {}),
+    ...(credentialRotated !== undefined ? { credentialRotated } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+  };
+}
+
+function parseBrowserOwnerStdioDescriptor(
+  value: unknown,
+  expectedAssistantId: string,
+  expectedTokenFile: string,
+): BrowserOwnerAssistantStdioDescriptor | undefined {
+  const row = exactRecord(value, ["command", "args", "env"]);
+  if (row === undefined || !Array.isArray(row.args) || row.args.length > 64)
+    return;
+  const command = boundedUtf8(row.command, 1024);
+  if (command === undefined) return;
+  const args: string[] = [];
+  for (const entry of row.args) {
+    const arg = boundedUtf8(entry, 1024);
+    if (arg === undefined) return;
+    args.push(arg);
+  }
+  const env = row.env;
+  if (!isRecord(env)) return;
+  const envKeys = Object.keys(env).sort();
+  if (
+    envKeys.length !== 3 ||
+    envKeys[0] !== "MEMORI_ASSISTANT_ID" ||
+    envKeys[1] !== "MEMORI_DAEMON_URL" ||
+    envKeys[2] !== "MEMORI_TOKEN_FILE"
+  )
+    return;
+  if (
+    env.MEMORI_ASSISTANT_ID !== expectedAssistantId ||
+    env.MEMORI_TOKEN_FILE !== expectedTokenFile
+  )
+    return;
+  const daemonUrl = boundedUtf8(env.MEMORI_DAEMON_URL, 256);
+  if (daemonUrl === undefined) return;
+  return {
+    command,
+    args,
+    env: {
+      MEMORI_ASSISTANT_ID: expectedAssistantId,
+      MEMORI_DAEMON_URL: daemonUrl,
+      MEMORI_TOKEN_FILE: expectedTokenFile,
+    },
+  };
+}
+
+function parseBrowserOwnerAssistantConfig(
+  value: unknown,
+  expectedAssistantId: string,
+): BrowserOwnerAssistantConfigResult | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "assistantId",
+    "tokenFile",
+    "generic",
+    "qwen",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_assistant_config" ||
+    row.schema !== "memori-owner-assistant-config/1" ||
+    typeof row.assistantId !== "string" ||
+    row.assistantId !== expectedAssistantId ||
+    typeof row.tokenFile !== "string"
+  )
+    return;
+  const tokenFile = boundedUtf8(row.tokenFile, 1024);
+  if (tokenFile === undefined) return;
+  const generic = parseBrowserOwnerStdioDescriptor(
+    row.generic,
+    expectedAssistantId,
+    tokenFile,
+  );
+  if (generic === undefined) return;
+  const qwen = row.qwen;
+  if (!isRecord(qwen)) return;
+  const qwenKeys = Object.keys(qwen).sort();
+  if (qwenKeys.length !== 1 || qwenKeys[0] !== "mcpServers") return;
+  const servers = qwen.mcpServers;
+  if (!isRecord(servers)) return;
+  const serverKeys = Object.keys(servers).sort();
+  if (serverKeys.length !== 1 || serverKeys[0] !== "memori") return;
+  const qwenDescriptor = parseBrowserOwnerStdioDescriptor(
+    servers.memori,
+    expectedAssistantId,
+    tokenFile,
+  );
+  if (qwenDescriptor === undefined) return;
+  return {
+    kind: "owner_assistant_config",
+    schema: "memori-owner-assistant-config/1",
+    assistantId: expectedAssistantId,
+    tokenFile,
+    generic,
+    qwen: { mcpServers: { memori: qwenDescriptor } },
+  };
+}
+
+const CONNECTION_CHECK_NAMES = [
+  "daemonReachable",
+  "profilePresent",
+  "profileEnabled",
+  "profileUnexpired",
+  "credentialReadable",
+  "credentialAccepted",
+  "identityMatched",
+  "mcpStarted",
+  "initializeOk",
+  "toolSurfaceOk",
+  "cleanShutdown",
+] as const;
+
+function parseBrowserOwnerAssistantConnection(
+  value: unknown,
+  expectedAssistantId: string,
+): BrowserOwnerAssistantConnectionTestResult | undefined {
+  const row = exactRecord(
+    value,
+    ["kind", "schema", "assistantId", "classification", "checks", "durationMs"],
+    ["observedToolCount"],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_assistant_connection_test" ||
+    row.schema !== "memori-owner-assistant-connection-test/1" ||
+    typeof row.assistantId !== "string" ||
+    row.assistantId !== expectedAssistantId
+  )
+    return;
+  const classifications = [
+    "success",
+    "daemon_unreachable",
+    "credential_invalid",
+    "identity_mismatch",
+    "disabled",
+    "expired",
+    "mcp_start_failed",
+    "protocol_failed",
+    "timeout",
+  ];
+  if (!(classifications as string[]).includes(row.classification as string))
+    return;
+  const checksRow = row.checks;
+  if (!isRecord(checksRow)) return;
+  const checkKeys = Object.keys(checksRow).sort();
+  if (checkKeys.length !== CONNECTION_CHECK_NAMES.length) return;
+  const checks = {} as BrowserOwnerAssistantConnectionTestResult["checks"];
+  for (const name of CONNECTION_CHECK_NAMES) {
+    const entry = checksRow[name];
+    if (typeof entry !== "boolean") return;
+    checks[name] = entry;
+  }
+  let observedToolCount: number | undefined;
+  if (row.observedToolCount !== undefined) {
+    if (
+      typeof row.observedToolCount !== "number" ||
+      !Number.isSafeInteger(row.observedToolCount) ||
+      row.observedToolCount < 0 ||
+      row.observedToolCount > 64
+    )
+      return;
+    observedToolCount = row.observedToolCount;
+  }
+  if (
+    typeof row.durationMs !== "number" ||
+    !Number.isSafeInteger(row.durationMs) ||
+    row.durationMs < 0
+  )
+    return;
+  return {
+    kind: "owner_assistant_connection_test",
+    schema: "memori-owner-assistant-connection-test/1",
+    assistantId: expectedAssistantId,
+    classification:
+      row.classification as BrowserOwnerAssistantConnectionTestResult["classification"],
+    checks,
+    ...(observedToolCount !== undefined ? { observedToolCount } : {}),
+    durationMs: row.durationMs,
+  };
+}
+
+function parseBrowserOwnerAssistantSimulation(
+  value: unknown,
+  expectedAssistantId: string,
+): BrowserOwnerAssistantSimulationResult | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "assistantId",
+      "policyId",
+      "policyVersion",
+      "selected",
+      "selectedCount",
+      "estimatedTokens",
+      "effectiveTokenBudget",
+      "maxItems",
+      "truncated",
+      "omittedReasonCounts",
+      "payloadHash",
+      "contentIncluded",
+    ],
+    [
+      "effectiveQuery",
+      "effectivePurpose",
+      "effectiveProjectId",
+      "activeHandoffId",
+    ],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_assistant_knowledge_simulation" ||
+    row.schema !== "memori-owner-assistant-knowledge-simulation/1" ||
+    typeof row.assistantId !== "string" ||
+    row.assistantId !== expectedAssistantId ||
+    row.contentIncluded !== false ||
+    typeof row.truncated !== "boolean" ||
+    !Array.isArray(row.selected)
+  )
+    return;
+  const policyId = proposalId(row.policyId as string);
+  if (
+    policyId === undefined ||
+    typeof row.policyVersion !== "number" ||
+    !Number.isSafeInteger(row.policyVersion) ||
+    row.policyVersion < 1
+  )
+    return;
+  const selected: BrowserOwnerAssistantKnowledgeSimulationItem[] = [];
+  for (const entry of row.selected) {
+    const item = exactRecord(entry, [
+      "memoryId",
+      "version",
+      "title",
+      "type",
+      "sensitivity",
+    ]);
+    if (item === undefined) return;
+    const memoryId = proposalId(item.memoryId as string);
+    const title = boundedUtf8(item.title, 512);
+    const type = assistantMemoryType(item.type);
+    const sensitivity = assistantSensitivity(item.sensitivity);
+    if (
+      memoryId === undefined ||
+      title === undefined ||
+      type === undefined ||
+      sensitivity === undefined ||
+      typeof item.version !== "number" ||
+      !Number.isSafeInteger(item.version) ||
+      item.version < 1
+    )
+      return;
+    selected.push({
+      memoryId,
+      version: item.version,
+      title,
+      type,
+      sensitivity,
+    });
+  }
+  const scalars = [
+    row.selectedCount,
+    row.estimatedTokens,
+    row.effectiveTokenBudget,
+    row.maxItems,
+  ];
+  for (const scalar of scalars) {
+    if (
+      typeof scalar !== "number" ||
+      !Number.isSafeInteger(scalar) ||
+      scalar < 0
+    )
+      return;
+  }
+  if ((row.selectedCount as number) !== selected.length) return;
+  const omitted = row.omittedReasonCounts;
+  if (!isRecord(omitted) || Object.keys(omitted).length > 64) return;
+  const omittedReasonCounts: Record<string, number> = {};
+  for (const reason of Object.keys(omitted).sort()) {
+    const count = omitted[reason];
+    if (
+      typeof count !== "number" ||
+      !Number.isSafeInteger(count) ||
+      count < 0 ||
+      boundedUtf8(reason, 64) === undefined
+    )
+      return;
+    omittedReasonCounts[reason] = count;
+  }
+  if (
+    typeof row.payloadHash !== "string" ||
+    !/^[0-9a-f]{64}$/.test(row.payloadHash)
+  )
+    return;
+  let effectiveQuery: string | undefined;
+  if (row.effectiveQuery !== undefined) {
+    effectiveQuery = boundedUtf8(row.effectiveQuery, 8000);
+    if (effectiveQuery === undefined) return;
+  }
+  let effectivePurpose: string | undefined;
+  if (row.effectivePurpose !== undefined) {
+    effectivePurpose = boundedUtf8(row.effectivePurpose, 256);
+    if (effectivePurpose === undefined) return;
+  }
+  let effectiveProjectId: string | undefined;
+  if (row.effectiveProjectId !== undefined) {
+    effectiveProjectId = proposalId(row.effectiveProjectId);
+    if (effectiveProjectId === undefined) return;
+  }
+  let activeHandoffId: string | undefined;
+  if (row.activeHandoffId !== undefined) {
+    activeHandoffId = proposalId(row.activeHandoffId);
+    if (activeHandoffId === undefined) return;
+  }
+  return {
+    kind: "owner_assistant_knowledge_simulation",
+    schema: "memori-owner-assistant-knowledge-simulation/1",
+    assistantId: expectedAssistantId,
+    policyId,
+    policyVersion: row.policyVersion,
+    ...(effectiveQuery !== undefined ? { effectiveQuery } : {}),
+    ...(effectivePurpose !== undefined ? { effectivePurpose } : {}),
+    ...(effectiveProjectId !== undefined ? { effectiveProjectId } : {}),
+    selected,
+    selectedCount: row.selectedCount as number,
+    estimatedTokens: row.estimatedTokens as number,
+    effectiveTokenBudget: row.effectiveTokenBudget as number,
+    maxItems: row.maxItems as number,
+    truncated: row.truncated,
+    omittedReasonCounts,
+    payloadHash: row.payloadHash,
+    ...(activeHandoffId !== undefined ? { activeHandoffId } : {}),
+    contentIncluded: false,
+  };
+}
+
 function parseCsrf(value: unknown): string | undefined {
   const row = exactRecord(value, ["csrfToken"]);
   return row !== undefined &&
@@ -2275,6 +3820,8 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
   readonly #fetchImpl: typeof fetch;
   readonly #defaultTimeoutMs: number;
   readonly #idleTimeoutMs: number;
+  readonly #pageOrigin: string;
+  readonly #cookies = new Map<string, string>();
   readonly #lifetime = new AbortController();
   #idleTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
   #operationActive = false;
@@ -2288,6 +3835,9 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     this.baseUrl = baseUrl;
     this.#token = credential;
     this.#fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    // A real browser attaches Origin automatically; the session sends the
+    // exact page origin explicitly so the daemon CSRF ceremony binds to it.
+    this.#pageOrigin = options.pageOrigin;
     this.#defaultTimeoutMs =
       options.timeoutMs ?? DEFAULT_BROWSER_OWNER_TIMEOUT_MS;
     this.#idleTimeoutMs =
@@ -2722,6 +4272,300 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     return result;
   }
 
+  async assistantProfiles(
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantProfileListResult>> {
+    if (this.closed) return failure("session_closed");
+    const result = await this.#request(
+      "GET",
+      "/v1/owner/assistants",
+      undefined,
+      OWNER_ASSISTANT_LIST_RESPONSE_BYTES,
+      parseBrowserOwnerAssistantProfileList,
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  ownerAssistantProfiles(
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantProfileListResult>> {
+    return this.assistantProfiles(options);
+  }
+
+  async assistantProfile(
+    assistantIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantProfileDetailResult>> {
+    const id = proposalId(assistantIdInput, 64);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    const result = await this.#request(
+      "GET",
+      `/v1/owner/assistants/${id}`,
+      undefined,
+      OWNER_ASSISTANT_DETAIL_RESPONSE_BYTES,
+      (value: unknown) => parseBrowserOwnerAssistantProfileDetail(value, id),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  ownerAssistantProfile(
+    assistantId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantProfileDetailResult>> {
+    return this.assistantProfile(assistantId, options);
+  }
+
+  async createAssistantProfile(
+    request: BrowserOwnerAssistantCreateRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationResult>> {
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    const body = buildAssistantCreateBody(request);
+    if (body === undefined) return failure("invalid_options");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        "/v1/owner/assistants/create",
+        body,
+        OWNER_ASSISTANT_MUTATION_RESPONSE_BYTES,
+        (value: unknown) =>
+          parseBrowserOwnerAssistantMutationResult(
+            value,
+            body.mutationId,
+            body.assistantId,
+          ),
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  ownerCreateAssistantProfile(
+    request: BrowserOwnerAssistantCreateRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationResult>> {
+    return this.createAssistantProfile(request, options);
+  }
+
+  async mutateAssistantProfile(
+    assistantIdInput: string,
+    mutation: BrowserOwnerAssistantMutationRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationResult>> {
+    const id = proposalId(assistantIdInput, 64);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    const body = buildAssistantMutationBody(mutation);
+    if (body === undefined) return failure("invalid_options");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        `/v1/owner/assistants/${id}/mutation`,
+        body,
+        OWNER_ASSISTANT_MUTATION_RESPONSE_BYTES,
+        (value: unknown) =>
+          parseBrowserOwnerAssistantMutationResult(value, body.mutationId, id),
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  ownerMutateAssistantProfile(
+    assistantId: string,
+    mutation: BrowserOwnerAssistantMutationRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationResult>> {
+    return this.mutateAssistantProfile(assistantId, mutation, options);
+  }
+
+  async assistantMutationStatus(
+    mutationIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationStatusResult>> {
+    const id = proposalId(mutationIdInput);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    const result = await this.#request(
+      "GET",
+      `/v1/owner/assistant-mutations/${id}`,
+      undefined,
+      OWNER_ASSISTANT_MUTATION_STATUS_RESPONSE_BYTES,
+      (value: unknown) => parseBrowserOwnerAssistantMutationStatus(value, id),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  ownerAssistantMutationStatus(
+    mutationId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantMutationStatusResult>> {
+    return this.assistantMutationStatus(mutationId, options);
+  }
+
+  async assistantConfig(
+    assistantIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantConfigResult>> {
+    const id = proposalId(assistantIdInput, 64);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    const result = await this.#request(
+      "GET",
+      `/v1/owner/assistants/${id}/config`,
+      undefined,
+      OWNER_ASSISTANT_CONFIG_RESPONSE_BYTES,
+      (value: unknown) => parseBrowserOwnerAssistantConfig(value, id),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  ownerAssistantConfig(
+    assistantId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantConfigResult>> {
+    return this.assistantConfig(assistantId, options);
+  }
+
+  async testAssistantConnection(
+    assistantIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantConnectionTestResult>> {
+    const id = proposalId(assistantIdInput, 64);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        `/v1/owner/assistants/${id}/connection-test`,
+        {},
+        OWNER_ASSISTANT_CONNECTION_RESPONSE_BYTES,
+        (value: unknown) => parseBrowserOwnerAssistantConnection(value, id),
+        options,
+        false,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  ownerTestAssistantConnection(
+    assistantId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantConnectionTestResult>> {
+    return this.testAssistantConnection(assistantId, options);
+  }
+
+  async simulateAssistantKnowledge(
+    assistantIdInput: string,
+    request: BrowserOwnerAssistantSimulationRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantSimulationResult>> {
+    const id = proposalId(assistantIdInput, 64);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    const body = buildAssistantSimulationBody(request);
+    if (body === undefined) return failure("invalid_options");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        `/v1/owner/assistants/${id}/simulate`,
+        body,
+        OWNER_ASSISTANT_SIMULATION_RESPONSE_BYTES,
+        (value: unknown) => parseBrowserOwnerAssistantSimulation(value, id),
+        options,
+        false,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  ownerSimulateAssistantKnowledge(
+    assistantId: string,
+    request: BrowserOwnerAssistantSimulationRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantSimulationResult>> {
+    return this.simulateAssistantKnowledge(assistantId, request, options);
+  }
+
   async verify(
     options: BrowserOwnerRequestOptions = {},
   ): Promise<BrowserOwnerResult<BrowserOwnerVerifyReport>> {
@@ -2781,7 +4625,15 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | `/v1/owner/memories/${string}/mutation`
       | `/v1/owner/memories/${string}/history`
       | `/v1/owner/memories/${string}/history?${string}`
-      | `/v1/owner/memory-mutations/${string}`,
+      | `/v1/owner/memory-mutations/${string}`
+      | "/v1/owner/assistants"
+      | "/v1/owner/assistants/create"
+      | `/v1/owner/assistants/${string}`
+      | `/v1/owner/assistants/${string}/mutation`
+      | `/v1/owner/assistants/${string}/config`
+      | `/v1/owner/assistants/${string}/connection-test`
+      | `/v1/owner/assistants/${string}/simulate`
+      | `/v1/owner/assistant-mutations/${string}`,
     body: unknown,
     maximumResponseBytes: number,
     parser: ResponseParser<T>,
@@ -2827,7 +4679,14 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       const headers: Record<string, string> = {
         accept: "application/json",
         authorization: `Bearer ${token}`,
+        origin: this.#pageOrigin,
       };
+      if (this.#cookies.size > 0) {
+        const pairs = [...this.#cookies.entries()].map(
+          ([name, value]) => `${name}=${value}`,
+        );
+        headers["cookie"] = pairs.join("; ");
+      }
       if (method === "POST") headers["content-type"] = "application/json";
       if (csrfToken !== undefined) headers["x-csrf-token"] = csrfToken;
 
@@ -2860,6 +4719,17 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
         if (abortKind === "caller") return failure("aborted");
         if (abortKind === "session") return failure("session_closed");
         return failure("unreachable_or_origin_not_configured");
+      }
+
+      const setCookies = response.headers.getSetCookie?.() ?? [];
+      for (const rawCookie of setCookies) {
+        const pair = rawCookie.split(";", 1)[0] ?? "";
+        const equals = pair.indexOf("=");
+        if (equals <= 0) continue;
+        const name = pair.slice(0, equals).trim();
+        const value = pair.slice(equals + 1).trim();
+        if (value === "") this.#cookies.delete(name);
+        else this.#cookies.set(name, value);
       }
 
       const expectedUrl = `${this.baseUrl}${route}`;

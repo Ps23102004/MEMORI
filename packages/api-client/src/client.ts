@@ -9,6 +9,16 @@ import {
   validateOwnerMemoryMutationStatusResult,
   validateOwnerMemoryHistoryRequest,
   validateOwnerMemoryHistoryResult,
+  validateOwnerAssistantProfileCreateRequest,
+  validateOwnerAssistantProfileMutationRequest,
+  validateOwnerAssistantProfileMutationResult,
+  validateOwnerAssistantProfileMutationStatusResult,
+  validateOwnerAssistantProfileListResult,
+  validateOwnerAssistantProfileDetailResult,
+  validateOwnerAssistantConfigResult,
+  validateOwnerAssistantConnectionTestResult,
+  validateOwnerAssistantKnowledgeSimulationRequest,
+  validateOwnerAssistantKnowledgeSimulationResult,
   verifyMemoryRecordHash,
   MAX_MEMORY_RECORD_BYTES,
   type AccessReceiptV1,
@@ -18,6 +28,16 @@ import {
   type OwnerMemoryMutationRequest,
   type OwnerMemoryMutationResult,
   type OwnerMemoryMutationStatusResult,
+  type OwnerAssistantProfileListResult,
+  type OwnerAssistantProfileDetailResult,
+  type OwnerAssistantProfileCreateRequest,
+  type OwnerAssistantProfileMutationRequest,
+  type OwnerAssistantProfileMutationResult,
+  type OwnerAssistantProfileMutationStatusResult,
+  type OwnerAssistantConfigResult,
+  type OwnerAssistantConnectionTestResult,
+  type OwnerAssistantKnowledgeSimulationRequest,
+  type OwnerAssistantKnowledgeSimulationResult,
   type OwnerMemoryHistoryRequest,
   type OwnerMemoryHistoryResult,
   type OwnerMemoryHistorySummary,
@@ -30,7 +50,6 @@ import {
   type BackupStatusResult,
   type ContextPreviewRequest,
   type ContextPreviewResult,
-  type CreatePolicyInput,
   type DaemonClient,
   type DaemonStatus,
   type HandoffRequest,
@@ -84,6 +103,13 @@ export const OWNER_MEMORY_DETAIL_RESPONSE_BYTES =
 export const OWNER_MEMORY_MUTATION_RESPONSE_BYTES = 64 * 1024;
 export const OWNER_MEMORY_MUTATION_STATUS_RESPONSE_BYTES = 64 * 1024;
 export const OWNER_MEMORY_HISTORY_RESPONSE_BYTES = 256 * 1024;
+export const OWNER_ASSISTANT_LIST_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_ASSISTANT_DETAIL_RESPONSE_BYTES = 256 * 1024;
+export const OWNER_ASSISTANT_MUTATION_RESPONSE_BYTES = 64 * 1024;
+export const OWNER_ASSISTANT_STATUS_RESPONSE_BYTES = 64 * 1024;
+export const OWNER_ASSISTANT_CONFIG_RESPONSE_BYTES = 64 * 1024;
+export const OWNER_ASSISTANT_CONNECTION_RESPONSE_BYTES = 64 * 1024;
+export const OWNER_ASSISTANT_SIMULATION_RESPONSE_BYTES = 512 * 1024;
 
 /** Credential files are deliberately tiny; this bounds reads during races. */
 export const MAX_TOKEN_FILE_BYTES = 8 * 1024;
@@ -1249,6 +1275,38 @@ function ownerMemorySearchWireRequest(
   };
 }
 
+function ownerAssistantIdForRequest(value: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 64 ||
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(value) ||
+    PORTABLE_RESERVED_IDS.has(value.toLowerCase())
+  )
+    return fail("invalid_client_options", "assistant identifier is invalid");
+  return value;
+}
+
+function ownerAssistantMutationPayload(
+  expectedMutationId: string,
+  expectedAssistantId: string,
+  expectedOperation: OwnerAssistantProfileMutationResult["operation"],
+  payload: unknown,
+): OwnerAssistantProfileMutationResult {
+  try {
+    validateOwnerAssistantProfileMutationResult(payload);
+  } catch {
+    return fail("invalid_response", "assistant mutation response is invalid");
+  }
+  if (payload.mutationId !== expectedMutationId)
+    return fail("invalid_response", "mutation identifier mismatch");
+  if (payload.assistantId !== expectedAssistantId)
+    return fail("invalid_response", "assistant identity mismatch");
+  if (payload.operation !== expectedOperation)
+    return fail("invalid_response", "mutation operation mismatch");
+  return payload;
+}
+
 function ownerMemoryMutationResult(
   expectedMutationId: string,
   payload: unknown,
@@ -2331,11 +2389,219 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
     return ownerMemoryMutationStatusResult(id, payload);
   }
 
-  ownerCreateAssistantProfile(
-    input: CreatePolicyInput,
+  async ownerAssistantProfiles(
     options?: RequestOptions,
-  ): Promise<{ assistantId: string; tokenPath: string }> {
-    return this.request("POST", "/v1/admin/policy", input, options);
+  ): Promise<OwnerAssistantProfileListResult> {
+    const payload = await this.request<unknown>(
+      "GET",
+      "/v1/owner/assistants",
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_ASSISTANT_LIST_RESPONSE_BYTES),
+    );
+    try {
+      validateOwnerAssistantProfileListResult(payload);
+    } catch {
+      return fail("invalid_response", "assistant profile list is invalid");
+    }
+    return payload;
+  }
+
+  async ownerAssistantProfile(
+    assistantId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantProfileDetailResult> {
+    const id = ownerAssistantIdForRequest(assistantId);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/assistants/${encodeURIComponent(id)}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_ASSISTANT_DETAIL_RESPONSE_BYTES),
+    );
+    try {
+      validateOwnerAssistantProfileDetailResult(payload);
+    } catch {
+      return fail("invalid_response", "assistant profile detail is invalid");
+    }
+    if (payload.assistantId !== id)
+      return fail("invalid_response", "assistant identity mismatch");
+    return payload;
+  }
+
+  async ownerCreateAssistantProfile(
+    request: OwnerAssistantProfileCreateRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantProfileMutationResult> {
+    try {
+      validateOwnerAssistantProfileCreateRequest(request);
+    } catch {
+      return fail(
+        "invalid_client_options",
+        "assistant profile create request is invalid",
+      );
+    }
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/owner/assistants/create",
+      request,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_ASSISTANT_MUTATION_RESPONSE_BYTES),
+    );
+    return ownerAssistantMutationPayload(
+      request.mutationId,
+      request.assistantId,
+      "create",
+      payload,
+    );
+  }
+
+  async ownerMutateAssistantProfile(
+    assistantId: string,
+    mutation: OwnerAssistantProfileMutationRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantProfileMutationResult> {
+    const id = ownerAssistantIdForRequest(assistantId);
+    try {
+      validateOwnerAssistantProfileMutationRequest(mutation);
+    } catch {
+      return fail(
+        "invalid_client_options",
+        "assistant profile mutation request is invalid",
+      );
+    }
+    const payload = await this.request<unknown>(
+      "POST",
+      `/v1/owner/assistants/${encodeURIComponent(id)}/mutation`,
+      mutation,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_ASSISTANT_MUTATION_RESPONSE_BYTES),
+    );
+    return ownerAssistantMutationPayload(
+      mutation.mutationId,
+      id,
+      mutation.operation,
+      payload,
+    );
+  }
+
+  async ownerAssistantMutationStatus(
+    mutationId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantProfileMutationStatusResult> {
+    const id = ownerAssistantIdForRequest(mutationId);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/assistant-mutations/${encodeURIComponent(id)}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_ASSISTANT_STATUS_RESPONSE_BYTES),
+    );
+    try {
+      validateOwnerAssistantProfileMutationStatusResult(payload);
+    } catch {
+      return fail("invalid_response", "assistant mutation status is invalid");
+    }
+    if (payload.mutationId !== id)
+      return fail("invalid_response", "mutation identifier mismatch");
+    return payload;
+  }
+
+  async ownerAssistantConfig(
+    assistantId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantConfigResult> {
+    const id = ownerAssistantIdForRequest(assistantId);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/assistants/${encodeURIComponent(id)}/config`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_ASSISTANT_CONFIG_RESPONSE_BYTES),
+    );
+    try {
+      validateOwnerAssistantConfigResult(payload);
+    } catch {
+      return fail("invalid_response", "assistant configuration is invalid");
+    }
+    if (payload.assistantId !== id)
+      return fail("invalid_response", "assistant identity mismatch");
+    return payload;
+  }
+
+  async ownerTestAssistantConnection(
+    assistantId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantConnectionTestResult> {
+    const id = ownerAssistantIdForRequest(assistantId);
+    const payload = await this.request<unknown>(
+      "POST",
+      `/v1/owner/assistants/${encodeURIComponent(id)}/connection-test`,
+      {},
+      options,
+      "record",
+      false,
+      Math.min(
+        this.maxResponseBytes,
+        OWNER_ASSISTANT_CONNECTION_RESPONSE_BYTES,
+      ),
+    );
+    try {
+      validateOwnerAssistantConnectionTestResult(payload);
+    } catch {
+      return fail("invalid_response", "connection test result is invalid");
+    }
+    if (payload.assistantId !== id)
+      return fail("invalid_response", "assistant identity mismatch");
+    return payload;
+  }
+
+  async ownerSimulateAssistantKnowledge(
+    assistantId: string,
+    request: OwnerAssistantKnowledgeSimulationRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantKnowledgeSimulationResult> {
+    const id = ownerAssistantIdForRequest(assistantId);
+    try {
+      validateOwnerAssistantKnowledgeSimulationRequest(request);
+    } catch {
+      return fail(
+        "invalid_client_options",
+        "knowledge simulation request is invalid",
+      );
+    }
+    const payload = await this.request<unknown>(
+      "POST",
+      `/v1/owner/assistants/${encodeURIComponent(id)}/simulate`,
+      request,
+      options,
+      "record",
+      false,
+      Math.min(
+        this.maxResponseBytes,
+        OWNER_ASSISTANT_SIMULATION_RESPONSE_BYTES,
+      ),
+    );
+    try {
+      validateOwnerAssistantKnowledgeSimulationResult(payload);
+    } catch {
+      return fail("invalid_response", "knowledge simulation result is invalid");
+    }
+    if (payload.assistantId !== id)
+      return fail("invalid_response", "assistant identity mismatch");
+    return payload;
   }
 
   ownerCreateBackup(

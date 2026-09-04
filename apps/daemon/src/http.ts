@@ -7,6 +7,15 @@ import { TextDecoder } from "node:util";
 import { z } from "zod";
 import { type Authority, AuthorityError } from "./authority.ts";
 import { type Caller, loadCredentialTable } from "./auth.ts";
+import type {
+  OwnerAssistantKnowledgeSimulationRequest,
+  OwnerAssistantProfileCreateRequest,
+  OwnerAssistantProfileMutationRequest,
+} from "@memori/schema";
+import {
+  CONNECTION_TEST_MAX_TIMEOUT_MS,
+  CONNECTION_TEST_MIN_TIMEOUT_MS,
+} from "./assistant-connection.ts";
 import {
   type AccessResult,
   type ContextPreviewResult,
@@ -662,6 +671,106 @@ const memoryMutationBody = z.discriminatedUnion("operation", [
     .strict(),
 ]);
 
+const assistantPolicyScopeSchema = z
+  .object({
+    kind: z.enum([
+      "global",
+      "workspace",
+      "project",
+      "person",
+      "organization",
+      "topic",
+    ]),
+    id: resourceIdSchema.optional(),
+  })
+  .strict();
+
+const assistantCreateBody = z
+  .object({
+    mutationId: resourceIdSchema,
+    assistantId: resourceIdSchema,
+    displayName: z.string().min(1).max(256),
+    enabled: z.boolean().optional(),
+    sensitivityCeiling: sensitivityEnum.optional(),
+    allowedScopes: z.array(assistantPolicyScopeSchema).max(256).optional(),
+    allowedProjectIds: z.array(resourceIdSchema).max(256).optional(),
+    defaultProjectId: resourceIdSchema.optional(),
+    allowedMemoryTypes: z.array(typeEnum).max(12).optional(),
+    allowedPurposes: z.array(z.string().min(1).max(256)).max(256).optional(),
+    tokenBudget: z.number().int().min(1).max(20_000).optional(),
+    maxItems: z.number().int().min(1).max(1000).optional(),
+    requirePreview: z.boolean().optional(),
+    expiresAt: z.string().min(1).max(32).optional(),
+  })
+  .strict();
+
+const assistantPatchBody = z
+  .object({
+    displayName: z.string().min(1).max(256).optional(),
+    enabled: z.boolean().optional(),
+    sensitivityCeiling: sensitivityEnum.optional(),
+    allowedScopes: z.array(assistantPolicyScopeSchema).max(256).optional(),
+    allowedProjectIds: z.array(resourceIdSchema).max(256).optional(),
+    defaultProjectId: resourceIdSchema.nullable().optional(),
+    allowedMemoryTypes: z.array(typeEnum).max(12).optional(),
+    allowedPurposes: z.array(z.string().min(1).max(256)).max(256).optional(),
+    tokenBudget: z.number().int().min(1).max(20_000).optional(),
+    maxItems: z.number().int().min(1).max(1000).optional(),
+    requirePreview: z.boolean().optional(),
+    expiresAt: z.string().min(1).max(32).nullable().optional(),
+  })
+  .strict();
+
+const assistantMutationBody = z.discriminatedUnion("operation", [
+  z
+    .object({
+      operation: z.literal("update"),
+      mutationId: resourceIdSchema,
+      expectedPolicyVersion: z.number().int().positive(),
+      patch: assistantPatchBody,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("enable"),
+      mutationId: resourceIdSchema,
+      expectedPolicyVersion: z.number().int().positive(),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("disable"),
+      mutationId: resourceIdSchema,
+      expectedPolicyVersion: z.number().int().positive(),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("set_expiry"),
+      mutationId: resourceIdSchema,
+      expectedPolicyVersion: z.number().int().positive(),
+      expiresAt: z.string().min(1).max(32).nullable(),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("rotate_credential"),
+      mutationId: resourceIdSchema,
+      expectedPolicyVersion: z.number().int().positive(),
+    })
+    .strict(),
+]);
+
+const assistantSimulateBody = z
+  .object({
+    query: z.string().min(1).max(8000).optional(),
+    purpose: z.string().min(1).max(256).optional(),
+    projectId: resourceIdSchema.optional(),
+    tokenBudget: z.number().int().min(1).max(20_000).optional(),
+    includeActiveHandoff: z.boolean().optional(),
+  })
+  .strict();
+
 function parseHistoryQuery(
   searchParams: URLSearchParams,
 ): { ok: true; value: OwnerMemoryHistoryRequest } | { ok: false } {
@@ -1240,6 +1349,7 @@ interface RequestRuntime {
   authority: Authority;
   tableFor: () => Promise<ReturnType<typeof loadCredentialTable>>;
   listenerPort: number;
+  daemonUrl: string;
   allowedOrigins: ReadonlySet<string>;
   maxRequestBodyBytes: number;
   maxResponseBytes: number;
@@ -1682,6 +1792,7 @@ export async function createDaemonServer(
     authority,
     tableFor: async () => authority.loadCredentials(),
     listenerPort: 0,
+    daemonUrl: "",
     allowedOrigins: config.allowedOrigins,
     maxRequestBodyBytes: config.maxRequestBodyBytes,
     maxResponseBytes: config.maxResponseBytes,
@@ -1740,6 +1851,7 @@ export async function createDaemonServer(
   runtime.listenerPort = port;
   const urlHost = config.host === "::1" ? "[::1]" : config.host;
   const url = `http://${urlHost}:${port}`;
+  runtime.daemonUrl = url;
   let stopPromise: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     if (stopPromise !== undefined) return stopPromise;
@@ -1781,6 +1893,8 @@ function authorityFailure(error: unknown): { status: number; code: string } {
   switch (error.code) {
     case "invalid_request":
       return { status: 400, code: "invalid_request" };
+    case "not_authorized":
+      return { status: 403, code: "not_authorized" };
     case "owner_required":
       return { status: 403, code: "owner_required" };
     case "not_found":
@@ -1876,6 +1990,14 @@ function ownerRoute(pathname: string): boolean {
     ownerMemoryMutationTarget(pathname) !== undefined ||
     ownerMemoryMutationStatusTarget(pathname) !== undefined ||
     ownerMemoryDetailId(pathname) !== undefined ||
+    pathname === "/v1/owner/assistants" ||
+    pathname === "/v1/owner/assistants/create" ||
+    ownerAssistantSubTarget(pathname, "/mutation") !== undefined ||
+    ownerAssistantSubTarget(pathname, "/config") !== undefined ||
+    ownerAssistantSubTarget(pathname, "/connection-test") !== undefined ||
+    ownerAssistantSubTarget(pathname, "/simulate") !== undefined ||
+    ownerAssistantMutationStatusId(pathname) !== undefined ||
+    ownerAssistantDetailId(pathname) !== undefined ||
     pathname === "/v1/verify" ||
     pathname === "/v1/rebuild" ||
     pathname === "/v1/admin/policy" ||
@@ -1998,6 +2120,51 @@ function ownerMemoryMutationStatusTarget(pathname: string): string | undefined {
   return mutationId;
 }
 
+/** One safe assistant route segment with no traversal or encoding. */
+function assistantRouteSegment(value: string): string | undefined {
+  if (
+    value.length === 0 ||
+    value.length > 64 ||
+    value.includes("%") ||
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(value)
+  )
+    return;
+  return value;
+}
+
+function ownerAssistantSubTarget(
+  pathname: string,
+  suffix: string,
+): string | undefined {
+  const prefix = "/v1/owner/assistants/";
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return;
+  return assistantRouteSegment(
+    pathname.slice(prefix.length, pathname.length - suffix.length),
+  );
+}
+
+/** Exact one-segment owner assistant detail route; no wildcard dispatch. */
+function ownerAssistantDetailId(pathname: string): string | undefined {
+  const prefix = "/v1/owner/assistants/";
+  if (!pathname.startsWith(prefix)) return;
+  if (pathname === "/v1/owner/assistants/create") return;
+  if (
+    pathname.endsWith("/mutation") ||
+    pathname.endsWith("/config") ||
+    pathname.endsWith("/connection-test") ||
+    pathname.endsWith("/simulate")
+  )
+    return;
+  return assistantRouteSegment(pathname.slice(prefix.length));
+}
+
+/** Exact owner assistant mutation status route; no wildcard dispatch. */
+function ownerAssistantMutationStatusId(pathname: string): string | undefined {
+  const prefix = "/v1/owner/assistant-mutations/";
+  if (!pathname.startsWith(prefix)) return;
+  return assistantRouteSegment(pathname.slice(prefix.length));
+}
+
 function sendPreflight(res: http.ServerResponse, origin: string): void {
   res.sendDate = false;
   res.writeHead(204, {
@@ -2080,7 +2247,8 @@ async function handleRequest(
       pathname.startsWith("/v1/admin/portable/") ||
       pathname.startsWith("/v1/admin/backup/") ||
       pathname.startsWith("/v1/admin/restore/") ||
-      pathname === "/v1/owner/memories"
+      pathname === "/v1/owner/memories" ||
+      pathname.startsWith("/v1/owner/assistants")
         ? Math.min(runtime.maxRequestBodyBytes, 4 * 1024)
         : runtime.maxRequestBodyBytes;
     const read = await readBody(req, requestBodyCap, deadlineAt);
@@ -2265,6 +2433,122 @@ async function handleRequest(
         await runtime.authority.ownerMemoryMutationStatus(
           caller,
           mutationStatusId,
+        ),
+        responseConfig,
+      );
+    }
+    if (pathname === "/v1/owner/assistants" && method === "GET")
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerAssistantProfiles(caller),
+        responseConfig,
+      );
+    if (pathname === "/v1/owner/assistants/create" && method === "POST") {
+      const parsed = assistantCreateBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "invalid_request", responseConfig);
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () =>
+          runtime.authority.ownerCreateAssistantProfile(
+            caller,
+            parsed.data as OwnerAssistantProfileCreateRequest,
+          ),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      return send(res, 200, dispatched.value, responseConfig);
+    }
+    const assistantMutationId = ownerAssistantSubTarget(pathname, "/mutation");
+    if (assistantMutationId !== undefined && method === "POST") {
+      const parsed = assistantMutationBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "invalid_request", responseConfig);
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () =>
+          runtime.authority.ownerMutateAssistantProfile(
+            caller,
+            assistantMutationId,
+            parsed.data as OwnerAssistantProfileMutationRequest,
+          ),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      return send(res, 200, dispatched.value, responseConfig);
+    }
+    const assistantStatusId = ownerAssistantMutationStatusId(pathname);
+    if (assistantStatusId !== undefined && method === "GET")
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerAssistantMutationStatus(
+          caller,
+          assistantStatusId,
+        ),
+        responseConfig,
+      );
+    const assistantDetailId = ownerAssistantDetailId(pathname);
+    if (assistantDetailId !== undefined && method === "GET")
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerAssistantProfileDetail(
+          caller,
+          assistantDetailId,
+        ),
+        responseConfig,
+      );
+    const assistantConfigId = ownerAssistantSubTarget(pathname, "/config");
+    if (assistantConfigId !== undefined && method === "GET")
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerAssistantConfig(
+          caller,
+          assistantConfigId,
+          runtime.daemonUrl,
+        ),
+        responseConfig,
+      );
+    const assistantConnectionId = ownerAssistantSubTarget(
+      pathname,
+      "/connection-test",
+    );
+    if (assistantConnectionId !== undefined && method === "POST") {
+      if (!emptyBody.safeParse(body).success)
+        return fail(res, 400, "invalid_request", responseConfig);
+      const remaining = deadlineAt - Date.now();
+      const timeoutMs = Math.min(
+        CONNECTION_TEST_MAX_TIMEOUT_MS,
+        Math.max(CONNECTION_TEST_MIN_TIMEOUT_MS, remaining - 1_500),
+      );
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerTestAssistantConnection(
+          caller,
+          assistantConnectionId,
+          { daemonUrl: runtime.daemonUrl, timeoutMs },
+        ),
+        responseConfig,
+      );
+    }
+    const assistantSimulateId = ownerAssistantSubTarget(pathname, "/simulate");
+    if (assistantSimulateId !== undefined && method === "POST") {
+      const parsed = assistantSimulateBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "invalid_request", responseConfig);
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerSimulateAssistantKnowledge(
+          caller,
+          assistantSimulateId,
+          parsed.data as OwnerAssistantKnowledgeSimulationRequest,
         ),
         responseConfig,
       );

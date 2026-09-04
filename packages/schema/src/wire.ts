@@ -1,5 +1,7 @@
 import type {
   AccessReceiptV1,
+  AssistPolicyScope,
+  AssistantPolicyV1,
   HandoffCapsuleV1,
   MemoryProposalV1,
   MemoryRecordV1,
@@ -646,3 +648,295 @@ export type IsolatedRestoreOutcomeResult =
       status: "committed" | "cleanup_pending";
       result: IsolatedRestoreResultMetadata;
     };
+
+// ---- Owner assistant profile contract (P0-POLICY-UI-A) -------------------
+// Owner-only Assistant Profile surfaces. Requests never carry identity,
+// credentials, authority time, caller/role overrides, or filesystem paths.
+// Profile summaries are bounded and content-free; the detail projection is the
+// explicit owner disclosure of the full validated policy configuration. The
+// generated-config result is the only surface that may name the managed
+// credential file, and no surface ever carries a raw credential.
+
+export type OwnerAssistantMutationOperation =
+  | "create"
+  | "update"
+  | "enable"
+  | "disable"
+  | "set_expiry"
+  | "rotate_credential";
+
+export type OwnerAssistantMutationStatusValue =
+  "pending" | "committed" | "rejected" | "conflict" | "outcome_unknown";
+
+/** Bounded, content-free owner profile row. No credential or path material. */
+export interface OwnerAssistantProfileSummary {
+  assistantId: string;
+  displayName: string;
+  enabled: boolean;
+  /** Daemon-derived: the policy has an expiresAt in the daemon's past. */
+  expired: boolean;
+  policyId: string;
+  policyVersion: number;
+  sensitivityCeiling: Sensitivity;
+  allowedScopeCount: number;
+  allowedMemoryTypeCount: number;
+  allowedPurposeCount: number;
+  hasDefaultProject: boolean;
+  tokenBudget: number;
+  maxItems: number;
+  requirePreview: boolean;
+  expiresAt?: string;
+  credentialPresent: boolean;
+  configurationAvailable: boolean;
+  contentIncluded: false;
+}
+
+/** Exact bounded owner-only assistant profile list result. */
+export interface OwnerAssistantProfileListResult {
+  kind: "owner_assistant_profiles";
+  schema: "memori-owner-assistants/1";
+  vaultId: string;
+  vaultRevision: string;
+  total: number;
+  truncated: boolean;
+  contentIncluded: false;
+  profiles: OwnerAssistantProfileSummary[];
+}
+
+/**
+ * Full validated policy configuration for the owner editor. The canonical
+ * AssistantPolicyV1 carries no secret or filesystem-path material by
+ * construction, so the detail projection is the complete policy plus
+ * daemon-derived availability facts.
+ */
+export interface OwnerAssistantProfileDetailResult {
+  kind: "owner_assistant_profile_detail";
+  schema: "memori-owner-assistant-detail/1";
+  vaultId: string;
+  vaultRevision: string;
+  assistantId: string;
+  policy: AssistantPolicyV1;
+  expired: boolean;
+  credentialPresent: boolean;
+  configurationAvailable: boolean;
+  contentIncluded: true;
+}
+
+/**
+ * Owner-browser profile creation. Omitted fields fall back to conservative
+ * deny-all defaults (disabled, no scopes, no types, no purposes, lowest
+ * sensitivity ceiling, tight budget, preview required); they never inherit the
+ * broad CLI provisioning defaults.
+ */
+export interface OwnerAssistantProfileCreateRequest {
+  mutationId: string;
+  assistantId: string;
+  displayName: string;
+  enabled?: boolean;
+  sensitivityCeiling?: Sensitivity;
+  allowedScopes?: AssistPolicyScope[];
+  /** Convenience allow-list expanded into project-scope allow entries. */
+  allowedProjectIds?: string[];
+  defaultProjectId?: string;
+  allowedMemoryTypes?: MemoryType[];
+  allowedPurposes?: string[];
+  tokenBudget?: number;
+  maxItems?: number;
+  requirePreview?: boolean;
+  expiresAt?: string;
+}
+
+/** Owner update patch; omitted keys are unchanged. `null` clears optionals. */
+export interface OwnerAssistantProfileUpdatePatch {
+  displayName?: string;
+  enabled?: boolean;
+  sensitivityCeiling?: Sensitivity;
+  allowedScopes?: AssistPolicyScope[];
+  allowedProjectIds?: string[];
+  defaultProjectId?: string | null;
+  allowedMemoryTypes?: MemoryType[];
+  allowedPurposes?: string[];
+  tokenBudget?: number;
+  maxItems?: number;
+  requirePreview?: boolean;
+  expiresAt?: string | null;
+}
+
+export interface OwnerAssistantUpdateMutation {
+  operation: "update";
+  mutationId: string;
+  expectedPolicyVersion: number;
+  patch: OwnerAssistantProfileUpdatePatch;
+}
+
+export interface OwnerAssistantEnableMutation {
+  operation: "enable";
+  mutationId: string;
+  expectedPolicyVersion: number;
+}
+
+export interface OwnerAssistantDisableMutation {
+  operation: "disable";
+  mutationId: string;
+  expectedPolicyVersion: number;
+}
+
+export interface OwnerAssistantSetExpiryMutation {
+  operation: "set_expiry";
+  mutationId: string;
+  expectedPolicyVersion: number;
+  /** Canonical daemon-time ISO instant; `null` clears the expiry. */
+  expiresAt: string | null;
+}
+
+export interface OwnerAssistantRotateCredentialMutation {
+  operation: "rotate_credential";
+  mutationId: string;
+  expectedPolicyVersion: number;
+}
+
+export type OwnerAssistantProfileMutationRequest =
+  | OwnerAssistantUpdateMutation
+  | OwnerAssistantEnableMutation
+  | OwnerAssistantDisableMutation
+  | OwnerAssistantSetExpiryMutation
+  | OwnerAssistantRotateCredentialMutation;
+
+/** Definitive owner mutation outcome. Never carries credential material. */
+export interface OwnerAssistantProfileMutationResult {
+  kind: "owner_assistant_mutation";
+  schema: "memori-owner-assistant-mutation/1";
+  vaultId: string;
+  vaultRevision: string;
+  mutationId: string;
+  assistantId: string;
+  operation: OwnerAssistantMutationOperation;
+  status: OwnerAssistantMutationStatusValue;
+  /** Policy version after the operation; rotations do not change it. */
+  policyVersion?: number;
+  replay: boolean;
+  appliedAt: string;
+  credentialRotated?: boolean;
+  /** Effective expiry after set_expiry; omitted when cleared. */
+  expiresAt?: string;
+}
+
+/** Durable status projection; queryable after restart. */
+export interface OwnerAssistantProfileMutationStatusResult {
+  kind: "owner_assistant_mutation_status";
+  schema: "memori-owner-assistant-mutation-status/1";
+  vaultId: string;
+  vaultRevision: string;
+  mutationId: string;
+  assistantId: string;
+  operation: OwnerAssistantMutationOperation;
+  status: OwnerAssistantMutationStatusValue;
+  policyVersion?: number;
+  appliedAt?: string;
+  credentialRotated?: boolean;
+  expiresAt?: string;
+}
+
+/** One stdio MCP server descriptor as accepted by MCP clients. */
+export interface AssistantStdioDescriptor {
+  command: string;
+  args: string[];
+  env: {
+    MEMORI_ASSISTANT_ID: string;
+    MEMORI_DAEMON_URL: string;
+    MEMORI_TOKEN_FILE: string;
+  };
+}
+
+/**
+ * Explicit owner disclosure of generated connection configuration. This is the
+ * only owner surface that names the managed credential file, and it never
+ * carries the credential itself. Configuration availability is not connection
+ * success; the connection test classifies that separately.
+ */
+export interface OwnerAssistantConfigResult {
+  kind: "owner_assistant_config";
+  schema: "memori-owner-assistant-config/1";
+  assistantId: string;
+  tokenFile: string;
+  generic: AssistantStdioDescriptor;
+  qwen: { mcpServers: { memori: AssistantStdioDescriptor } };
+}
+
+export type OwnerAssistantConnectionClassification =
+  | "success"
+  | "daemon_unreachable"
+  | "credential_invalid"
+  | "identity_mismatch"
+  | "disabled"
+  | "expired"
+  | "mcp_start_failed"
+  | "protocol_failed"
+  | "timeout";
+
+/** Content-free real official-MCP connection test evidence. */
+export interface OwnerAssistantConnectionTestResult {
+  kind: "owner_assistant_connection_test";
+  schema: "memori-owner-assistant-connection-test/1";
+  assistantId: string;
+  classification: OwnerAssistantConnectionClassification;
+  checks: {
+    daemonReachable: boolean;
+    profilePresent: boolean;
+    profileEnabled: boolean;
+    profileUnexpired: boolean;
+    credentialReadable: boolean;
+    credentialAccepted: boolean;
+    identityMatched: boolean;
+    mcpStarted: boolean;
+    initializeOk: boolean;
+    toolSurfaceOk: boolean;
+    cleanShutdown: boolean;
+  };
+  observedToolCount?: number;
+  durationMs: number;
+}
+
+/**
+ * Owner knowledge-simulation request. The assistant identity comes from the
+ * route; the body mirrors the assistant context-preview contract exactly so
+ * simulation and real retrieval share one deterministic composition.
+ */
+export interface OwnerAssistantKnowledgeSimulationRequest {
+  query?: string;
+  purpose?: string;
+  projectId?: string;
+  tokenBudget?: number;
+  includeActiveHandoff?: boolean;
+}
+
+/** Content-free selected-memory metadata for the owner simulator. */
+export interface OwnerAssistantKnowledgeSimulationItem {
+  memoryId: string;
+  version: number;
+  title: string;
+  type: MemoryType;
+  sensitivity: Sensitivity;
+}
+
+/** Bounded owner-readable projection of what one assistant would receive. */
+export interface OwnerAssistantKnowledgeSimulationResult {
+  kind: "owner_assistant_knowledge_simulation";
+  schema: "memori-owner-assistant-knowledge-simulation/1";
+  assistantId: string;
+  policyId: string;
+  policyVersion: number;
+  effectiveQuery?: string;
+  effectivePurpose?: string;
+  effectiveProjectId?: string;
+  selected: OwnerAssistantKnowledgeSimulationItem[];
+  selectedCount: number;
+  estimatedTokens: number;
+  effectiveTokenBudget: number;
+  maxItems: number;
+  truncated: boolean;
+  omittedReasonCounts: Record<string, number>;
+  payloadHash: string;
+  activeHandoffId?: string;
+  contentIncluded: false;
+}

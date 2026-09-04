@@ -61,6 +61,19 @@ rejection still hard-locks the memory-only browser session, and neither client
 retries a rejected or malformed proposal read. Proposal fields use text-only DOM
 sinks; HTML-like content cannot create links, images, or executable markup.
 
+P0-POLICY-UI-A keeps every assistant-profile surface owner-only. The
+configuration endpoint is the only route that returns the local token-file
+path, and no surface ever returns token content; generated generic and Qwen
+descriptors carry the path, assistant ID, loopback URL, and command only.
+Mutation responses and the durable `audit/assistant-mutations.jsonl` outcome
+registry are content-free (status, versions, timestamps, and identifiers).
+Connection-test results are content-free classifications; the probe never
+echoes child-process output, token material, or headers. The knowledge
+simulator is owner-only, returns policy-parity evidence (`payloadHash` and the
+memory identifiers an authorized assistant would receive), and writes no
+access receipts. The visual Assistant Profiles/Policy Editor UI is not
+implemented.
+
 The maintained browser regression gate creates only disposable synthetic vault
 content and private temporary credentials, redacts process diagnostics, and
 removes its temporary root during cleanup. It makes no external request and
@@ -88,7 +101,11 @@ fail-closed owner maintenance condition.
 
 Credential rotation and policy revocation prevent future successful access through a
 freshly authenticated MEMORI request. They cannot erase information already copied by
-an authorized recipient or another local process.
+an authorized recipient or another local process. Assistant-profile
+disable and set_expiry mutations take effect immediately at the policy engine,
+and disabling or expiring an assistant fails closed for proposing across all
+four MCP operations; credential rotation replaces only the token file and
+keeps the same policy version.
 
 Dual-reviewed P0-2-C2 makes a strictly validated durable memory tombstone immediately
 authoritative for current daemon search, preview, handoff selection, projection

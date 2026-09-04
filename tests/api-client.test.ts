@@ -558,7 +558,25 @@ describe(
           sendJson(res, ownerProposalList());
         else if (req.url === "/v1/owner/proposals/prop_owner_client")
           sendJson(res, ownerProposalDetail());
-        else sendJson(res, {});
+        else if (req.url === "/v1/owner/assistants/create") {
+          const request = JSON.parse(String(rawBody)) as {
+            mutationId: string;
+            assistantId: string;
+          };
+          sendJson(res, {
+            kind: "owner_assistant_mutation",
+            schema: "memori-owner-assistant-mutation/1",
+            vaultId: "vault_client",
+            vaultRevision: "1",
+            mutationId: request.mutationId,
+            assistantId: request.assistantId,
+            operation: "create",
+            policyVersion: 1,
+            status: "committed",
+            replay: false,
+            appliedAt: "2026-01-01T00:00:00.000Z",
+          });
+        } else sendJson(res, {});
       });
       try {
         const root = fs.mkdtempSync(
@@ -592,6 +610,7 @@ describe(
           await client.ownerProposalDetail("prop_owner_client", { signal });
           await client.ownerCreateAssistantProfile(
             {
+              mutationId: "mut_client_create",
               assistantId: "a",
               displayName: "A",
               sensitivityCeiling: "normal",
@@ -619,7 +638,7 @@ describe(
           "GET /v1/receipts",
           "GET /v1/owner/proposals",
           "GET /v1/owner/proposals/prop_owner_client",
-          "POST /v1/admin/policy",
+          "POST /v1/owner/assistants/create",
         ],
       );
       assert.eq(
@@ -635,7 +654,8 @@ describe(
         if (call.body !== undefined) {
           const body = call.body as Record<string, unknown>;
           assert.ok(
-            !("assistantId" in body) || call.route === "/v1/admin/policy",
+            !("assistantId" in body) ||
+              call.route === "/v1/owner/assistants/create",
             "caller identity is never injected into access requests",
           );
           assert.ok(

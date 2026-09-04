@@ -1,5 +1,6 @@
 #!/usr/bin/env -S node --experimental-strip-types
 
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,8 +10,8 @@ import {
   assertLoopbackBaseUrl,
   type BackupFileRequest,
   type ContextPreviewRequest,
-  type CreatePolicyInput,
   type DaemonClient,
+  type OwnerAssistantProfileCreateRequest,
   type HandoffRequest,
   type IsolatedRestoreCommitRequest,
   type IsolatedRestoreOutcomeRequest,
@@ -19,6 +20,7 @@ import {
   type ProposeRequest,
   type SearchRequest,
 } from "@memori/api-client";
+import type { MemoryType } from "@memori/schema";
 
 export interface CliResult {
   code: number;
@@ -46,15 +48,21 @@ export interface StdioMcpDescriptor {
   };
 }
 
+/**
+ * Canonical assistant launch configuration shared by `assistant setup`
+ * (daemon-generated) and `assistant config` (locally generated).
+ */
 export interface AssistantConfigOutput {
+  kind: "assistant_config";
+  schema: "memori.assistant_config.v1";
   assistantId: string;
-  tokenPath: string;
+  tokenFile: string;
   generic: StdioMcpDescriptor;
-  qwenCode: { mcpServers: { memori: StdioMcpDescriptor } };
+  qwen: { mcpServers: { memori: StdioMcpDescriptor } };
 }
 
 const VERSION = "memori 0.0.0";
-const MEMORY_TYPES = new Set([
+const MEMORY_TYPES: ReadonlySet<MemoryType> = new Set([
   "identity",
   "preference",
   "boundary",
@@ -441,10 +449,12 @@ export function buildAssistantConfig(input: {
     },
   };
   return {
+    kind: "assistant_config",
+    schema: "memori.assistant_config.v1",
     assistantId,
-    tokenPath,
+    tokenFile: tokenPath,
     generic: descriptor,
-    qwenCode: {
+    qwen: {
       mcpServers: {
         memori: {
           command: descriptor.command,
@@ -511,7 +521,7 @@ function asPropose(
   const confidenceValue = valueFlag(flags, "confidence");
   if (title !== undefined) request.title = boundedText(title, 512, "title");
   if (type !== undefined) {
-    if (!MEMORY_TYPES.has(type))
+    if (!MEMORY_TYPES.has(type as MemoryType))
       throw new CliUsageError("memory type is invalid");
     request.type = type as NonNullable<ProposeRequest["type"]>;
   }
@@ -582,11 +592,21 @@ async function assistantCommand(
     const sensitivity = valueFlag(parsed.flags, "sensitivity") ?? "private";
     if (!SENSITIVITIES.has(sensitivity))
       throw new CliUsageError("sensitivity is invalid");
-    const input: CreatePolicyInput = {
-      assistantId: safeId(parsed.positionals[0]!, 64, "assistant ID"),
+    const assistantId = safeId(parsed.positionals[0]!, 64, "assistant ID");
+    const input: OwnerAssistantProfileCreateRequest = {
+      mutationId: `mut_cli_${randomBytes(12).toString("hex")}`,
+      assistantId,
       displayName: boundedText(displayName, 256, "display-name"),
       sensitivityCeiling:
-        sensitivity as CreatePolicyInput["sensitivityCeiling"],
+        sensitivity as OwnerAssistantProfileCreateRequest["sensitivityCeiling"],
+      // Explicit CLI provisioning defaults (broad by design, unchanged):
+      enabled: parsed.flags.disabled !== true,
+      allowedScopes: [{ kind: "global" }],
+      allowedMemoryTypes: [...MEMORY_TYPES],
+      allowedPurposes: ["review", "drafting", "coding"],
+      tokenBudget: 2_000,
+      maxItems: 20,
+      requirePreview: false,
     };
     const purposes = valueFlag(parsed.flags, "purposes");
     const project = valueFlag(parsed.flags, "project");
@@ -601,15 +621,10 @@ async function assistantCommand(
     if (maxItems !== undefined)
       input.maxItems = positiveInteger(maxItems, 1000, "max-items");
     if (parsed.flags["require-preview"] === true) input.requirePreview = true;
-    if (parsed.flags.disabled === true) input.enabled = false;
     const created = await client().ownerCreateAssistantProfile(input);
     if (created.assistantId !== input.assistantId)
       throw new Error("assistant identity mismatch");
-    const config = buildAssistantConfig({
-      assistantId: created.assistantId,
-      tokenPath: created.tokenPath,
-      daemonUrl: client().base,
-    });
+    const config = await client().ownerAssistantConfig(created.assistantId);
     return { code: 0, action: "assistant setup", out: emitJson(out, config) };
   }
   if (

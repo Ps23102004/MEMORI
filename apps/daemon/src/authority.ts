@@ -34,6 +34,21 @@ import type {
   MemoryType,
   Sensitivity,
   ScopeKind,
+  AssistPolicyScope,
+  OwnerAssistantProfileListResult,
+  OwnerAssistantProfileDetailResult,
+  OwnerAssistantProfileCreateRequest,
+  OwnerAssistantProfileMutationRequest,
+  OwnerAssistantProfileMutationResult,
+  OwnerAssistantProfileMutationStatusResult,
+  OwnerAssistantProfileSummary,
+  OwnerAssistantConfigResult,
+  OwnerAssistantConnectionTestResult,
+  OwnerAssistantKnowledgeSimulationRequest,
+  OwnerAssistantKnowledgeSimulationResult,
+  OwnerAssistantMutationOperation,
+  OwnerAssistantMutationStatusValue,
+  OwnerAssistantKnowledgeSimulationItem,
 } from "@memori/schema";
 import {
   contentHashOf,
@@ -55,6 +70,16 @@ import {
   validateOwnerMemoryHistoryResult,
   verifyMemoryRecordHash,
   validateHandoffCapsulePayload,
+  validateOwnerAssistantProfileCreateRequest,
+  validateOwnerAssistantProfileMutationRequest,
+  validateOwnerAssistantProfileMutationResult,
+  validateOwnerAssistantProfileMutationStatusResult,
+  validateOwnerAssistantProfileListResult,
+  validateOwnerAssistantProfileDetailResult,
+  validateOwnerAssistantConfigResult,
+  validateOwnerAssistantConnectionTestResult,
+  validateOwnerAssistantKnowledgeSimulationRequest,
+  validateOwnerAssistantKnowledgeSimulationResult,
 } from "@memori/schema";
 import { filterByPolicy } from "@memori/policy";
 import {
@@ -100,6 +125,7 @@ import {
   receiptLog,
   eventLog,
   mutationLog,
+  jsonlLog,
   isTombstoned,
   type Tombstone,
 } from "@memori/audit";
@@ -129,8 +155,17 @@ import {
   type Caller,
   loadCredentialTable,
   writeTokenFile,
+  readTokenFile,
   generateToken,
+  tokensDir,
 } from "./auth.ts";
+import { buildAssistantConfig } from "./assistant-config.ts";
+import {
+  probeAssistantConnection,
+  CONNECTION_TEST_DEFAULT_TIMEOUT_MS,
+  CONNECTION_TEST_MAX_TIMEOUT_MS,
+  CONNECTION_TEST_MIN_TIMEOUT_MS,
+} from "./assistant-connection.ts";
 import { loadHandoffCapsules } from "./handoff-files.ts";
 import { loadOwnerProposalsStrict } from "./proposal-files.ts";
 import { loadOwnerRelatedRecordsStrict } from "./related-record-files.ts";
@@ -544,6 +579,19 @@ interface DurableMutationRecord {
   deleted?: boolean;
 }
 
+/** Durable owner assistant-profile mutation outcome (restart-resolved). */
+interface AssistantMutationRecord {
+  mutationId: string;
+  requestHash: string;
+  operation: OwnerAssistantMutationOperation;
+  status: OwnerAssistantMutationStatusValue;
+  assistantId: string;
+  policyVersion?: number;
+  credentialRotated?: boolean;
+  expiresAt?: string;
+  appliedAt: string;
+}
+
 export interface DeleteMemoryResult {
   tombstoned: boolean;
   alreadyTombstoned: boolean;
@@ -663,6 +711,7 @@ export class Authority {
   private createIfMissing: boolean;
   private memoryMutationTail: Promise<void> = Promise.resolve();
   private memoryMutations = new Map<string, DurableMutationRecord>();
+  private assistantMutations = new Map<string, AssistantMutationRecord>();
   private failureHooks?: AuthorityFailureHooks;
   private preparedPortablePlans = new Map<string, IssuedPortablePlan>();
   private preparedPortablePlanBytes = 0;
@@ -1446,15 +1495,18 @@ export class Authority {
     return full;
   }
 
-  /** Shared compose path for search + preview (op label differs). */
-  private async composeAccess(
+  /**
+   * Shared compose view for search + preview (and the owner simulator).
+   * Pure computation only: it never writes receipts, so the owner simulator
+   * can run the exact assistant composition without any audit mutation.
+   */
+  private composeAccessParts(
     caller: Caller,
     req: SearchRequest | ContextPreviewRequest,
     op: "search" | "preview",
     nowIso: string,
     s: Snapshot,
-    startBig: bigint,
-  ): Promise<{
+  ): {
     effectiveAssistantId: string;
     passport: {
       markdown: string;
@@ -1465,8 +1517,19 @@ export class Authority {
       payloadHash: string;
       structure: unknown;
     };
-    receipt: ReturnType<typeof toSummary>;
-  }> {
+    context: {
+      declaredPurpose: string;
+      projectId?: string;
+      query?: string;
+    };
+    returnedMemoryIds: string[];
+    returnedVersions: number[];
+    redactedMemoryIds: string[];
+    omittedReasonCounts: Record<string, number>;
+    selected: MemoryRecordV1[];
+    allowedCandidateCount: number;
+    activeHandoffId?: string;
+  } {
     const effectiveProjectId =
       req.projectId ??
       (caller.role === "assistant"
@@ -1572,23 +1635,6 @@ export class Authority {
       .filter((i) => i.ref.startsWith("mem:"))
       .map((i) => parseVersion(i.ref));
 
-    const full = await this.logReceipt(
-      caller,
-      op,
-      {
-        declaredPurpose: req.purpose ?? "general",
-        projectId: effectiveProjectId,
-        query: req.query,
-      },
-      returnedMemoryIds,
-      returnedVersions,
-      redactedMemoryIds,
-      omittedReasonCounts,
-      passport.payloadHash,
-      passport.estimatedTokens,
-      startBig,
-    );
-
     return {
       effectiveAssistantId:
         caller.role === "owner" ? "owner" : caller.assistantId,
@@ -1605,31 +1651,35 @@ export class Authority {
         payloadHash: passport.payloadHash,
         structure: passport.structured,
       },
-      receipt: toSummary(full),
+      context: {
+        declaredPurpose: req.purpose ?? "general",
+        ...(effectiveProjectId === undefined
+          ? {}
+          : { projectId: effectiveProjectId }),
+        ...(req.query === undefined ? {} : { query: req.query }),
+      },
+      returnedMemoryIds,
+      returnedVersions,
+      redactedMemoryIds,
+      omittedReasonCounts,
+      selected: rankedForPassport.map((entry) => entry.memory),
+      allowedCandidateCount: ranked.length,
+      ...(activeHandoff === undefined
+        ? {}
+        : { activeHandoffId: activeHandoff.id }),
     };
   }
 
-  async search(caller: Caller, req: SearchRequest = {}): Promise<SearchResult> {
-    return this.withPortableRead(() => this.performSearch(caller, req));
-  }
-
-  private async composeFreshAccess(
+  /** Snapshot + stale-index retry around the pure compose view. */
+  private async composeFreshParts(
     caller: Caller,
     req: SearchRequest | ContextPreviewRequest,
     op: "search" | "preview",
-    start: bigint,
   ) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const snapshot = await this.snapshot();
       try {
-        return await this.composeAccess(
-          caller,
-          req,
-          op,
-          this.clock(),
-          snapshot,
-          start,
-        );
+        return this.composeAccessParts(caller, req, op, this.clock(), snapshot);
       } catch (error) {
         if (
           error instanceof AuthorityError &&
@@ -1651,12 +1701,55 @@ export class Authority {
     );
   }
 
+  /** Assistant/owner access = pure compose view plus one audited receipt. */
+  private async composeAccess(
+    caller: Caller,
+    req: SearchRequest | ContextPreviewRequest,
+    op: "search" | "preview",
+    startBig: bigint,
+  ): Promise<{
+    effectiveAssistantId: string;
+    passport: {
+      markdown: string;
+      items: Array<{ ref: string; section: string; text: string }>;
+      omittedMemoryIds: string[];
+      estimatedTokens: number;
+      budgetExceeded: boolean;
+      payloadHash: string;
+      structure: unknown;
+    };
+    receipt: ReturnType<typeof toSummary>;
+  }> {
+    const composed = await this.composeFreshParts(caller, req, op);
+    const full = await this.logReceipt(
+      caller,
+      op,
+      composed.context,
+      composed.returnedMemoryIds,
+      composed.returnedVersions,
+      composed.redactedMemoryIds,
+      composed.omittedReasonCounts,
+      composed.passport.payloadHash,
+      composed.passport.estimatedTokens,
+      startBig,
+    );
+    return {
+      effectiveAssistantId: composed.effectiveAssistantId,
+      passport: composed.passport,
+      receipt: toSummary(full),
+    };
+  }
+
+  async search(caller: Caller, req: SearchRequest = {}): Promise<SearchResult> {
+    return this.withPortableRead(() => this.performSearch(caller, req));
+  }
+
   private async performSearch(
     caller: Caller,
     req: SearchRequest,
   ): Promise<SearchResult> {
     const start = process.hrtime.bigint();
-    const shared = await this.composeFreshAccess(caller, req, "search", start);
+    const shared = await this.composeAccess(caller, req, "search", start);
     return { kind: "search", ...shared };
   }
 
@@ -1672,7 +1765,7 @@ export class Authority {
     req: ContextPreviewRequest,
   ): Promise<ContextPreviewResult> {
     const start = process.hrtime.bigint();
-    const shared = await this.composeFreshAccess(caller, req, "preview", start);
+    const shared = await this.composeAccess(caller, req, "preview", start);
     return { kind: "preview", ...shared };
   }
 
@@ -1888,6 +1981,23 @@ export class Authority {
     const start = process.hrtime.bigint();
     const s = await this.snapshot();
     const nowIso = this.clock();
+    // Disabled and expired assistants fail closed on every MCP capability,
+    // including proposal writes. The check is daemon-time only.
+    if (caller.role === "assistant") {
+      const policy = caller.policy;
+      const expiry =
+        policy.expiresAt === undefined
+          ? undefined
+          : Date.parse(policy.expiresAt);
+      const expired =
+        expiry !== undefined &&
+        (!Number.isFinite(expiry) || expiry <= Date.parse(nowIso));
+      if (policy.enabled !== true || expired)
+        throw new AuthorityError(
+          "not_authorized",
+          "propose requires an enabled assistant",
+        );
+    }
 
     const qTokens = new Set(tokenize(req.canonicalText ?? ""));
     const dupCands: string[] = [];
@@ -3193,6 +3303,8 @@ export class Authority {
     try {
       raw = fs.readFileSync(mutationsFile, "utf8");
     } catch {
+      // Vaults without memory mutations still load assistant mutations.
+      this.loadDurableAssistantMutations();
       return;
     }
     const lines = raw.split("\n");
@@ -3218,6 +3330,92 @@ export class Authority {
       } catch {
         // Skip malformed log entry
       }
+    }
+    this.loadDurableAssistantMutations();
+  }
+
+  private loadDurableAssistantMutations(): void {
+    this.assistantMutations.clear();
+    const log = jsonlLog<Record<string, unknown>>(
+      this.root,
+      "audit",
+      "assistant-mutations.jsonl",
+    );
+    let entries: Record<string, unknown>[];
+    try {
+      entries = fs
+        .readFileSync(log.path, "utf8")
+        .split("\n")
+        .filter((line) => line.trim().length > 0)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+    } catch {
+      return;
+    }
+    for (const parsed of entries) {
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        typeof parsed.mutationId === "string" &&
+        typeof parsed.requestHash === "string" &&
+        typeof parsed.operation === "string" &&
+        typeof parsed.status === "string" &&
+        typeof parsed.assistantId === "string" &&
+        typeof parsed.appliedAt === "string"
+      ) {
+        this.assistantMutations.set(
+          parsed.mutationId,
+          parsed as unknown as AssistantMutationRecord,
+        );
+      }
+    }
+  }
+
+  private assistantMutationOutcome(
+    record: AssistantMutationRecord,
+  ): OwnerAssistantProfileMutationResult {
+    return {
+      kind: "owner_assistant_mutation",
+      schema: "memori-owner-assistant-mutation/1",
+      vaultId: this.vaultId,
+      vaultRevision: this.vaultRevision,
+      mutationId: record.mutationId,
+      assistantId: record.assistantId,
+      operation: record.operation,
+      status: record.status,
+      ...(record.policyVersion === undefined
+        ? {}
+        : { policyVersion: record.policyVersion }),
+      replay: true,
+      appliedAt: record.appliedAt,
+      ...(record.credentialRotated === undefined
+        ? {}
+        : { credentialRotated: record.credentialRotated }),
+      ...(record.expiresAt === undefined
+        ? {}
+        : { expiresAt: record.expiresAt }),
+    };
+  }
+
+  private async recordAssistantMutation(
+    entry: AssistantMutationRecord,
+  ): Promise<void> {
+    if (this.assistantMutations.size >= 512) {
+      for (const [id, rec] of this.assistantMutations.entries()) {
+        if (rec.status !== "outcome_unknown" && rec.status !== "pending") {
+          this.assistantMutations.delete(id);
+          if (this.assistantMutations.size < 512) break;
+        }
+      }
+    }
+    this.assistantMutations.set(entry.mutationId, entry);
+    try {
+      await jsonlLog<Record<string, unknown>>(
+        this.root,
+        "audit",
+        "assistant-mutations.jsonl",
+      ).append(entry as unknown as Record<string, unknown>);
+    } catch {
+      // In-memory entry preserved if append fails
     }
   }
 
@@ -4813,6 +5011,804 @@ export class Authority {
   }
 
   /** Materialise the credential table for the HTTP layer. */
+
+  // ---- owner assistant profiles (P0-POLICY-UI-A) ---------------------------
+
+  private static assertAssistantRouteId(value: string): string {
+    if (
+      value.length === 0 ||
+      value.length > 64 ||
+      !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(value) ||
+      value.toLowerCase() === "owner" ||
+      /^(?:tmp|temp)/.test(value.toLowerCase()) ||
+      /(?:tmp|temp)$/.test(value.toLowerCase())
+    )
+      throw new AuthorityError("invalid_request", "assistant route is invalid");
+    return value;
+  }
+
+  private static credentialPresentFor(
+    root: string,
+    assistantId: string,
+  ): boolean {
+    try {
+      readTokenFile(path.join(tokensDir(root), assistantId));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private static profileExpiredAt(
+    policy: AssistantPolicyV1,
+    nowIso: string,
+  ): boolean {
+    if (policy.expiresAt === undefined) return false;
+    const expiry = Date.parse(policy.expiresAt);
+    return !Number.isFinite(expiry) || expiry <= Date.parse(nowIso);
+  }
+
+  private static profileSummary(
+    policy: AssistantPolicyV1,
+    nowIso: string,
+    credentialPresent: boolean,
+  ): OwnerAssistantProfileSummary {
+    return {
+      assistantId: policy.assistantId,
+      displayName: policy.displayName,
+      enabled: policy.enabled,
+      expired: Authority.profileExpiredAt(policy, nowIso),
+      policyId: policy.policyId,
+      policyVersion: policy.version,
+      sensitivityCeiling: policy.sensitivityCeiling,
+      allowedScopeCount: policy.allowedScopes.length,
+      allowedMemoryTypeCount: policy.allowedMemoryTypes.length,
+      allowedPurposeCount: policy.allowedPurposes.length,
+      hasDefaultProject: policy.defaultProjectId !== undefined,
+      tokenBudget: policy.tokenBudget,
+      maxItems: policy.maxItems,
+      requirePreview: policy.requirePreview,
+      ...(policy.expiresAt === undefined
+        ? {}
+        : { expiresAt: policy.expiresAt }),
+      credentialPresent,
+      configurationAvailable: credentialPresent,
+      contentIncluded: false,
+    };
+  }
+
+  /** Owner-only, bounded, deterministic, content-free profile list. */
+  async ownerAssistantProfiles(
+    caller: Caller,
+  ): Promise<OwnerAssistantProfileListResult> {
+    this.assertOwner(caller);
+    return this.withPortableRead(async () => {
+      const nowIso = this.clock();
+      const rows: OwnerAssistantProfileSummary[] = [];
+      const policies = [...this.readPolicies().values()].sort((a, b) =>
+        a.assistantId < b.assistantId ? -1 : 1,
+      );
+      const total = policies.length;
+      for (const policy of policies.slice(0, 512)) {
+        rows.push(
+          Authority.profileSummary(
+            policy,
+            nowIso,
+            Authority.credentialPresentFor(this.root, policy.assistantId),
+          ),
+        );
+      }
+      const result: OwnerAssistantProfileListResult = {
+        kind: "owner_assistant_profiles",
+        schema: "memori-owner-assistants/1",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        total,
+        truncated: total > rows.length,
+        contentIncluded: false,
+        profiles: rows,
+      };
+      try {
+        validateOwnerAssistantProfileListResult(result);
+      } catch {
+        throw new AuthorityError(
+          "internal",
+          "assistant profile list could not be verified",
+        );
+      }
+      return result;
+    });
+  }
+
+  /** Owner-only profile detail: full validated policy, no secret/path material. */
+  async ownerAssistantProfileDetail(
+    caller: Caller,
+    assistantId: string,
+  ): Promise<OwnerAssistantProfileDetailResult> {
+    this.assertOwner(caller);
+    Authority.assertAssistantRouteId(assistantId);
+    return this.withPortableRead(async () => {
+      const policy = this.readPolicies().get(assistantId);
+      // Malformed or missing policies fail closed as an unavailable profile.
+      if (policy === undefined)
+        throw new AuthorityError(
+          "not_found",
+          "assistant profile is unavailable",
+        );
+      const nowIso = this.clock();
+      const credentialPresent = Authority.credentialPresentFor(
+        this.root,
+        assistantId,
+      );
+      const result: OwnerAssistantProfileDetailResult = {
+        kind: "owner_assistant_profile_detail",
+        schema: "memori-owner-assistant-detail/1",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        assistantId,
+        policy,
+        expired: Authority.profileExpiredAt(policy, nowIso),
+        credentialPresent,
+        configurationAvailable: credentialPresent,
+        contentIncluded: true,
+      };
+      try {
+        validateOwnerAssistantProfileDetailResult(result);
+      } catch {
+        throw new AuthorityError(
+          "internal",
+          "assistant profile detail could not be verified",
+        );
+      }
+      return result;
+    });
+  }
+
+  /**
+   * Conservative owner-browser profile creation. Omitted permissions are
+   * deny-all by construction; the result never carries credential material.
+   */
+  async ownerCreateAssistantProfile(
+    caller: Caller,
+    req: OwnerAssistantProfileCreateRequest,
+  ): Promise<OwnerAssistantProfileMutationResult> {
+    this.assertOwner(caller);
+    this.assertPortableAvailable();
+    Authority.assertAssistantRouteId(req.assistantId);
+    try {
+      validateOwnerAssistantProfileCreateRequest(req);
+    } catch {
+      throw new AuthorityError(
+        "invalid_request",
+        "assistant profile create request is invalid",
+      );
+    }
+    if (
+      req.allowedScopes !== undefined &&
+      req.allowedScopes.length > 0 &&
+      req.allowedProjectIds !== undefined &&
+      req.allowedProjectIds.length > 0
+    )
+      throw new AuthorityError(
+        "invalid_request",
+        "assistant profile create request is invalid",
+      );
+    const requestHash = sha256(canonicalStringify(req));
+    const prior = this.assistantMutations.get(req.mutationId);
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash)
+        return this.assistantMutationOutcome(prior);
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+    return this.serializeMemoryMutation(() =>
+      this.performOwnerCreateAssistantProfile(req, requestHash),
+    );
+  }
+
+  private async performOwnerCreateAssistantProfile(
+    req: OwnerAssistantProfileCreateRequest,
+    requestHash: string,
+  ): Promise<OwnerAssistantProfileMutationResult> {
+    const prior = this.assistantMutations.get(req.mutationId);
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash)
+        return this.assistantMutationOutcome(prior);
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+    const policies = this.readPolicies();
+    if (policies.has(req.assistantId))
+      throw new AuthorityError("conflict", "assistant already exists");
+
+    const nowIso = this.clock();
+    // Conservative deny-all defaults: the owner browser must deliberately
+    // select every permission. These never inherit the broad CLI defaults.
+    const allowedScopes: AssistPolicyScope[] = [
+      ...(req.allowedScopes ?? []),
+      ...(req.allowedProjectIds ?? []).map((id): AssistPolicyScope => ({
+        kind: "project",
+        id,
+      })),
+    ];
+    const policy: AssistantPolicyV1 = {
+      schemaVersion: 1,
+      policyId: `pol_${req.assistantId}`,
+      version: 1,
+      assistantId: req.assistantId,
+      displayName: req.displayName,
+      enabled: req.enabled ?? false,
+      defaultDecision: "deny",
+      allowedScopes,
+      deniedScopes: [],
+      allowedMemoryTypes: req.allowedMemoryTypes ?? [],
+      deniedMemoryTypes: [],
+      sensitivityCeiling: req.sensitivityCeiling ?? "normal",
+      allowedPurposes: req.allowedPurposes ?? [],
+      deniedPurposes: [],
+      maxItems: req.maxItems ?? 8,
+      tokenBudget: req.tokenBudget ?? 800,
+      requirePreview: req.requirePreview ?? true,
+      writeMode: "propose-only",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (req.defaultProjectId !== undefined)
+      policy.defaultProjectId = req.defaultProjectId;
+    if (req.expiresAt !== undefined) policy.expiresAt = req.expiresAt;
+    try {
+      validateAssistantPolicy(policy);
+    } catch {
+      throw new AuthorityError("invalid_request", "policy is invalid");
+    }
+    const persisted = JSON.stringify(policy, null, 2);
+    if (Buffer.byteLength(persisted, "utf8") > MAX_ASSISTANT_POLICY_BYTES)
+      throw new AuthorityError("invalid_request", "policy is invalid");
+
+    await atomicWrite(
+      path.join(
+        vaultPaths(this.root).assistants,
+        `${req.assistantId}.policy.json`,
+      ),
+      persisted,
+    );
+    // Exact 0600 atomic credential publication; the raw secret never leaves
+    // this boundary and is never returned, logged, or persisted elsewhere.
+    writeTokenFile(this.root, req.assistantId, generateToken());
+
+    this.manifest = readVault(this.root) ?? this.manifest;
+    this.manifest.indexRevision += 1;
+    this.manifest.updatedAt = nowIso;
+    await this.persistManifest();
+    await eventLog(this.root).append({
+      event: "owner_assistant_mutation",
+      mutationId: req.mutationId,
+      operation: "create",
+      assistantId: req.assistantId,
+      at: nowIso,
+    });
+
+    const record: AssistantMutationRecord = {
+      mutationId: req.mutationId,
+      requestHash,
+      operation: "create",
+      status: "committed",
+      assistantId: req.assistantId,
+      policyVersion: 1,
+      appliedAt: nowIso,
+    };
+    await this.recordAssistantMutation(record);
+
+    return {
+      kind: "owner_assistant_mutation",
+      schema: "memori-owner-assistant-mutation/1",
+      vaultId: this.vaultId,
+      vaultRevision: this.vaultRevision,
+      mutationId: req.mutationId,
+      assistantId: req.assistantId,
+      operation: "create",
+      status: "committed",
+      policyVersion: 1,
+      replay: false,
+      appliedAt: nowIso,
+    };
+  }
+
+  /**
+   * Versioned owner profile mutation. Reloads the current policy inside the
+   * serialized boundary, enforces expectedPolicyVersion, and applies the
+   * effect so the very next assistant request observes it.
+   */
+  async ownerMutateAssistantProfile(
+    caller: Caller,
+    assistantId: string,
+    req: OwnerAssistantProfileMutationRequest,
+  ): Promise<OwnerAssistantProfileMutationResult> {
+    this.assertOwner(caller);
+    this.assertPortableAvailable();
+    Authority.assertAssistantRouteId(assistantId);
+    try {
+      validateOwnerAssistantProfileMutationRequest(req);
+    } catch {
+      throw new AuthorityError(
+        "invalid_request",
+        "assistant profile mutation request is invalid",
+      );
+    }
+    const requestHash = sha256(canonicalStringify({ assistantId, ...req }));
+    const prior = this.assistantMutations.get(req.mutationId);
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash)
+        return this.assistantMutationOutcome(prior);
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+    return this.serializeMemoryMutation(() =>
+      this.performOwnerMutateAssistantProfile(assistantId, req, requestHash),
+    );
+  }
+
+  private async performOwnerMutateAssistantProfile(
+    assistantId: string,
+    req: OwnerAssistantProfileMutationRequest,
+    requestHash: string,
+  ): Promise<OwnerAssistantProfileMutationResult> {
+    const prior = this.assistantMutations.get(req.mutationId);
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash)
+        return this.assistantMutationOutcome(prior);
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+    const policy = this.readPolicies().get(assistantId);
+    if (policy === undefined)
+      throw new AuthorityError("not_found", "assistant profile is unavailable");
+    if (policy.version !== req.expectedPolicyVersion)
+      throw new AuthorityError(
+        "conflict",
+        "expected policy version does not match current policy",
+      );
+
+    const nowIso = this.clock();
+    const operation = req.operation;
+    let next: AssistantPolicyV1 | undefined;
+    let credentialRotated: boolean | undefined;
+    let effectiveExpiry: string | undefined;
+
+    if (operation === "rotate_credential") {
+      // Rotation replaces only the credential file contents at the same
+      // managed path; the policy file and its version stay untouched.
+      writeTokenFile(this.root, assistantId, generateToken());
+      credentialRotated = true;
+    } else {
+      next = structuredClone(policy);
+      if (operation === "enable") {
+        next.enabled = true;
+      } else if (operation === "disable") {
+        next.enabled = false;
+      } else if (operation === "set_expiry") {
+        if (req.expiresAt === null) delete next.expiresAt;
+        else next.expiresAt = req.expiresAt;
+        if (next.expiresAt !== undefined) effectiveExpiry = next.expiresAt;
+      } else if (operation === "update") {
+        const patch = req.patch;
+        if (
+          patch.allowedScopes !== undefined &&
+          patch.allowedProjectIds !== undefined
+        )
+          throw new AuthorityError("invalid_request", "policy is invalid");
+        if (patch.displayName !== undefined)
+          next.displayName = patch.displayName;
+        if (patch.enabled !== undefined) next.enabled = patch.enabled;
+        if (patch.sensitivityCeiling !== undefined)
+          next.sensitivityCeiling = patch.sensitivityCeiling;
+        if (patch.allowedMemoryTypes !== undefined)
+          next.allowedMemoryTypes = [...patch.allowedMemoryTypes];
+        if (patch.allowedPurposes !== undefined)
+          next.allowedPurposes = [...patch.allowedPurposes];
+        if (patch.tokenBudget !== undefined)
+          next.tokenBudget = patch.tokenBudget;
+        if (patch.maxItems !== undefined) next.maxItems = patch.maxItems;
+        if (patch.requirePreview !== undefined)
+          next.requirePreview = patch.requirePreview;
+        if (patch.defaultProjectId !== undefined) {
+          if (patch.defaultProjectId === null) delete next.defaultProjectId;
+          else next.defaultProjectId = patch.defaultProjectId;
+        }
+        if (patch.expiresAt !== undefined) {
+          if (patch.expiresAt === null) delete next.expiresAt;
+          else next.expiresAt = patch.expiresAt;
+          if (next.expiresAt !== undefined) effectiveExpiry = next.expiresAt;
+        }
+        if (patch.allowedScopes !== undefined) {
+          next.allowedScopes = patch.allowedScopes.map((scope) => ({
+            ...scope,
+          }));
+        } else if (patch.allowedProjectIds !== undefined) {
+          // Replace only the project-scope allow entries; other kinds persist.
+          const preserved = next.allowedScopes.filter(
+            (scope) => scope.kind !== "project",
+          );
+          next.allowedScopes = [
+            ...preserved,
+            ...patch.allowedProjectIds.map((id): AssistPolicyScope => ({
+              kind: "project",
+              id,
+            })),
+          ];
+        }
+      }
+      // Every non-rotation mutation is a versioned policy change.
+      next.version = policy.version + 1;
+      next.updatedAt = nowIso;
+      try {
+        validateAssistantPolicy(next);
+      } catch {
+        throw new AuthorityError("invalid_request", "policy is invalid");
+      }
+      const persisted = JSON.stringify(next, null, 2);
+      if (Buffer.byteLength(persisted, "utf8") > MAX_ASSISTANT_POLICY_BYTES)
+        throw new AuthorityError("invalid_request", "policy is invalid");
+      await atomicWrite(
+        path.join(
+          vaultPaths(this.root).assistants,
+          `${assistantId}.policy.json`,
+        ),
+        persisted,
+      );
+    }
+
+    await eventLog(this.root).append({
+      event: "owner_assistant_mutation",
+      mutationId: req.mutationId,
+      operation,
+      assistantId,
+      at: nowIso,
+    });
+
+    const policyVersion = next === undefined ? policy.version : next.version;
+    const record: AssistantMutationRecord = {
+      mutationId: req.mutationId,
+      requestHash,
+      operation,
+      status: "committed",
+      assistantId,
+      policyVersion,
+      appliedAt: nowIso,
+      ...(credentialRotated === undefined ? {} : { credentialRotated }),
+      ...(effectiveExpiry === undefined ? {} : { expiresAt: effectiveExpiry }),
+    };
+    await this.recordAssistantMutation(record);
+
+    return {
+      kind: "owner_assistant_mutation",
+      schema: "memori-owner-assistant-mutation/1",
+      vaultId: this.vaultId,
+      vaultRevision: this.vaultRevision,
+      mutationId: req.mutationId,
+      assistantId,
+      operation,
+      status: "committed",
+      policyVersion,
+      replay: false,
+      appliedAt: nowIso,
+      ...(credentialRotated === undefined ? {} : { credentialRotated }),
+      ...(effectiveExpiry === undefined ? {} : { expiresAt: effectiveExpiry }),
+    };
+  }
+
+  /** Durable, restart-safe owner mutation status. Owner-only. */
+  async ownerAssistantMutationStatus(
+    caller: Caller,
+    mutationId: string,
+  ): Promise<OwnerAssistantProfileMutationStatusResult> {
+    this.assertOwner(caller);
+    if (!isSafeMemoryId(mutationId))
+      throw new AuthorityError(
+        "invalid_request",
+        "mutation identifier is invalid",
+      );
+    const record = this.assistantMutations.get(mutationId);
+    if (record === undefined)
+      throw new AuthorityError("not_found", "mutation status is unavailable");
+    const result: OwnerAssistantProfileMutationStatusResult = {
+      kind: "owner_assistant_mutation_status",
+      schema: "memori-owner-assistant-mutation-status/1",
+      vaultId: this.vaultId,
+      vaultRevision: this.vaultRevision,
+      mutationId: record.mutationId,
+      assistantId: record.assistantId,
+      operation: record.operation,
+      status: record.status,
+      ...(record.policyVersion === undefined
+        ? {}
+        : { policyVersion: record.policyVersion }),
+      ...(record.appliedAt === undefined
+        ? {}
+        : { appliedAt: record.appliedAt }),
+      ...(record.credentialRotated === undefined
+        ? {}
+        : { credentialRotated: record.credentialRotated }),
+      ...(record.expiresAt === undefined
+        ? {}
+        : { expiresAt: record.expiresAt }),
+    };
+    try {
+      validateOwnerAssistantProfileMutationStatusResult(result);
+    } catch {
+      throw new AuthorityError(
+        "internal",
+        "mutation status could not be verified",
+      );
+    }
+    return result;
+  }
+
+  /**
+   * Explicit owner disclosure of generated connection configuration for the
+   * verified generic and Qwen formats. The managed credential-file path is
+   * disclosed here only; no credential material is ever included.
+   */
+  async ownerAssistantConfig(
+    caller: Caller,
+    assistantId: string,
+    daemonUrl: string,
+  ): Promise<OwnerAssistantConfigResult> {
+    this.assertOwner(caller);
+    Authority.assertAssistantRouteId(assistantId);
+    return this.withPortableRead(async () => {
+      const policy = this.readPolicies().get(assistantId);
+      if (policy === undefined)
+        throw new AuthorityError(
+          "not_found",
+          "assistant profile is unavailable",
+        );
+      const config = buildAssistantConfig({
+        assistantId,
+        tokenPath: path.join(tokensDir(this.root), assistantId),
+        daemonUrl,
+      });
+      try {
+        validateOwnerAssistantConfigResult(config);
+      } catch {
+        throw new AuthorityError(
+          "invalid_request",
+          "configuration is unavailable",
+        );
+      }
+      return config;
+    });
+  }
+
+  /**
+   * Real official-MCP connection test: profile prechecks first, then a real
+   * child process driven by the official SDK client. Read-only.
+   */
+  async ownerTestAssistantConnection(
+    caller: Caller,
+    assistantId: string,
+    options: { daemonUrl: string; timeoutMs?: number } = {
+      daemonUrl: "http://127.0.0.1:8787",
+    },
+  ): Promise<OwnerAssistantConnectionTestResult> {
+    this.assertOwner(caller);
+    Authority.assertAssistantRouteId(assistantId);
+    const timeoutMs =
+      options.timeoutMs === undefined
+        ? CONNECTION_TEST_DEFAULT_TIMEOUT_MS
+        : Math.min(
+            Math.max(options.timeoutMs, CONNECTION_TEST_MIN_TIMEOUT_MS),
+            CONNECTION_TEST_MAX_TIMEOUT_MS,
+          );
+    // Profile, expiry, and credential prechecks run under the portable read
+    // barrier; the child process runs outside it.
+    const precheck = await this.withPortableRead(async () => {
+      const policies = this.readPolicies();
+      const policy = policies.get(assistantId);
+      if (policy === undefined) return undefined;
+      let token: string | undefined;
+      try {
+        token = readTokenFile(path.join(tokensDir(this.root), assistantId));
+      } catch {
+        token = undefined;
+      }
+      const credentialAccepted =
+        token !== undefined &&
+        (() => {
+          const resolved = loadCredentialTable(this.root, policies).resolve(
+            token,
+          );
+          return (
+            resolved !== null &&
+            resolved.role === "assistant" &&
+            resolved.assistantId === assistantId
+          );
+        })();
+      return {
+        policy,
+        expired: Authority.profileExpiredAt(policy, this.clock()),
+        credentialReadable: token !== undefined,
+        credentialAccepted,
+      };
+    });
+    if (precheck === undefined)
+      throw new AuthorityError("not_found", "assistant profile is unavailable");
+    if (!precheck.policy.enabled) {
+      return {
+        kind: "owner_assistant_connection_test",
+        schema: "memori-owner-assistant-connection-test/1",
+        assistantId,
+        classification: "disabled",
+        checks: {
+          daemonReachable: true,
+          profilePresent: true,
+          profileEnabled: false,
+          profileUnexpired: true,
+          credentialReadable: precheck.credentialReadable,
+          credentialAccepted: precheck.credentialAccepted,
+          identityMatched: precheck.credentialAccepted,
+          mcpStarted: false,
+          initializeOk: false,
+          toolSurfaceOk: false,
+          cleanShutdown: true,
+        },
+        durationMs: 0,
+      };
+    }
+    if (precheck.expired) {
+      return {
+        kind: "owner_assistant_connection_test",
+        schema: "memori-owner-assistant-connection-test/1",
+        assistantId,
+        classification: "expired",
+        checks: {
+          daemonReachable: true,
+          profilePresent: true,
+          profileEnabled: true,
+          profileUnexpired: false,
+          credentialReadable: precheck.credentialReadable,
+          credentialAccepted: precheck.credentialAccepted,
+          identityMatched: precheck.credentialAccepted,
+          mcpStarted: false,
+          initializeOk: false,
+          toolSurfaceOk: false,
+          cleanShutdown: true,
+        },
+        durationMs: 0,
+      };
+    }
+    const result = await probeAssistantConnection({
+      assistantId,
+      tokenPath: path.join(tokensDir(this.root), assistantId),
+      daemonUrl: options.daemonUrl,
+      profilePresent: true,
+      profileEnabled: true,
+      profileUnexpired: true,
+      credentialReadable: precheck.credentialReadable,
+      credentialAccepted: precheck.credentialAccepted,
+      identityMatched: precheck.credentialAccepted,
+      timeoutMs,
+    });
+    try {
+      validateOwnerAssistantConnectionTestResult(result);
+    } catch {
+      throw new AuthorityError(
+        "internal",
+        "connection test result could not be verified",
+      );
+    }
+    return result;
+  }
+
+  /**
+   * Owner-only knowledge simulation. Runs the exact assistant composition
+   * (policy firewall, retrieval, passport composition) without writing any
+   * receipt, proposal, memory, or audit record.
+   */
+  async ownerSimulateAssistantKnowledge(
+    caller: Caller,
+    assistantId: string,
+    req: OwnerAssistantKnowledgeSimulationRequest,
+  ): Promise<OwnerAssistantKnowledgeSimulationResult> {
+    this.assertOwner(caller);
+    Authority.assertAssistantRouteId(assistantId);
+    try {
+      validateOwnerAssistantKnowledgeSimulationRequest(req);
+    } catch {
+      throw new AuthorityError(
+        "invalid_request",
+        "knowledge simulation request is invalid",
+      );
+    }
+    return this.withPortableRead(async () => {
+      const policy = this.readPolicies().get(assistantId);
+      if (policy === undefined)
+        throw new AuthorityError(
+          "not_found",
+          "assistant profile is unavailable",
+        );
+      const synthetic: Caller = {
+        role: "assistant",
+        assistantId,
+        policy,
+      };
+      const previewRequest: ContextPreviewRequest = {
+        ...(req.purpose === undefined ? {} : { purpose: req.purpose }),
+        ...(req.query === undefined ? {} : { query: req.query }),
+        ...(req.projectId === undefined ? {} : { projectId: req.projectId }),
+        ...(req.tokenBudget === undefined
+          ? {}
+          : { tokenBudget: req.tokenBudget }),
+        ...(req.includeActiveHandoff === undefined
+          ? {}
+          : { includeActiveHandoff: req.includeActiveHandoff }),
+      };
+      const composed = await this.composeFreshParts(
+        synthetic,
+        previewRequest,
+        "preview",
+      );
+      const selected: OwnerAssistantKnowledgeSimulationItem[] =
+        composed.selected.map((record) => ({
+          memoryId: record.id,
+          version: record.version,
+          title: record.title,
+          type: record.type,
+          sensitivity: record.sensitivity,
+        }));
+      const effectiveTokenBudget =
+        req.tokenBudget === undefined
+          ? policy.tokenBudget
+          : Math.min(req.tokenBudget, policy.tokenBudget);
+      const result: OwnerAssistantKnowledgeSimulationResult = {
+        kind: "owner_assistant_knowledge_simulation",
+        schema: "memori-owner-assistant-knowledge-simulation/1",
+        assistantId,
+        policyId: policy.policyId,
+        policyVersion: policy.version,
+        ...(req.query === undefined ? {} : { effectiveQuery: req.query }),
+        ...(composed.context.declaredPurpose === "general" &&
+        req.purpose === undefined
+          ? {}
+          : { effectivePurpose: composed.context.declaredPurpose }),
+        ...(composed.context.projectId === undefined
+          ? {}
+          : { effectiveProjectId: composed.context.projectId }),
+        selected,
+        selectedCount: selected.length,
+        estimatedTokens: composed.passport.estimatedTokens,
+        effectiveTokenBudget,
+        maxItems: policy.maxItems,
+        truncated:
+          composed.passport.budgetExceeded ||
+          selected.length < composed.allowedCandidateCount,
+        omittedReasonCounts: composed.omittedReasonCounts,
+        payloadHash: composed.passport.payloadHash,
+        ...(composed.activeHandoffId === undefined
+          ? {}
+          : { activeHandoffId: composed.activeHandoffId }),
+        contentIncluded: false,
+      };
+      try {
+        validateOwnerAssistantKnowledgeSimulationResult(result);
+      } catch {
+        throw new AuthorityError(
+          "internal",
+          "knowledge simulation could not be verified",
+        );
+      }
+      return result;
+    });
+  }
+
   async loadCredentials(): Promise<ReturnType<typeof loadCredentialTable>> {
     return loadCredentialTable(this.root, this.readPolicies());
   }

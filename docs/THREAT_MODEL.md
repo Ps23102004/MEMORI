@@ -110,6 +110,23 @@
     hostile-text inertness, held-response suppression, explicit Lock and real 401
     purges, safe focus restoration, responsive layout, and zero axe violations at
     five viewports.
+16. **Assistant policy tampering and privilege escalation** — P0-POLICY-UI-A
+    makes every assistant-profile surface owner-only (assistant tokens receive
+    403 `owner_required` before existence or body parsing) with strict 4-KiB
+    body validation rejecting caller/role fields, raw tokens, unsafe IDs, and
+    client-supplied timestamps. Versioned mutations require `mutationId` +
+    `expectedPolicyVersion`, are serialized at the authority boundary, return
+    recorded outcomes for identical replays, refuse conflicts, report
+    `outcome_unknown` on ambiguous dispatch, and recover durable status after
+    restart through `audit/assistant-mutations.jsonl`. Credential rotation
+    replaces only the token file; disabled or expired assistants fail closed
+    across search, preview, propose, and handoff read. The config route is the
+    only surface returning the token-file path and never returns token
+    content; connection tests spawn a real official-SDK child whose probe
+    timeout is clamped inside the request deadline, kill the child on timeout,
+    and return content-free classifications without child stdout/stderr echo;
+    the knowledge simulator is owner-only, mirrors preview parity by
+    `payloadHash`, and writes no access receipts.
 
 ## Residual risk and honest limitations
 
@@ -200,6 +217,14 @@
   stale-result guards to prevent post-lock repopulation. Locking, credential rejection,
   or session close synchronously purges all in-memory arrays and DOM elements, restoring
   the locked state.
+- The Assistant Profile policy backend has no visual UI yet (P0-POLICY-UI-B is
+  unimplemented); administration happens through the API clients and CLI. The
+  CLI `assistant setup` intentionally applies explicit broad defaults, while a
+  future owner-browser create flow will default conservative deny-all.
+  Assistant-mutation journals, like other audit journals, have fixed bounds and
+  do not rotate. The connection probe runs a short-lived official-SDK child
+  process with a bounded lifetime and content-free results; it does not claim
+  to contain a hostile child beyond killing it at timeout.
 - Plain HTTP cannot authenticate the listener: a hostile local process may spoof
   a port or receive a bearer. Same-origin XSS, extensions, and DevTools can see
   or use the in-memory bearer. Close aborts in-flight work and drops the

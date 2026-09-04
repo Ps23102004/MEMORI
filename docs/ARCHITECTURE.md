@@ -270,10 +270,74 @@ on top of the canonical owner memory read foundation established in P0-CRUD-F1A:
   strict text DOM APIs (`textContent` only), request epoch stale guards, and synchronous
   purge upon session lock or credential rejection.
 
+## Owner assistant profile policy boundary
+
+P0-POLICY-UI-A completes the owner-only Assistant Profile policy backend and
+every non-visual client for it:
+
+- **Strict Wire Contracts & Validation**: Wire types in `@memori/schema` define
+  `OwnerAssistantProfileSummary`, `OwnerAssistantProfileDetail`,
+  `OwnerAssistantProfileCreateRequest`, `OwnerAssistantProfileMutationRequest`
+  (`update`, `enable`, `disable`, `set_expiry`, `rotate_credential`),
+  `OwnerAssistantProfileMutationResult`, `OwnerAssistantMutationStatusResult`,
+  `OwnerAssistantConfigResult`, `OwnerAssistantConnectionTestResult`, and the
+  `OwnerAssistantKnowledgeSimulation*` family under bounded
+  `MAX_OWNER_ASSISTANT_*` caps. Fail-closed validators reject unknown keys,
+  undefined optionals, unsafe IDs, traversal, caller/role fields, raw tokens,
+  and client-supplied `nowIso` values.
+- **Versioned Policy Mutations**: Every mutation carries a `mutationId` and
+  `expectedPolicyVersion`; dispatch is serialized at the authority boundary,
+  identical replays return the recorded outcome, definitive version conflicts
+  refuse with 409, ambiguous dispatch reports `outcome_unknown`, and outcomes
+  persist to append-only `audit/assistant-mutations.jsonl` reloaded at
+  authority startup (the loader handles a fresh vault with no memory-mutation
+  journal). Credential rotation replaces only the token file and never bumps
+  the policy version. Disabled or expired assistants fail closed for propose
+  and every other MCP operation.
+- **HTTP Route Family**: Eight exact owner-authenticated routes —
+  `GET /v1/owner/assistants`, `POST /v1/owner/assistants/create`,
+  `POST /v1/owner/assistants/:id/mutation` (via `outcomeSensitiveDispatch`,
+  504 `outcome_unknown` on deadline), `GET /v1/owner/assistants/:id`,
+  `GET /v1/owner/assistant-mutations/:mutationId`,
+  `GET /v1/owner/assistants/:id/config`,
+  `POST /v1/owner/assistants/:id/connection-test`, and
+  `POST /v1/owner/assistants/:id/simulate`. Assistant credentials receive 403
+  `owner_required`; POST bodies are capped at 4 KiB. The config route is the
+  only surface returning the token-file path, and it never returns token
+  content.
+- **Configuration Generation**: `assistant-config.ts` produces the generic and
+  Qwen stdio descriptors (`mcpServers.memori` with command, arguments,
+  assistant ID, loopback daemon URL, and token-file path) over a normalized
+  exact-loopback daemon URL. Owner-browser creation defaults to a conservative
+  deny-all policy; the CLI keeps its own explicit broad defaults.
+- **Connection Probe**: `assistant-connection.ts` spawns a real
+  official-MCP-SDK `StdioClientTransport` child, verifies exactly the four
+  tools, and returns one of nine content-free classifications (`success`,
+  `daemon_unreachable`, `credential_invalid`, `identity_mismatch`, `disabled`,
+  `expired`, `mcp_start_failed`, `protocol_failed`, `timeout`). The route
+  clamps the probe timeout inside the remaining HTTP request deadline and a
+  timeout kills the child.
+- **Knowledge Simulator**: The owner-only simulator runs the same canonical
+  selection path as the assistant preview and returns `payloadHash` parity
+  evidence with the `returnedMemoryIds` a policy-authorized assistant would
+  receive; it writes no access receipts and exposes no denied identifiers.
+- **Client Transports**: `LoopbackDaemonClient` and `BrowserOwnerSession` each
+  expose the eight-method family with strict response revalidation,
+  per-endpoint byte caps (512-KiB list/simulation, 256-KiB detail, 64-KiB
+  mutation/status/config/connection-test), identity cross-checks, CSRF
+  lifecycle in the browser transport, and no blind retries.
+- **Build Boundary**: `scripts/build.mjs` keeps `@modelcontextprotocol/sdk`
+  external to the daemon bundle entries so the built server can spawn real
+  official-SDK MCP children; the built-artifact smoke proves the daemon, CLI,
+  and MCP lifecycle.
+
 ## Deliberate residual boundaries
 
 - The complete-record hash intentionally rejects records written under the older
   partial hash contract; no automatic legacy migration exists yet.
+- The Assistant Profile policy backend, clients, and CLI exist (P0-POLICY-UI-A);
+  the visual Assistant Profiles/Policy Editor UI (P0-POLICY-UI-B) remains unbuilt,
+  so profile administration currently happens through the API clients and CLI only.
 - Complete deletion propagation through cache/vector surfaces, a web backup
   and restore workflow, `.mem` archive conformance, remaining owner product screens
   (Assistant Policy UI, Context Passport UI, Activity UI, Handoff authoring UI, Recovery UI),

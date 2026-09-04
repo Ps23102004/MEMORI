@@ -44,3 +44,17 @@ export {
   type CredentialTable,
 } from "./auth.ts";
 export { runDaemon, readDaemonEnv, type DaemonEnv } from "./server.ts";
+export {
+  probeAssistantConnection,
+  EXPECTED_ASSISTANT_TOOL_NAMES,
+  CONNECTION_TEST_MIN_TIMEOUT_MS,
+  CONNECTION_TEST_MAX_TIMEOUT_MS,
+  CONNECTION_TEST_DEFAULT_TIMEOUT_MS,
+  type AssistantConnectionProbeInput,
+} from "./assistant-connection.ts";
+export {
+  buildAssistantConfig,
+  normalizeLoopbackDaemonUrl,
+  mcpEntryArgs,
+  type AssistantConfigInput,
+} from "./assistant-config.ts";

@@ -120,6 +120,29 @@ Detail/History UI, Quick Capture, and browser controls for the owner mutation ba
   - Full memory purge on authority loss: lock, authentication rejection, and session close synchronously
     clear in-memory state and DOM.
 
+`P0-POLICY-UI-A` then shipped the owner-only Assistant Profile policy backend
+and every client that consumes it, with no visual Assistant Profiles or Policy
+Editor UI: canonical wire DTOs and fail-closed validators in `@memori/schema`;
+daemon Authority services for owner profile list/detail/create, the four
+versioned policy mutations (update, enable/disable, set_expiry,
+rotate_credential) with `mutationId` + `expectedPolicyVersion` optimistic
+concurrency and a restart-survivable `audit/assistant-mutations.jsonl` outcome
+registry; token-only credential rotation without a policy-version bump;
+fail-closed proposing for disabled or expired assistants across all four MCP
+operations; eight exact owner HTTP routes where the config route is the only
+surface returning the token-file path; a real official-MCP-SDK child
+connection probe with a classified content-free result whose timeout is
+clamped inside the HTTP request deadline; an owner-only knowledge simulator
+with preview parity and no audit receipts; strict Node and browser
+owner-session client methods with bounded response caps; and a rewritten
+`assistant setup` CLI command that emits the canonical daemon configuration
+with explicit broad defaults. Verification: typecheck 0 errors, unit 233/233,
+integration 277/277, security 327/327, full 490/490, a11y 26/26,
+deterministic double build, and the full `pnpm verify` chain including the
+five-viewport Playwright/axe gate and the built-artifact E2E. The visual
+Assistant Profiles/Policy Editor UI is deliberately **NOT IMPLEMENTED** and is
+the exact next action (`P0-POLICY-UI-B`).
+
 ## Current revision and working tree
 
 - Branch: `main`
@@ -141,12 +164,14 @@ Detail/History UI, Quick Capture, and browser controls for the owner mutation ba
 - P0-WEB-F3 decision-lifecycle checkpoint: `43a1874`
 - P0-CRUD-F1A owner memory read checkpoint: `43a1874`
 - P0-CRUD-F1B owner memory mutations and history checkpoint: `43a1874`
-- P0-CRUD-F1C owner memory library, quick capture, and owner CRUD UI checkpoint: this commit
+- P0-CRUD-F1C owner memory library, quick capture, and owner CRUD UI checkpoint: `43a1874`
+- P0-POLICY-UI-A owner assistant profile backend checkpoint: this commit
 - This document now records the independently verified P0-RETRIEVAL state, the
   clean-worktree verification of `6480f6a`, the correction checkpoint's gates,
   the P0-CRUD-F1A owner memory read slice, the P0-CRUD-F1B versioned owner memory
   mutations and history slice, and the completed P0-CRUD-F1C owner Memory Library,
-  Quick Capture, and owner CRUD UI vertical slice; earlier sections retain their
+  Quick Capture, and owner CRUD UI vertical slice, and the P0-POLICY-UI-A owner
+  assistant profile backend and client slice; earlier sections retain their
   historical review evidence.
   Generated `dist` artifacts and the `quarantine/` directory remain ignored.
 
@@ -199,6 +224,105 @@ Detail/History UI, Quick Capture, and browser controls for the owner mutation ba
     token fetching, no blind retries, session-lifetime gating, and response parsing.
 - Verification: 431/431 tests passing, 25/25 a11y tests passing, 0 typecheck errors,
   0 lint errors, 158 formatted files, deterministic builds.
+
+## P0-POLICY-UI-A owner assistant profile backend (current)
+
+### Scope shipped
+
+- Canonical wire DTOs and strict validators in `@memori/schema`:
+  `OwnerAssistantProfileSummary`, `OwnerAssistantProfileDetail`,
+  `OwnerAssistantProfileCreateRequest`, `OwnerAssistantProfileMutationRequest`
+  (`update`, `enable`, `disable`, `set_expiry`, `rotate_credential`),
+  `OwnerAssistantProfileMutationResult`, `OwnerAssistantMutationStatusResult`,
+  `OwnerAssistantConfigResult`, `OwnerAssistantConnectionTestResult`, and
+  `OwnerAssistantKnowledgeSimulationRequest`/`Item`/`Result` under bounded
+  `MAX_OWNER_ASSISTANT_*` caps. Validators reject unknown keys, undefined
+  optionals, unsafe IDs, caller/role fields, raw tokens, and client-supplied
+  `nowIso` values.
+- Authority engine services in `apps/daemon/src`:
+  - `assistant-config.ts`: deterministic generic and Qwen stdio descriptor
+    generation, loopback daemon URL normalization, MCP entry arguments, and a
+    validated private token-file path.
+  - `assistant-connection.ts`: a real official-MCP-SDK `StdioClientTransport`
+    child probe that verifies exactly the four tools and returns one of the
+    nine classified content-free outcomes (`success`, `daemon_unreachable`,
+    `credential_invalid`, `identity_mismatch`, `disabled`, `expired`,
+    `mcp_start_failed`, `protocol_failed`, `timeout`); the probe timeout is
+    clamped to fit inside the HTTP request deadline and a timeout kills the
+    child process.
+  - `authority.ts`: owner profile list/detail/create; the versioned mutation
+    family with `mutationId` + `expectedPolicyVersion` optimistic concurrency,
+    identical-replay idempotency, definitive conflict refusal, and
+    `outcome_unknown` reporting on ambiguous dispatch; a durable
+    restart-survivable outcome registry backed by append-only
+    `audit/assistant-mutations.jsonl` that loads even on a fresh vault with no
+    memory-mutation journal; credential rotation limited to the token file
+    with no policy-version bump; fail-closed proposal authorization for
+    disabled or expired assistants across search, preview, propose, and
+    handoff read; the owner-only knowledge simulator returning preview-parity
+    `payloadHash` evidence without writing access receipts; and the owner-only
+    connection test.
+- Daemon HTTP routes in `apps/daemon/src/http.ts` (all owner-authenticated;
+  assistant tokens rejected with 403 `owner_required`; assistant POST bodies
+  capped at 4 KiB):
+  - `GET /v1/owner/assistants` — content-free summaries.
+  - `POST /v1/owner/assistants/create` — owner-browser creation defaults to a
+    conservative deny-all policy while the CLI keeps its own explicit broad
+    defaults.
+  - `POST /v1/owner/assistants/:id/mutation` — dispatched through
+    `outcomeSensitiveDispatch` (504 `outcome_unknown` on deadline).
+  - `GET /v1/owner/assistants/:id` — bounded detail.
+  - `GET /v1/owner/assistant-mutations/:mutationId` — durable outcome query.
+  - `GET /v1/owner/assistants/:id/config` — generic plus Qwen daemon
+    configuration; the only surface returning the token-file path, never
+    token content.
+  - `POST /v1/owner/assistants/:id/connection-test` — real official-SDK child
+    probe; `timeoutMs` is clamped to the remaining request deadline.
+  - `POST /v1/owner/assistants/:id/simulate` — owner-only knowledge
+    simulation with preview parity.
+- API client implementations: `LoopbackDaemonClient` and
+  `BrowserOwnerSession` each expose the full eight-method family with strict
+  response revalidation, per-endpoint byte caps (512-KiB list and simulation,
+  256-KiB detail, 64-KiB mutation/status/config/connection-test), identity
+  cross-checks, CSRF lifecycle in the browser transport, and no blind
+  retries.
+- CLI: `assistant setup` now creates the profile with explicit broad defaults
+  and emits the canonical daemon `OwnerAssistantConfigResult` (`kind`,
+  `schema`, `assistantId`, `tokenFile`, `qwen`) instead of the previous local
+  `tokenPath`/`qwenCode` shape.
+- Build: `scripts/build.mjs` externalizes `@modelcontextprotocol/sdk` from the
+  daemon bundle entries so the built server can spawn real official-SDK MCP
+  children; the built-artifact smoke proves the daemon/CLI/MCP lifecycle.
+
+### Verification
+
+- `tests/owner-assistant-profile-wire.test.ts` passes 36 canonical wire
+  cases. `tests/owner-assistant-profile.test.ts` covers the full mutation
+  matrix with fail-closed propose across all four MCP operations after
+  disable/enable/set_expiry/rotate_credential, identical-replay idempotency
+  and version conflicts, restart-survivable mutation status, owner-only
+  denial for assistant tokens, no-secret response guarantees, daemon config
+  contents, a real official-SDK child connection test, and simulator preview
+  parity without audit receipts.
+- `pnpm typecheck` 0 errors; `pnpm test` 490/490 (unit 233/233, integration
+  277/277, security 327/327); `pnpm test:a11y` 26/26; deterministic double
+  build PASS; full `pnpm verify` PASS including the five-viewport
+  Playwright/axe gate (`viewports=5 axeSeriousCritical=0 axeAll=0
+reviewRoutes=23`) and `pnpm test:e2e:built`.
+- Ten-artifact deterministic manifest (two consecutive builds):
+  cli 168,999 `54ae5b57`; handoff worker 20,089 `101e8f80`; daemon index
+  1,458,704 `242faa59`; proposal worker 18,315 `ea7ccf9b`; related worker
+  23,019 `bf0e8f43`; server 1,457,416 `5e1cadab`; mcp 1,408,577 `5b730697`;
+  web css 41,568 `a756812f`; web js 210,688 `8f292c20`; web html 36,544
+  `2719a3c4`. `@modelcontextprotocol/sdk` stays external to the daemon
+  bundles by design.
+
+### Not implemented
+
+- The visual Assistant Profiles screen and Policy Editor UI
+  (`P0-POLICY-UI-B`) are deliberately not built; no owner web surface or
+  browser route was added and no UI screenshot was taken. Context Passport UI
+  and F1C evidence correction remain untouched.
 
 ## P0-CRUD-F1A owner memory library reads
 
@@ -1108,19 +1232,25 @@ three daemon workers.
   portable file operations require a trusted, cooperatively controlled directory.
 - No P0 claim of encrypted backup, physical flash erasure, third-party log deletion, or official Portable Memory conformance is supported.
 
-## Files changed in the current P0-WEB-F2B tree
+## Files changed in the current P0-POLICY-UI-A tree
 
-P0-WEB-F2B changes the web source, product/surface briefs, static accessibility
-contracts, package-pinned browser dependencies and scripts, the maintained
-Playwright/axe gate, and directly relevant durable docs. It does not change the
-F2A proposal schema, owner wire, daemon, decision authority, CLI, or MCP surface,
-and it does not inspect or claim unrelated workspace files.
+P0-POLICY-UI-A changes `packages/schema` (wire DTOs and strict validators),
+`apps/daemon` (authority, HTTP routes, new `assistant-config.ts` and
+`assistant-connection.ts`, build-entry externalization of the MCP SDK),
+`packages/api-client` (Node client, browser-owner session, contract), the CLI
+`assistant setup` command, `scripts/build.mjs`, three existing test files, the
+two new focused suites, and the durable docs. It does not change
+`apps/web/index.html`, `apps/web/src/main.ts`, `apps/web/src/styles.css`, the
+four-tool MCP surface, or the `quarantine/` directory.
+`docs/benchmark-results.json` remains modified-unstaged by policy.
 
 ## Exact next implementation action
 
-With `P0-CRUD-F1A` (owner memory list/FTS search/detail reads) complete,
-implement `P0-CRUD-F1B`: versioned owner memory mutations and history — the
-owner create/edit/supersede/expire/correct/delete operations and the version
-history read over the same strict owner-only, CSRF-protected route family,
-reusing the strict parser and authentication posture established here. Keep the
-benchmark artifact-policy correction and release hardening visible.
+With `P0-POLICY-UI-A` (owner assistant profile backend and clients) complete,
+implement `P0-POLICY-UI-B`: the visual Assistant Profiles screen and Policy
+Editor UI consuming the strict wire contracts and browser-owner session
+transport completed here — content-free profile queue, explicit detail,
+conservative deny-all create defaults in the browser, versioned mutation
+controls with two-step confirmation and outcome recovery, and no raw-token
+display — under the same truthful-docs and gate discipline. Keep the benchmark
+artifact-policy correction and release hardening visible.

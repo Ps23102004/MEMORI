@@ -33,6 +33,16 @@ import type {
   OwnerMemoryHistorySummary,
   OwnerMemoryMutationOperation,
   OwnerMemoryMutationStatusValue,
+  OwnerAssistantProfileListResult,
+  OwnerAssistantProfileDetailResult,
+  OwnerAssistantProfileCreateRequest,
+  OwnerAssistantProfileMutationRequest,
+  OwnerAssistantProfileMutationResult,
+  OwnerAssistantProfileMutationStatusResult,
+  OwnerAssistantConfigResult,
+  OwnerAssistantConnectionTestResult,
+  OwnerAssistantKnowledgeSimulationRequest,
+  OwnerAssistantKnowledgeSimulationResult,
   ProposalResult,
   ProposeRequest,
   PortableCommitRequest,
@@ -98,6 +108,21 @@ export type {
   OwnerMemoryHistorySummary,
   OwnerMemoryMutationOperation,
   OwnerMemoryMutationStatusValue,
+  OwnerAssistantProfileSummary,
+  OwnerAssistantProfileListResult,
+  OwnerAssistantProfileDetailResult,
+  OwnerAssistantProfileCreateRequest,
+  OwnerAssistantProfileMutationRequest,
+  OwnerAssistantProfileMutationResult,
+  OwnerAssistantProfileMutationStatusResult,
+  OwnerAssistantMutationOperation,
+  OwnerAssistantMutationStatusValue,
+  AssistantStdioDescriptor,
+  OwnerAssistantConfigResult,
+  OwnerAssistantConnectionClassification,
+  OwnerAssistantConnectionTestResult,
+  OwnerAssistantKnowledgeSimulationRequest,
+  OwnerAssistantKnowledgeSimulationResult,
 } from "@memori/schema";
 
 export interface Health {
@@ -131,20 +156,6 @@ export interface VerifyReport {
     path_traversal_accepted: number;
   };
   notes: string[];
-}
-
-export interface CreatePolicyInput {
-  assistantId: string;
-  displayName: string;
-  sensitivityCeiling: "normal" | "personal" | "private" | "highly_sensitive";
-  allowedScopes?: Array<{ kind: string; id?: string }>;
-  allowedMemoryTypes?: string[];
-  allowedPurposes?: string[];
-  defaultProjectId?: string;
-  tokenBudget?: number;
-  maxItems?: number;
-  requirePreview?: boolean;
-  enabled?: boolean;
 }
 
 /** Per-call cancellation/timeout controls; never serialized onto the wire. */
@@ -183,10 +194,39 @@ export interface DaemonClient {
     options?: RequestOptions,
   ): Promise<{ indexRevision: number; entries: number }>;
   ownerReceipts(options?: RequestOptions): Promise<AccessReceiptV1[]>;
-  ownerCreateAssistantProfile(
-    input: CreatePolicyInput,
+  ownerAssistantProfiles(
     options?: RequestOptions,
-  ): Promise<{ assistantId: string; tokenPath: string }>;
+  ): Promise<OwnerAssistantProfileListResult>;
+  ownerAssistantProfile(
+    assistantId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantProfileDetailResult>;
+  ownerCreateAssistantProfile(
+    request: OwnerAssistantProfileCreateRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantProfileMutationResult>;
+  ownerMutateAssistantProfile(
+    assistantId: string,
+    mutation: OwnerAssistantProfileMutationRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantProfileMutationResult>;
+  ownerAssistantMutationStatus(
+    mutationId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantProfileMutationStatusResult>;
+  ownerAssistantConfig(
+    assistantId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantConfigResult>;
+  ownerTestAssistantConnection(
+    assistantId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantConnectionTestResult>;
+  ownerSimulateAssistantKnowledge(
+    assistantId: string,
+    request: OwnerAssistantKnowledgeSimulationRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantKnowledgeSimulationResult>;
   ownerCreateBackup(
     input: BackupFileRequest,
     options?: RequestOptions,
