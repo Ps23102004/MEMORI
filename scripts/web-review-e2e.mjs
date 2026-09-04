@@ -5,6 +5,7 @@ import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -22,6 +23,23 @@ const webDist = join(repositoryRoot, "apps", "web", "dist");
 const ownerTokenPath = (vaultRoot) => join(vaultRoot, "tokens", "owner");
 const proposalDirectory = (vaultRoot) => join(vaultRoot, "proposals");
 const host = "127.0.0.1";
+const SHOTS_DIR = join(repositoryRoot, "docs", "screenshots", "web-f1c");
+const SEED_MEMORY_TITLE = "SEED_MEMORY_TITLE_MARKER";
+const SEED_MEMORY_CANONICAL =
+  "SEED_MEMORY_CANONICAL_MARKER records the seeded synthetic fact verbatim.";
+const JOURNEY_MEMORY_TITLE = "JOURNEY_CAPTURE_TITLE_MARKER";
+const JOURNEY_MEMORY_CANONICAL =
+  "JOURNEY_CAPTURE_CANONICAL_MARKER zebra quantum ledger entry for the journey.";
+const OUTCOME_MEMORY_TITLE = "OUTCOME_UNKNOWN_TITLE_MARKER";
+const OUTCOME_MEMORY_CANONICAL =
+  "OUTCOME_UNKNOWN_CANONICAL_MARKER resolved through mutation status.";
+const MEMORY_ONLY_MARKERS = [
+  SEED_MEMORY_CANONICAL,
+  JOURNEY_MEMORY_CANONICAL,
+  OUTCOME_MEMORY_CANONICAL,
+  "PURGE_DRAFT_MARKER",
+  "JOURNEY_STALE_DRAFT_MARKER",
+];
 const HOSTILE_PROPOSAL_ID = "prop_web_review_hostile";
 const SECOND_PROPOSAL_ID = "prop_web_review_second";
 const HOSTILE_CANONICAL =
@@ -37,8 +55,14 @@ const DETAIL_ONLY_MARKERS = [
 const VIEWPORTS = [
   { width: 1440, height: 900, label: "1440x900" },
   { width: 1280, height: 800, label: "1280x800" },
-  { width: 768, height: 1024, label: "768x1024", holdDetail: true },
-  { width: 390, height: 844, label: "390x844" },
+  {
+    width: 1024,
+    height: 768,
+    label: "1024x768",
+    holdDetail: true,
+    memoryJourney: true,
+  },
+  { width: 390, height: 844, label: "390x844", memoryShots: "mobile" },
   { width: 360, height: 800, label: "360x800" },
 ];
 const FORBIDDEN_DECISION_LABELS = new Set([
@@ -395,7 +419,7 @@ async function waitForTextIncludes(page, selector, fragment) {
       { target: selector, text: fragment },
     ),
     5_000,
-    `${selector} state fragment`,
+    `${selector} state fragment missing: ${JSON.stringify(fragment)}`,
   );
 }
 
@@ -459,6 +483,115 @@ async function assertPendingDecisionControls(page, label) {
     ) === true,
     `${label} omitted the two-step confirmation copy`,
   );
+}
+
+function memoryRequests(requests) {
+  return requests.filter(
+    (request) =>
+      request.pathname.startsWith("/v1/owner/memories") ||
+      request.pathname.startsWith("/v1/owner/memory-mutations") ||
+      request.pathname === "/v1/csrf",
+  );
+}
+
+function memoryRouteCounters(requests) {
+  const counters = {
+    memoryListReads: 0,
+    memoryDetailReads: 0,
+    memoryHistoryReads: 0,
+    memoryCreates: 0,
+    memoryMutations: 0,
+    memoryMutationStatusReads: 0,
+    memoryCsrfCeremonies: 0,
+    unexpected: 0,
+  };
+  for (const request of requests) {
+    const { method, pathname } = request;
+    if (pathname === "/v1/csrf" && method === "GET")
+      counters.memoryCsrfCeremonies += 1;
+    else if (pathname === "/v1/owner/memories" && method === "POST")
+      counters.memoryListReads += 1;
+    else if (pathname === "/v1/owner/memories/create" && method === "POST")
+      counters.memoryCreates += 1;
+    else if (
+      pathname.startsWith("/v1/owner/memories/") &&
+      pathname.endsWith("/history") &&
+      method === "GET"
+    )
+      counters.memoryHistoryReads += 1;
+    else if (
+      pathname.startsWith("/v1/owner/memories/") &&
+      pathname.endsWith("/mutation") &&
+      method === "POST"
+    )
+      counters.memoryMutations += 1;
+    else if (pathname.startsWith("/v1/owner/memories/") && method === "GET")
+      counters.memoryDetailReads += 1;
+    else if (
+      pathname.startsWith("/v1/owner/memory-mutations/") &&
+      method === "GET"
+    )
+      counters.memoryMutationStatusReads += 1;
+    else counters.unexpected += 1;
+  }
+  return counters;
+}
+
+async function seedMemoryRecord(daemonUrl, ownerToken) {
+  const response = await fetch(`${daemonUrl}/v1/owner/memories/create`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${ownerToken}`,
+    },
+    body: JSON.stringify({
+      mutationId: `mut_${randomBytes(12).toString("hex")}`,
+      title: SEED_MEMORY_TITLE,
+      canonicalText: SEED_MEMORY_CANONICAL,
+      type: "preference",
+      scope: { kind: "global" },
+      sensitivity: "normal",
+      tags: ["seed"],
+    }),
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 200);
+    throw new Error(
+      `seed memory create failed: ${String(response.status)} ${detail}`,
+    );
+  }
+  const created = await response.json();
+  assert(
+    typeof created?.memoryId === "string" && created.memoryId.length > 0,
+    "seed memory id missing",
+  );
+  return created.memoryId;
+}
+
+async function updateMemoryViaApi(
+  daemonUrl,
+  ownerToken,
+  memoryId,
+  expectedVersion,
+  title,
+) {
+  const response = await fetch(
+    `${daemonUrl}/v1/owner/memories/${memoryId}/mutation`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({
+        operation: "update",
+        mutationId: `mut_${randomBytes(12).toString("hex")}`,
+        expectedVersion,
+        patch: { title },
+      }),
+    },
+  );
+  assert(response.ok, "harness-side memory bump failed");
 }
 
 function proposalRequests(requests) {
@@ -542,6 +675,548 @@ async function assertInboxPurged(
       "Review Inbox · locked",
     `${viewportLabel} navigation did not return to locked state`,
   );
+}
+
+async function waitForRowCount(page, selector, expected, label) {
+  await within(
+    page.waitForFunction(
+      ({ target, count }) => document.querySelectorAll(target).length === count,
+      { target: selector, count: expected },
+    ),
+    12_000,
+    label,
+  );
+}
+
+async function unlockMemoryLibrary(page, token) {
+  await page.locator("#owner-credential").fill(token);
+  await page.getByRole("button", { name: "Unlock session" }).click();
+  await waitForText(page, "#library-status-title", "Memory Library active");
+}
+
+async function lockOwnerSessionFromUi(page) {
+  const lockButton = page.getByRole("button", { name: "Lock", exact: true });
+  if (!(await lockButton.isVisible().catch(() => false))) return;
+  if (!(await lockButton.isEnabled().catch(() => false))) return;
+  await lockButton.click();
+  assert(
+    (await page.locator("#memory-list > li").count()) === 0,
+    "memory rows survived Lock",
+  );
+  assert(
+    (await page.evaluate(() => document.activeElement?.id)) ===
+      "owner-credential",
+    "Lock did not restore safe owner focus",
+  );
+}
+
+async function runMemoryLightPhase(page, viewport, shots) {
+  const label = viewport.label;
+  if (viewport.width <= 820) {
+    assert(
+      !(await page.locator("#memory-nav").isVisible()),
+      `${label} top-rail navigation stayed visible on the compact layout`,
+    );
+    await page.locator("#library-title").scrollIntoViewIfNeeded();
+    assert(
+      await page.locator("#library-title").isVisible(),
+      `${label} Memory Library section was not reachable on the compact layout`,
+    );
+  } else {
+    assert(
+      await page.locator("#memory-nav").isVisible(),
+      `${label} Memory Library navigation missing`,
+    );
+  }
+  assert(
+    await page.locator("#owner-lock").isVisible(),
+    `${label} global Lock control not visible`,
+  );
+  const listText = (await page.locator("#memory-list").textContent()) ?? "";
+  for (const marker of MEMORY_ONLY_MARKERS)
+    assert(
+      !listText.includes(marker),
+      `${label} memory list exposed canonical content`,
+    );
+  await assertNoHorizontalOverflow(page, `${label} memory list`);
+  if (shots?.list !== undefined)
+    await page.screenshot({ path: join(SHOTS_DIR, shots.list) });
+
+  const firstRow = page.locator("#memory-list > li .memory-row").first();
+  await firstRow.click();
+  await page
+    .locator('#memory-detail-panel[data-detail-state="ready"]')
+    .waitFor({ state: "visible" });
+  assert(
+    ((await page.locator("#memory-detail-meta").textContent()) ?? "").includes(
+      "· v",
+    ),
+    `${label} memory detail did not disclose a bounded version`,
+  );
+  if (viewport.width <= 820) {
+    assert(
+      !(await page.locator(".library-queue").isVisible()),
+      `${label} memory queue stayed visible in the single-pane detail`,
+    );
+  }
+  if (shots?.detail !== undefined)
+    await page.screenshot({ path: join(SHOTS_DIR, shots.detail) });
+  await page.getByRole("button", { name: "Back to memory list" }).click();
+  assert(
+    await page.evaluate(
+      () => document.activeElement?.classList.contains("memory-row") === true,
+    ),
+    `${label} memory row focus was not restored`,
+  );
+
+  await page.locator("#library-quick-capture-btn").click();
+  assert(
+    await page.locator("#quick-capture-modal").isVisible(),
+    `${label} Quick Capture dialog did not open`,
+  );
+  assert(
+    (await page.evaluate(() => document.activeElement?.id)) === "qc-title",
+    `${label} Quick Capture did not move focus to its first field`,
+  );
+  if (shots?.quickCapture !== undefined)
+    await page.screenshot({ path: join(SHOTS_DIR, shots.quickCapture) });
+  await page.locator("#qc-cancel").click();
+  assert(
+    !(await page.locator("#quick-capture-modal").isVisible()),
+    `${label} Quick Capture dialog did not close`,
+  );
+  await assertNoHorizontalOverflow(page, `${label} memory controls`);
+}
+
+async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
+  const label = viewport.label;
+
+  // ---- Quick Capture creates a synthetic memory ----
+  await page.locator("#library-quick-capture-btn").click();
+  await page.locator("#qc-title").fill(JOURNEY_MEMORY_TITLE);
+  await page.locator("#qc-canonical").fill(JOURNEY_MEMORY_CANONICAL);
+  await page.locator("#qc-type").selectOption("preference");
+  await page.locator("#qc-scope").selectOption("global");
+  await page.locator("#qc-sensitivity").selectOption("normal");
+  await page.screenshot({
+    path: join(SHOTS_DIR, "web-f1c-desktop-quick-capture.png"),
+  });
+  await page.locator("#qc-submit").click();
+  await waitForRowCount(
+    page,
+    "#memory-list > li",
+    2,
+    `${label} journey create list refresh`,
+  );
+  const journeyRow = page
+    .locator(".memory-row")
+    .filter({ hasText: JOURNEY_MEMORY_TITLE });
+  assert(
+    (await journeyRow.count()) === 1,
+    `${label} journey row missing after create`,
+  );
+  {
+    const listText = (await page.locator("#memory-list").textContent()) ?? "";
+    for (const marker of MEMORY_ONLY_MARKERS)
+      assert(
+        !listText.includes(marker),
+        `${label} memory list leaked canonical content`,
+      );
+  }
+  const journeyMemoryId = await journeyRow.getAttribute("data-memory-id");
+  assert(
+    typeof journeyMemoryId === "string" && journeyMemoryId.length > 0,
+    `${label} journey memory id missing`,
+  );
+
+  // ---- deterministic SQLite FTS narrowing and restore ----
+  await page.locator("#memory-search-input").fill("zebra");
+  await waitForRowCount(page, "#memory-list > li", 1, `${label} FTS narrowing`);
+  assert(
+    (await page
+      .locator(".memory-row")
+      .filter({ hasText: SEED_MEMORY_TITLE })
+      .count()) === 0,
+    `${label} FTS matched a record without the query term`,
+  );
+  await page.locator("#memory-search-clear").click();
+  await waitForRowCount(
+    page,
+    "#memory-list > li",
+    2,
+    `${label} FTS restore after clear`,
+  );
+
+  // ---- explicit selection discloses full detail ----
+  await journeyRow.click();
+  await page
+    .locator('#memory-detail-panel[data-detail-state="ready"]')
+    .waitFor({ state: "visible" });
+  assert(
+    ((await page.locator("#memory-detail-meta").textContent()) ?? "").includes(
+      "v1",
+    ),
+    `${label} journey detail version missing`,
+  );
+  assert(
+    ((await page.locator(".memory-canonical-text").textContent()) ?? "") ===
+      JOURNEY_MEMORY_CANONICAL,
+    `${label} journey canonical detail changed`,
+  );
+  await page.screenshot({
+    path: join(SHOTS_DIR, "web-f1c-desktop-memory-detail.png"),
+  });
+
+  // ---- edit with expectedVersion increments the version ----
+  await page.locator("#memory-edit-btn").click();
+  await page.locator("#edit-title").fill("JOURNEY_EDITED_TITLE_MARKER");
+  await page.screenshot({
+    path: join(SHOTS_DIR, "web-f1c-desktop-edit-modal.png"),
+  });
+  await page.locator("#edit-submit").click();
+  await waitForTextIncludes(page, "#memory-detail-meta", "v2");
+  assert(
+    (await page
+      .locator(".memory-row")
+      .filter({ hasText: "JOURNEY_EDITED_TITLE_MARKER" })
+      .count()) === 1,
+    `${label} edited row title missing`,
+  );
+
+  // ---- metadata-only version history ----
+  await page.locator("#memory-history-toggle").click();
+  await waitForTextIncludes(
+    page,
+    "#memory-history-meta",
+    "2 version snapshots",
+  );
+  assert(
+    (await page.locator("#memory-history-list > li").count()) === 2,
+    `${label} history entry count`,
+  );
+  {
+    const historyText =
+      (await page.locator("#memory-history-list").textContent()) ?? "";
+    assert(
+      historyText.includes("v1") &&
+        historyText.includes("v2") &&
+        !MEMORY_ONLY_MARKERS.some((marker) => historyText.includes(marker)),
+      `${label} history was not metadata-only`,
+    );
+  }
+  await page.screenshot({
+    path: join(SHOTS_DIR, "web-f1c-desktop-detail-history.png"),
+  });
+  await page.locator("#memory-history-toggle").click();
+
+  // ---- deterministic stale-version conflict preserves the local draft ----
+  await updateMemoryViaApi(
+    daemonUrl,
+    ownerToken,
+    journeyMemoryId,
+    2,
+    "JOURNEY_SERVER_TITLE_MARKER",
+  );
+  await page.locator("#memory-edit-btn").click();
+  await page.locator("#edit-title").fill("JOURNEY_STALE_DRAFT_MARKER");
+  await page.locator("#edit-submit").click();
+  await waitForText(
+    page,
+    "#memory-edit-status",
+    "Conflict: Memory was updated concurrently. Current version changed.",
+  );
+  assert(
+    (await page.locator("#edit-title").inputValue()) ===
+      "JOURNEY_STALE_DRAFT_MARKER",
+    `${label} conflict lost the local draft`,
+  );
+  await page.screenshot({
+    path: join(SHOTS_DIR, "web-f1c-desktop-edit-conflict.png"),
+  });
+  await page.locator("#edit-cancel").click();
+
+  // ---- safe reload adopts the current server state ----
+  await page.locator("#library-refresh-btn").click();
+  await waitForRowCount(
+    page,
+    "#memory-list > li",
+    2,
+    `${label} refresh after conflict`,
+  );
+  const serverRow = page
+    .locator(".memory-row")
+    .filter({ hasText: "JOURNEY_SERVER_TITLE_MARKER" });
+  assert(
+    (await serverRow.count()) === 1,
+    `${label} refreshed row did not show the server title`,
+  );
+  await serverRow.click();
+  await page
+    .locator('#memory-detail-panel[data-detail-state="ready"]')
+    .waitFor({ state: "visible" });
+  await waitForTextIncludes(page, "#memory-detail-meta", "v3");
+  await page.locator("#memory-edit-btn").click();
+  assert(
+    (await page.locator("#edit-title").inputValue()) ===
+      "JOURNEY_SERVER_TITLE_MARKER",
+    `${label} reload did not adopt the server state`,
+  );
+  await page.locator("#edit-title").fill("JOURNEY_RECOVERED_TITLE_MARKER");
+  await page.locator("#edit-submit").click();
+  await waitForTextIncludes(page, "#memory-detail-meta", "v4");
+
+  // ---- expire a synthetic memory ----
+  const seedRow = page
+    .locator(".memory-row")
+    .filter({ hasText: SEED_MEMORY_TITLE });
+  await seedRow.click();
+  await page
+    .locator('#memory-detail-panel[data-detail-state="ready"]')
+    .waitFor({ state: "visible" });
+  await page.locator("#memory-expire-btn").click();
+  await page.locator("#expire-submit").click();
+  await waitForTextIncludes(page, "#memory-detail-meta", "expired");
+  assert(
+    ((await seedRow.textContent()) ?? "").includes("expired"),
+    `${label} seed row did not show the expired state`,
+  );
+
+  // ---- delete the synthetic memory; removal from list and FTS ----
+  await page.locator("#memory-delete-btn").click();
+  await page.locator("#delete-reason").fill("journey cleanup");
+  await page.locator("#delete-submit").click();
+  await waitForRowCount(
+    page,
+    "#memory-list > li",
+    1,
+    `${label} post-delete list`,
+  );
+  assert(
+    (await seedRow.count()) === 0,
+    `${label} deleted seed row remained in the active list`,
+  );
+  await page.locator("#memory-search-input").fill("SEED_MEMORY_TITLE");
+  await waitForText(page, "#library-status-title", "No matching memories");
+  await page.locator("#memory-search-clear").click();
+  await waitForText(page, "#library-status-title", "Memory Library active");
+
+  // ---- a delayed detail cannot repopulate after Lock ----
+  const detailUrl = `${daemonUrl}/v1/owner/memories/${journeyMemoryId}`;
+  let releaseDetailRoute;
+  let finishDetailRoute;
+  const detailRouteReleased = new Promise((resolveReleased) => {
+    releaseDetailRoute = resolveReleased;
+  });
+  const detailRouteFinished = new Promise((resolveFinished) => {
+    finishDetailRoute = resolveFinished;
+  });
+  await page.route(detailUrl, async (route) => {
+    try {
+      const response = await route.fetch();
+      await detailRouteReleased;
+      await route.fulfill({ response });
+    } catch {
+      // Locking aborts the browser-side request.
+    } finally {
+      finishDetailRoute();
+    }
+  });
+  await page
+    .locator(".memory-row")
+    .filter({ hasText: "JOURNEY_RECOVERED_TITLE_MARKER" })
+    .click();
+  await waitForText(
+    page,
+    "#memory-detail-meta",
+    "Fetching full canonical text and record verification",
+  );
+  await lockOwnerSessionFromUi(page);
+  releaseDetailRoute();
+  await within(detailRouteFinished, 3_000, `${label} delayed detail release`);
+  await page.waitForTimeout(50);
+  assert(
+    (await page.locator("#memory-list > li").count()) === 0,
+    `${label} delayed detail repopulated rows after Lock`,
+  );
+  assert(
+    (await page
+      .locator("#memory-detail-panel")
+      .getAttribute("data-detail-state")) === "idle",
+    `${label} delayed detail repopulated the detail panel after Lock`,
+  );
+  await page.unroute(detailUrl);
+
+  // ---- typed drafts purge synchronously on Lock ----
+  await unlockMemoryLibrary(page, ownerToken);
+  await page.locator("#library-quick-capture-btn").click();
+  await page.locator("#qc-title").fill("PURGE_DRAFT_MARKER title");
+  await page.locator("#qc-canonical").fill("PURGE_DRAFT_MARKER canonical");
+  // Escape closes the dialog but must keep the draft for an explicit reopen.
+  await page.keyboard.press("Escape");
+  assert(
+    await page.locator("#quick-capture-modal").isHidden(),
+    `${label} Escape did not close the draft dialog`,
+  );
+  await page.locator("#library-quick-capture-btn").click();
+  assert(
+    (await page.locator("#qc-title").inputValue()) ===
+      "PURGE_DRAFT_MARKER title",
+    `${label} modal close discarded the untouched draft`,
+  );
+  await page.keyboard.press("Escape");
+  await lockOwnerSessionFromUi(page);
+  await unlockMemoryLibrary(page, ownerToken);
+  await page.locator("#library-quick-capture-btn").click();
+  assert(
+    await page.locator("#quick-capture-modal").isVisible(),
+    `${label} Quick Capture dialog did not reopen after Lock`,
+  );
+  assert(
+    (await page.locator("#qc-title").inputValue()) === "",
+    `${label} draft title survived Lock`,
+  );
+  assert(
+    (await page.locator("#qc-canonical").inputValue()) === "",
+    `${label} draft canonical text survived Lock`,
+  );
+  await page.keyboard.press("Escape");
+
+  // ---- outcome_unknown resolves through the durable status route ----
+  let observedOutcomeCreates = 0;
+  let releaseOutcomeRoute;
+  let finishOutcomeRoute;
+  const outcomeRouteReleased = new Promise((resolveReleased) => {
+    releaseOutcomeRoute = resolveReleased;
+  });
+  const outcomeRouteFinished = new Promise((resolveFinished) => {
+    finishOutcomeRoute = resolveFinished;
+  });
+  const createUrl = `${daemonUrl}/v1/owner/memories/create`;
+  await page.route(createUrl, async (route) => {
+    observedOutcomeCreates += 1;
+    try {
+      const response = await route.fetch();
+      await outcomeRouteReleased;
+      await route.fulfill({ response });
+    } catch {
+      // The client deadline elapsed while the dispatched create was held.
+    } finally {
+      finishOutcomeRoute();
+    }
+  });
+  await page.locator("#library-quick-capture-btn").click();
+  await page.locator("#qc-title").fill(OUTCOME_MEMORY_TITLE);
+  await page.locator("#qc-canonical").fill(OUTCOME_MEMORY_CANONICAL);
+  await page.locator("#qc-submit").click();
+  // The 10s client deadline expires while the dispatched create is held, so
+  // the UI must resolve the outcome through the durable mutation status.
+  await waitForRowCount(
+    page,
+    "#memory-list > li",
+    2,
+    `${label} outcome resolution list`,
+  );
+  assert(
+    (await page
+      .locator(".memory-row")
+      .filter({ hasText: OUTCOME_MEMORY_TITLE })
+      .count()) === 1,
+    `${label} outcome-resolved row missing`,
+  );
+  assert(
+    observedOutcomeCreates === 1,
+    `${label} outcome create was retried blindly`,
+  );
+  releaseOutcomeRoute();
+  await within(outcomeRouteFinished, 3_000, `${label} outcome route release`);
+  await page.unroute(createUrl);
+
+  // ---- browser-readable storage and cookie truth ----
+  const daemonCookies = await page.context().cookies(`${daemonUrl}/v1/csrf`);
+  assert(
+    daemonCookies.length >= 1,
+    `${label} daemon CSRF cookie missing from the browser jar`,
+  );
+  for (const cookie of daemonCookies) {
+    assert(
+      cookie.httpOnly === true,
+      `${label} daemon cookie was JavaScript-readable`,
+    );
+    assert(
+      cookie.sameSite === "Strict",
+      `${label} daemon cookie was not SameSite=Strict`,
+    );
+    assert(
+      String(cookie.path).startsWith("/v1"),
+      `${label} daemon cookie escaped the /v1 path scope`,
+    );
+  }
+  const storageSnapshot = await page.evaluate(async (bearer) => {
+    const localStorageEntries = Object.entries({
+      ...window.localStorage,
+    }).map(([key, value]) => [key, String(value)]);
+    const sessionStorageEntries = Object.entries({
+      ...window.sessionStorage,
+    }).map(([key, value]) => [key, String(value)]);
+    const databases =
+      window.indexedDB && window.indexedDB.databases
+        ? ((await window.indexedDB.databases()) ?? []).map(
+            (database) => database?.name ?? "",
+          )
+        : [];
+    const cacheKeys = window.caches ? await window.caches.keys() : [];
+    return {
+      localStorageEntries,
+      sessionStorageEntries,
+      databases,
+      cacheKeys,
+      documentCookie: window.document.cookie,
+      href: window.location.href,
+      bearer,
+    };
+  }, ownerToken);
+  for (const [key, value] of storageSnapshot.localStorageEntries) {
+    assert(
+      key === "memori.appearance.v1",
+      `${label} unexpected localStorage key: ${key}`,
+    );
+    assert(
+      !value.includes(storageSnapshot.bearer),
+      `${label} localStorage leaked the bearer`,
+    );
+    for (const marker of MEMORY_ONLY_MARKERS)
+      assert(
+        !value.includes(marker),
+        `${label} localStorage leaked memory content`,
+      );
+  }
+  assert(
+    storageSnapshot.sessionStorageEntries.length === 0,
+    `${label} sessionStorage retained state`,
+  );
+  assert(
+    storageSnapshot.databases.length === 0,
+    `${label} IndexedDB retained state`,
+  );
+  assert(
+    storageSnapshot.cacheKeys.length === 0,
+    `${label} Cache API retained state`,
+  );
+  assert(
+    !storageSnapshot.documentCookie.includes(storageSnapshot.bearer) &&
+      !storageSnapshot.documentCookie.includes("csrf"),
+    `${label} document.cookie exposed daemon state`,
+  );
+  assert(
+    !storageSnapshot.href.includes(storageSnapshot.bearer) &&
+      !storageSnapshot.href.includes("?") &&
+      !MEMORY_ONLY_MARKERS.some((marker) =>
+        storageSnapshot.href.includes(marker),
+      ),
+    `${label} URL retained sensitive state`,
+  );
+  await axeScan(page, `${label} resolved memory journey`);
+  await lockOwnerSessionFromUi(page);
 }
 
 async function runViewport(
@@ -667,17 +1342,18 @@ async function runViewport(
           "Bounded owner read in progress",
         );
         assert(
-          !(await page.locator(".review-queue").isVisible()),
-          "768x1024 queue stayed visible",
+          (await page.locator(".review-queue").isVisible()) ===
+            viewport.width > 820,
+          `${viewport.label} queue visibility did not match the responsive contract`,
         );
         assert(
           await page.locator("#proposal-detail-panel").isVisible(),
-          "768x1024 detail stayed hidden",
+          `${viewport.label} detail stayed hidden`,
         );
         assert(
           (await page.evaluate(() => document.activeElement?.id)) ===
             "proposal-detail-title",
-          "768x1024 focus remained on a hidden proposal row during detail loading",
+          `${viewport.label} focus remained on a hidden proposal row during detail loading`,
         );
 
         await page.getByRole("button", { name: "Lock", exact: true }).click();
@@ -891,6 +1567,53 @@ async function runViewport(
       );
     }
 
+    // ---- Memory Library acceptance evidence (P0-CRUD-F1C correction) ----
+    const reviewRequestsEnd = daemonRequests.length;
+    const memoryToken =
+      options.finalViewport === true ? options.currentOwnerToken() : ownerToken;
+    await unlockMemoryLibrary(page, memoryToken);
+    await runMemoryLightPhase(
+      page,
+      viewport,
+      viewport.memoryShots === "mobile"
+        ? {
+            list: "web-f1c-mobile-memory-library.png",
+            detail: "web-f1c-mobile-memory-detail.png",
+            quickCapture: "web-f1c-mobile-quick-capture.png",
+          }
+        : {},
+    );
+    if (viewport.memoryJourney === true)
+      await runMemoryJourney(page, viewport, daemonUrl, memoryToken);
+    await lockOwnerSessionFromUi(page);
+    const memoryCounters = memoryRouteCounters(
+      memoryRequests(daemonRequests.slice(reviewRequestsEnd)),
+    );
+    assert(
+      memoryCounters.unexpected === 0,
+      `${viewport.label} observed an unexpected owner-memory route`,
+    );
+    assert(
+      memoryCounters.memoryCreates ===
+        (viewport.memoryJourney === true ? 2 : 0),
+      `${viewport.label} memory create count was not exact`,
+    );
+    assert(
+      memoryCounters.memoryMutations ===
+        (viewport.memoryJourney === true ? 5 : 0),
+      `${viewport.label} memory mutation count was not exact (blind retry?)`,
+    );
+    assert(
+      memoryCounters.memoryHistoryReads ===
+        (viewport.memoryJourney === true ? 1 : 0),
+      `${viewport.label} memory history count was not exact`,
+    );
+    assert(
+      memoryCounters.memoryMutationStatusReads ===
+        (viewport.memoryJourney === true ? 1 : 0),
+      `${viewport.label} mutation status count was not exact`,
+    );
+
     const expectedPaths = [
       "GET /v1/owner/proposals",
       `GET /v1/owner/proposals/${HOSTILE_PROPOSAL_ID}`,
@@ -911,15 +1634,69 @@ async function runViewport(
         `GET /v1/owner/proposals/${SECOND_PROPOSAL_ID}`,
       );
     const reviewRouteCount = assertReviewRouteSequence(
-      daemonRequests,
+      daemonRequests.slice(0, reviewRequestsEnd),
       expectedPaths,
       viewport.label,
     );
     await assertNoHorizontalOverflow(page, `${viewport.label} relocked`);
     await assertNoDecisionControls(page, `${viewport.label} relocked`);
-    return { axeViolationCount, reviewRouteCount };
+    return { axeViolationCount, reviewRouteCount, memoryCounters };
   } finally {
     await context.close();
+  }
+}
+
+async function runAppearanceScreenshots(
+  browser,
+  webOrigin,
+  daemonUrl,
+  currentToken,
+) {
+  const unlockAndOpen = async (page, colorSchemePreparation) => {
+    await page.goto(webOrigin, { waitUntil: "domcontentloaded" });
+    await page.locator("#daemon-address").fill(daemonUrl);
+    await page.getByRole("button", { name: "Retry health check" }).click();
+    await waitForText(page, "#status-title", "Local route available");
+    if (colorSchemePreparation !== undefined)
+      await colorSchemePreparation(page);
+    await page.locator("#owner-credential").fill(currentToken());
+    await page.getByRole("button", { name: "Unlock session" }).click();
+    await waitForText(page, "#library-status-title", "Memory Library active");
+    await page.locator("#memory-nav").click();
+    await assertNoHorizontalOverflow(page, "appearance screenshot state");
+  };
+
+  const dark = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: "dark",
+    serviceWorkers: "block",
+  });
+  try {
+    const page = await dark.newPage();
+    await unlockAndOpen(page);
+    await page.screenshot({
+      path: join(SHOTS_DIR, "web-f1c-dark-memory-library.png"),
+    });
+  } finally {
+    await dark.close();
+  }
+
+  const contrast = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    serviceWorkers: "block",
+  });
+  try {
+    const page = await contrast.newPage();
+    await unlockAndOpen(page, async (target) => {
+      await target.locator(".appearance-menu > summary").click();
+      await target.locator("#high-contrast").check();
+      await target.locator(".appearance-menu > summary").click();
+    });
+    await page.screenshot({
+      path: join(SHOTS_DIR, "web-f1c-high-contrast-memory-library.png"),
+    });
+  } finally {
+    await contrast.close();
   }
 }
 
@@ -928,9 +1705,20 @@ let web;
 let daemon;
 let browser;
 let ownerToken = "";
+let currentOwnerTokenValue = "";
 const sensitiveTokens = [];
 let totalAxeViolations = 0;
 let totalReviewRoutes = 0;
+const totalMemoryCounters = {
+  memoryListReads: 0,
+  memoryDetailReads: 0,
+  memoryHistoryReads: 0,
+  memoryCreates: 0,
+  memoryMutations: 0,
+  memoryMutationStatusReads: 0,
+  memoryCsrfCeremonies: 0,
+  unexpected: 0,
+};
 let failure;
 
 try {
@@ -941,7 +1729,10 @@ try {
   ownerToken = readFileSync(ownerTokenPath(fixtureRoot), "utf8");
   assert(ownerToken.length >= 32, "owner credential fixture is unavailable");
   sensitiveTokens.push(ownerToken);
+  currentOwnerTokenValue = ownerToken;
   writeProposalFixtures(fixtureRoot);
+  await seedMemoryRecord(daemon.url, ownerToken);
+  mkdirSync(SHOTS_DIR, { recursive: true });
   browser = await chromium.launch({ headless: true });
   for (const [index, viewport] of VIEWPORTS.entries()) {
     const result = await runViewport(
@@ -952,13 +1743,26 @@ try {
       ownerToken,
       {
         finalViewport: index === VIEWPORTS.length - 1,
-        rotateOwnerToken: () => rotateDisposableOwnerToken(fixtureRoot),
+        rotateOwnerToken: () => {
+          currentOwnerTokenValue = rotateDisposableOwnerToken(fixtureRoot);
+          sensitiveTokens.push(currentOwnerTokenValue);
+          return currentOwnerTokenValue;
+        },
         recordSensitiveToken: (token) => sensitiveTokens.push(token),
+        currentOwnerToken: () => currentOwnerTokenValue,
       },
     );
     totalAxeViolations += result.axeViolationCount;
     totalReviewRoutes += result.reviewRouteCount;
+    for (const [key, value] of Object.entries(result.memoryCounters))
+      totalMemoryCounters[key] += value;
   }
+  await runAppearanceScreenshots(
+    browser,
+    web.origin,
+    daemon.url,
+    () => currentOwnerTokenValue,
+  );
 } catch (error) {
   failure = error;
 } finally {
@@ -1006,6 +1810,11 @@ if (failure !== undefined) {
   process.exit(1);
 }
 
+const memory = totalMemoryCounters;
+assert(
+  memory.unexpected === 0,
+  "the run observed an unexpected owner-memory route",
+);
 process.stdout.write(
-  `web review e2e passed: viewports=${String(VIEWPORTS.length)} axeSeriousCritical=0 axeAll=${String(totalAxeViolations)} reviewRoutes=${String(totalReviewRoutes)}\n`,
+  `web review e2e passed: viewports=${String(VIEWPORTS.length)} axeSeriousCritical=0 axeAll=${String(totalAxeViolations)} reviewRoutes=${String(totalReviewRoutes)} memoryListReads=${String(memory.memoryListReads)} memoryDetailReads=${String(memory.memoryDetailReads)} memoryHistoryReads=${String(memory.memoryHistoryReads)} memoryCreates=${String(memory.memoryCreates)} memoryMutations=${String(memory.memoryMutations)} memoryMutationStatusReads=${String(memory.memoryMutationStatusReads)} memoryCsrfCeremonies=${String(memory.memoryCsrfCeremonies)}\n`,
 );

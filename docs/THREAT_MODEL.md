@@ -210,8 +210,11 @@
   `/v1/owner/memory-mutations/:mutationId` on network timeout without hazardous
   blind retries.
 - In-browser Memory Library, Quick Capture, and Owner CRUD UI operations (P0-CRUD-F1C)
-  maintain strict client isolation: zero usage of `localStorage`, `sessionStorage`,
-  `indexedDB`, or cookies. User memory strings and canonical text are rendered strictly
+  maintain strict client isolation: no JS-readable use of `localStorage`,
+  `sessionStorage`, `indexedDB`, Cache API, or `document.cookie` for tokens, CSRF
+  values, or memory text (the daemon's `HttpOnly`, `SameSite=Strict`, `Path=/v1/`
+  CSRF-binding cookie is inaccessible to scripts and only ever binds the CSRF
+  ceremony). User memory strings and canonical text are rendered strictly
   via safe DOM text APIs (`textContent`), completely eliminating script injection or HTML
   interpretation sinks. Every asynchronous operation is bounded by `libraryEpoch`
   stale-result guards to prevent post-lock repopulation. Locking, credential rejection,

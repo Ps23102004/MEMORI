@@ -45,11 +45,13 @@ and shape rather than color alone.
 
 `pnpm test:a11y` currently passes 26 static semantic, focus, state, privacy, and
 responsive contracts. The built Playwright/axe gate runs against a real
-disposable daemon and synthetic vault at 1440×900, 1280×800, 768×1024, 390×844,
+disposable daemon and synthetic vault at 1440×900, 1280×800, 1024×768, 390×844,
 and 360×800. It checks keyboard focus, responsive single-pane behavior,
 hostile-text inertness, late-result suppression, Lock and authentication-reject
-purges, exact routes, decision lifecycle, and horizontal overflow. Its axe scans report
-zero serious, critical, or minor violations (`axeSeriousCritical=0 axeAll=0`).
+purges, exact routes, decision lifecycle, the Memory Library CRUD journey, and
+horizontal overflow. Its axe scans report zero serious, critical, or minor
+violations (`axeSeriousCritical=0 axeAll=0`), including corrected WCAG AA
+contrast for Memory Library badges on the mineral field background.
 
 Install the package-pinned Chromium revision once with `pnpm setup:browsers`.
 `pnpm test:e2e:web-review` rebuilds the current daemon and web artifacts before

@@ -116,7 +116,7 @@ Light mode uses a mineral field and dark graphite bridge. Dark mode deepens both
 ### Primary
 
 - **Verified cobalt:** route segments, active ports, Retry/Unlock emphasis, and successful status only after corresponding proof exists.
-- **Strong cobalt:** hover and visible-focus support; dark mode uses the lighter cobalt pair to preserve contrast.
+- **Strong cobalt:** hover and visible-focus support, small badge text on the mineral field (badge glyphs use the strong pair because light cobalt on field measures 4.24:1), and any small-type signal text; dark mode uses the lighter cobalt pair to preserve contrast.
 
 ### Secondary
 

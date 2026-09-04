@@ -1727,7 +1727,7 @@ footer p {
 
 .badge-type {
   border-color: var(--signal);
-  color: var(--signal);
+  color: var(--signal-strong);
 }
 
 .badge-status-active {

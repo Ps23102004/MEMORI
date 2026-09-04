@@ -410,7 +410,8 @@ export interface BrowserOwnerMemorySummary {
     "proposed" | "active" | "disputed" | "superseded" | "expired" | "deleted";
   scope: { kind: BrowserOwnerScopeKind; id?: string };
   sensitivity: BrowserOwnerSensitivity;
-  verification: "unverified" | "user_verified" | "system_verified";
+  verification:
+    "user_confirmed" | "assistant_proposed" | "imported" | "inferred";
   tags: string[];
   tagsTruncated: boolean;
   version: number;
@@ -451,7 +452,8 @@ export interface BrowserOwnerMemoryDetailRecord {
   sensitivityReasons: string[];
   importance: number;
   confidence: number;
-  verification: "unverified" | "user_verified" | "system_verified";
+  verification:
+    "user_confirmed" | "assistant_proposed" | "imported" | "inferred";
   provenance: Array<{
     source: string;
     session?: string;
@@ -1967,9 +1969,10 @@ function parseBrowserOwnerMemorySummary(
       row.status !== "deleted") ||
     scope === undefined ||
     recordSensitivity === undefined ||
-    (row.verification !== "unverified" &&
-      row.verification !== "user_verified" &&
-      row.verification !== "system_verified") ||
+    (row.verification !== "user_confirmed" &&
+      row.verification !== "assistant_proposed" &&
+      row.verification !== "imported" &&
+      row.verification !== "inferred") ||
     version === undefined ||
     version < 1 ||
     updatedAt === undefined
@@ -2131,9 +2134,10 @@ function parseBrowserOwnerMemoryDetailResult(
   )
     return;
   if (
-    m.verification !== "unverified" &&
-    m.verification !== "user_verified" &&
-    m.verification !== "system_verified"
+    m.verification !== "user_confirmed" &&
+    m.verification !== "assistant_proposed" &&
+    m.verification !== "imported" &&
+    m.verification !== "inferred"
   )
     return;
 

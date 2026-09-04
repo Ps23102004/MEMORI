@@ -21,14 +21,18 @@
 - P0-CRUD-F1A owner memory read checkpoint: `43a1874`
 - P0-CRUD-F1B owner memory mutations and history checkpoint: `43a1874`
 - P0-CRUD-F1C owner memory library, quick capture, and owner CRUD UI checkpoint: `43a1874`
-- P0-POLICY-UI-A owner assistant profile backend checkpoint: this commit
+- P0-CRUD-F1C browser evidence correction checkpoint: this commit
+- P0-POLICY-UI-A owner assistant profile backend checkpoint: `eacfdbe`
 - Baseline audit date: 2026-08-30
 
 ## Working tree
 
-- This state records the shipped P0-POLICY-UI-A owner assistant profile backend
-  and client slice on top of the P0-CRUD-F1C owner Memory Library, Quick Capture,
-  and owner CRUD UI slice, the P0-CRUD-F1B versioned owner memory mutations and
+- This state records the F1C browser evidence correction (built CRUD journey,
+  exact memory route counters, 1024x768 viewport, cookie/storage truth, durable
+  screenshots, canonical vocabulary/parser/contrast/selection/purge fixes) and
+  the shipped P0-POLICY-UI-A owner assistant profile backend and client slice
+  on top of the P0-CRUD-F1C owner Memory Library, Quick Capture, and owner CRUD
+  UI slice, the P0-CRUD-F1B versioned owner memory mutations and
   history slice, the P0-CRUD-F1A owner memory library read slice, the
   P0-WEB-F3 proposal decision lifecycle, the independently re-verified
   P0-RETRIEVAL checkpoint `6480f6a`, and its correction checkpoint `0884b17`.
@@ -288,8 +292,11 @@ action.
 - `pnpm test` — PASS, 490/490 full (unit 233/233, integration 277/277,
   security 327/327, a11y 26/26) across 31 discovered `*.test.ts` files.
 - `pnpm verify` — PASS end to end including built smoke and the five-viewport
-  Playwright/axe Review Inbox gate with a real edit-and-approve decision flow
-  (`viewports=5 axeSeriousCritical=0 axeAll=0 reviewRoutes=23`).
+  Playwright/axe gate with a real edit-and-approve decision flow and the built
+  Memory Library CRUD journey (`viewports=5 axeSeriousCritical=0 axeAll=0
+reviewRoutes=23 memoryListReads=18 memoryDetailReads=14 memoryHistoryReads=1
+memoryCreates=2 memoryMutations=5 memoryMutationStatusReads=1
+memoryCsrfCeremonies=25`).
 - `pnpm test:e2e:built` — PASS with the daemon bundle externalizing the MCP
   SDK so the built server spawns real official-SDK MCP children.
 - Two consecutive production builds emitted the identical ten-artifact

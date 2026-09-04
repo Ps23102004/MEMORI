@@ -211,6 +211,8 @@ const qcTitle = required<HTMLInputElement>("#qc-title");
 const qcCanonical = required<HTMLTextAreaElement>("#qc-canonical");
 const qcType = required<HTMLSelectElement>("#qc-type");
 const qcScope = required<HTMLSelectElement>("#qc-scope");
+const qcScopeIdField = required<HTMLElement>("#qc-scope-id-field");
+const qcScopeId = required<HTMLInputElement>("#qc-scope-id");
 const qcSensitivity = required<HTMLSelectElement>("#qc-sensitivity");
 const qcTags = required<HTMLInputElement>("#qc-tags");
 const qcSubmit = required<HTMLButtonElement>("#qc-submit");
@@ -1678,6 +1680,14 @@ function clearMemoryLibrary(state: LibraryState = "locked"): void {
   memoryTypeFilter.value = "";
   memoryStatusFilter.value = "";
   memorySensitivityFilter.value = "";
+  quickCaptureForm.reset();
+  qcScopeIdField.hidden = true;
+  qcScopeId.value = "";
+  quickCaptureStatus.textContent = "";
+  quickCaptureStatus.removeAttribute("data-type");
+  memoryEditForm.reset();
+  memoryEditStatus.textContent = "";
+  memoryEditStatus.removeAttribute("data-type");
   memoryList.replaceChildren();
   memoryHistoryList.replaceChildren();
   memoryHistoryPanel.hidden = true;
@@ -1706,7 +1716,10 @@ function discardMemoryDetail(
   }
 }
 
-async function loadMemoryList(query?: string): Promise<void> {
+async function loadMemoryList(
+  query?: string,
+  selectMemoryId?: string,
+): Promise<void> {
   const session = ownerSession;
   if (session === undefined || session.closed) {
     clearMemoryLibrary("locked");
@@ -1720,11 +1733,11 @@ async function loadMemoryList(query?: string): Promise<void> {
   const request = new AbortController();
   activeLibraryListRequest = request;
   activeLibraryDetailRequest = undefined;
-  selectedMemoryId = undefined;
+  selectedMemoryId = selectMemoryId;
   selectedMemoryButton = undefined;
   selectedMemoryRecord = undefined;
   memoryList.replaceChildren();
-  renderMemoryDetailState("idle");
+  renderMemoryDetailState(selectMemoryId === undefined ? "idle" : "loading");
   renderLibraryState("loading");
 
   const trimmedQuery = query?.trim();
@@ -2186,6 +2199,18 @@ async function submitQuickCapture(event: Event): Promise<void> {
   const canonicalText = qcCanonical.value.trim();
   const type = qcType.value as BrowserOwnerMemoryType;
   const scopeKind = qcScope.value as BrowserOwnerScopeKind;
+  const scopeId = qcScopeId.value.trim();
+  if (scopeKind !== "global" && !scopeId) {
+    quickCaptureStatus.textContent =
+      "A non-global scope requires a scope identifier.";
+    quickCaptureStatus.dataset.type = "error";
+    qcScopeId.focus();
+    return;
+  }
+  const scope =
+    scopeKind === "global"
+      ? { kind: scopeKind }
+      : { kind: scopeKind, id: scopeId };
   const sensitivity = qcSensitivity.value as BrowserOwnerSensitivity;
   const tagsStr = qcTags.value.trim();
   const tags = tagsStr
@@ -2218,7 +2243,7 @@ async function submitQuickCapture(event: Event): Promise<void> {
     title,
     canonicalText,
     type,
-    scope: { kind: scopeKind },
+    scope,
     sensitivity,
     tags,
   });
@@ -2238,7 +2263,7 @@ async function submitQuickCapture(event: Event): Promise<void> {
         const newId = statusRes.value.memoryId;
         closeActiveModal();
         quickCaptureForm.reset();
-        await loadMemoryList();
+        await loadMemoryList(undefined, newId);
         await loadMemoryDetail(newId);
         return;
       }
@@ -2251,7 +2276,7 @@ async function submitQuickCapture(event: Event): Promise<void> {
   const createdId = result.value.memoryId;
   closeActiveModal();
   quickCaptureForm.reset();
-  await loadMemoryList();
+  await loadMemoryList(undefined, createdId);
   if (createdId) {
     await loadMemoryDetail(createdId);
   }
@@ -2318,8 +2343,9 @@ async function submitMemoryEdit(event: Event): Promise<void> {
   }
 
   closeActiveModal();
-  await loadMemoryList(currentSearchQuery);
+  await loadMemoryList(currentSearchQuery, record.id);
   await loadMemoryDetail(record.id);
+  memoryEditBtn.focus();
 }
 
 async function submitMemorySupersede(event: Event): Promise<void> {
@@ -2369,7 +2395,7 @@ async function submitMemorySupersede(event: Event): Promise<void> {
 
   closeActiveModal();
   const newId = result.value.memoryId;
-  await loadMemoryList(currentSearchQuery);
+  await loadMemoryList(currentSearchQuery, newId ?? record.id);
   if (newId) {
     await loadMemoryDetail(newId);
   } else {
@@ -2407,8 +2433,9 @@ async function submitMemoryExpire(event: Event): Promise<void> {
   }
 
   closeActiveModal();
-  await loadMemoryList(currentSearchQuery);
+  await loadMemoryList(currentSearchQuery, record.id);
   await loadMemoryDetail(record.id);
+  memoryExpireBtn.focus();
 }
 
 async function submitMemoryDelete(event: Event): Promise<void> {
@@ -2526,6 +2553,10 @@ function wireMemoryLibraryControls(): void {
     quickCaptureStatus.textContent = "";
     quickCaptureStatus.removeAttribute("data-type");
     openModal(quickCaptureModal, qcTitle);
+  });
+  qcScope.addEventListener("change", () => {
+    qcScopeIdField.hidden = qcScope.value === "global";
+    if (qcScopeIdField.hidden) qcScopeId.value = "";
   });
   qcCancel.addEventListener("click", closeActiveModal);
   quickCaptureForm.addEventListener("submit", (event) => {

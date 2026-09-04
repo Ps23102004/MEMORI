@@ -114,7 +114,11 @@ Detail/History UI, Quick Capture, and browser controls for the owner mutation ba
   - Supersede modal for atomically retiring a memory with a replacement candidate.
   - Expire and Delete confirmation dialogs with explicit audit-backed confirmations.
 - Strict security & privacy guarantees:
-  - Zero persistence sinks (`localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`).
+  - No JS-readable persistence of bearer or memory content: `localStorage`,
+    `sessionStorage`, `indexedDB`, Cache API, and `document.cookie` never hold tokens,
+    CSRF values, or memory text. The daemon sets an `HttpOnly`, `SameSite=Strict`,
+    `Path=/v1/` CSRF-binding cookie that scripts cannot read; browser prefs use only
+    the documented `memori.appearance.v1` localStorage key.
   - Strict text DOM APIs: zero `innerHTML`, `outerHTML`, or `document.write`.
   - Independent stale guards (`libraryEpoch`) and `AbortController` cancellation for all asynchronous operations.
   - Full memory purge on authority loss: lock, authentication rejection, and session close synchronously
@@ -225,6 +229,70 @@ the exact next action (`P0-POLICY-UI-B`).
 - Verification: 431/431 tests passing, 25/25 a11y tests passing, 0 typecheck errors,
   0 lint errors, 158 formatted files, deterministic builds.
 
+## P0-CRUD-F1C browser evidence correction (current)
+
+### Confirmed gaps corrected
+
+The shipped F1C browser evidence was audited against the built artifacts and
+found overstated. Correction shipped without rewriting the Memory Library:
+
+- The built Playwright/axe gate never drove a complete Memory Library CRUD
+  journey; it now runs a 30+-step built journey at 1024x768 with exact
+  per-viewport owner-memory route counters (`memoryListReads`,
+  `memoryDetailReads`, `memoryHistoryReads`, `memoryCreates`,
+  `memoryMutations`, `memoryMutationStatusReads`, `memoryCsrfCeremonies`,
+  `unexpected`) asserted in addition to the 23 review routes.
+- The viewport matrix used 768x1024; it now uses the required 1024x768.
+- The gate asserted no cookie attributes; it now reads the real browser cookie
+  jar and requires the daemon CSRF cookie to be `HttpOnly`, `SameSite=Strict`,
+  and `Path=/v1/...`, and asserts clean `localStorage`/`sessionStorage`/
+  IndexedDB/Cache API/URL with respect to bearer, CSRF, and memory content.
+  Docs claiming "zero cookies"/"zero persistence" were corrected: the daemon
+  intentionally sets an `HttpOnly`, `SameSite=Strict`, `Path=/v1/` CSRF-binding
+  cookie that scripts cannot read; the truthful boundary is no JS-readable
+  bearer/memory state.
+- No durable Memory Library screenshots existed; the gate now writes ten
+  curated PNGs to `docs/screenshots/web-f1c/` (desktop journey, mobile, dark,
+  and high-contrast).
+
+### Runtime defects the journey exposed and fixed
+
+- Quick Capture and filter vocabularies used non-canonical enum values
+  (`fact`/`goal`/`context`/`constraint`/`reflection` types, `internal`/
+  `public`/`confidential` sensitivities, `user`/`assistant`/`vault` scopes)
+  that the daemon's strict wire schemas reject with 400 `invalid_request`;
+  the selects now offer the canonical 12 types, 4 sensitivities, and
+  6 scope kinds, with a required scope-identifier field for non-global scopes.
+- The browser client's memory summary/detail verification parser accepted an
+  invented enum (`unverified`/`user_verified`/`system_verified`) while the
+  daemon emits the canonical `VerificationState`
+  (`user_confirmed`/`assistant_proposed`/`imported`/`inferred`), so every
+  real memory list response was rejected as malformed. The parser and types
+  now match the shared wire contract.
+- Post-mutation detail reloads silently bailed because `loadMemoryList` reset
+  the selection before refetching, leaving the detail panel stuck in
+  "Loading…". List reloads now carry the intended selection id, and
+  Edit/Expire restore focus to their opener buttons.
+- Locking now synchronously purges Quick Capture and Edit dialog drafts and
+  status text (previously only the list/detail DOM was cleared).
+- The `.badge-type` cobalt text on the mineral field background measured
+  4.24:1; it now uses `--signal-strong` (5.85:1 on field) passing WCAG 2.1 AA
+  in light and dark schemes.
+
+### Verification
+
+- `pnpm typecheck` 0 errors; `pnpm lint` PASS; `pnpm format` 162 files;
+  unit 233/233; integration 277/277; security 327/327 (full 490/490 across 31
+  discovered `*.test.ts` files); a11y 26/26; production build PASS.
+- `pnpm test:e2e:built` PASS reporting
+  `viewports=5 axeSeriousCritical=0 axeAll=0 reviewRoutes=23
+memoryListReads=18 memoryDetailReads=14 memoryHistoryReads=1
+memoryCreates=2 memoryMutations=5 memoryMutationStatusReads=1
+memoryCsrfCeremonies=25` with `unexpected === 0` asserted per viewport.
+- Daemon/CLI/MCP bundle hashes are unchanged from the `eacfdbe` manifest; the
+  three web artifacts changed (css 41,575 `f464ce51`, js 211,873 `eabeedbf`,
+  html 37,892 `4673fc03`), consistent with a web-only correction.
+
 ## P0-POLICY-UI-A owner assistant profile backend (current)
 
 ### Scope shipped
@@ -322,7 +390,8 @@ reviewRoutes=23`) and `pnpm test:e2e:built`.
 - The visual Assistant Profiles screen and Policy Editor UI
   (`P0-POLICY-UI-B`) are deliberately not built; no owner web surface or
   browser route was added and no UI screenshot was taken. Context Passport UI
-  and F1C evidence correction remain untouched.
+  remains untouched. F1C browser evidence correction has since shipped as its
+  own checkpoint.
 
 ## P0-CRUD-F1A owner memory library reads
 
@@ -612,11 +681,21 @@ is claimed and the bound was not changed.
   standalone focused gate rebuilds current artifacts; the internal built variant
   lets `pnpm verify` build once.
 - The maintained gate starts a real disposable daemon and web server with
-  synthetic proposals. It covers 1440x900, 1280x800, 768x1024, 390x844, and
+  synthetic proposals. It covers 1440x900, 1280x800, 1024x768, 390x844, and
   360x800; exact query-free GETs; no prefetch; hostile-text inertness; held late-
   result suppression; Lock and real 401/session-close purge; safe focus; no
-  decision controls; no horizontal overflow; 19 review routes; and 15 axe scans
-  with zero violations. Temporary credentials are private and redacted, child
+  decision controls; no horizontal overflow; 23 exact review routes plus nine
+  exact owner-memory route counters; a per-viewport Memory Library light phase
+  (content-free list, row-to-detail navigation with focus restore, Quick Capture
+  open/cancel, compact-layout navigation, overflow, axe); and a full built
+  Memory Library CRUD journey at 1024x768 (Quick Capture create, deterministic
+  FTS narrowing and restore, expectedVersion edit to v2, metadata-only history,
+  server-side bump with deterministic 409 conflict that preserves the local
+  draft, refresh adoption of server state through v4, supersede, expire, delete
+  with FTS removal check, delayed detail that cannot repopulate after Lock, and
+  outcome_unknown recovery through the durable mutation-status route with
+  exactly one dispatched create); browser storage, cookie-attribute, and
+  URL-content inspection; and 21 axe scans with zero violations. Temporary credentials are private and redacted, child
   processes are terminated on readiness or test failure, and the temporary root
   is removed.
 - Curated synthetic release screenshots are stored in

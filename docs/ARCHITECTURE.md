@@ -207,14 +207,17 @@ exercises proposal list/detail and a related-memory summary, and runs the execut
 CLI and official MCP SDK client including active-handoff worker delivery. It then
 proves signal shutdown, port release, and cleanup of all three daemon workers.
 
-The maintained Playwright/axe Review Inbox gate starts a disposable daemon and
-web server with synthetic proposals and runs five viewports: 1440x900, 1280x800,
-768x1024, 390x844, and 360x800. It proves query-free exact owner GET routes, no
-detail prefetch, hostile proposal text remains inert, queue/detail responsive and
+The maintained Playwright/axe gate starts a disposable daemon and web server
+with synthetic proposals and runs five viewports: 1440x900, 1280x800, 1024x768,
+390x844, and 360x800. It proves query-free exact owner GET routes, no detail
+prefetch, hostile proposal text remains inert, queue/detail responsive and
 focus behavior, held late-result suppression, explicit Lock purge, real 401
-session-close purge, no mutation controls, no horizontal overflow, and zero axe
-violations across 15 scans. The package-pinned Chromium revision is provisioned
-explicitly with `pnpm setup:browsers`.
+session-close purge, no mutation controls, no horizontal overflow, zero axe
+violations across 21 scans, the 23 exact review routes plus nine exact
+owner-memory route counters, a full built Memory Library CRUD journey at
+1024x768, and real browser cookie-attribute/storage/URL inspection with ten
+durable screenshots under `docs/screenshots/web-f1c/`. The package-pinned
+Chromium revision is provisioned explicitly with `pnpm setup:browsers`.
 
 ## Owner memory mutations and history boundary
 
@@ -266,7 +269,9 @@ on top of the canonical owner memory read foundation established in P0-CRUD-F1A:
   safe random mutation IDs and status recovery. Owner CRUD controls (Edit with
   conflict detection, Supersede with replacement candidate, Expire with confirmation,
   and Delete with tombstone confirmation) operate behind the active owner session with
-  zero browser persistence (`localStorage`, `sessionStorage`, `indexedDB`, `cookies`),
+  no JS-readable browser persistence of bearer/CSRF/memory content (`localStorage`,
+  `sessionStorage`, `indexedDB`, Cache API, `document.cookie` stay clean; the daemon's
+  `HttpOnly`, `SameSite=Strict`, `Path=/v1/` CSRF cookie is unreadable to scripts),
   strict text DOM APIs (`textContent` only), request epoch stale guards, and synchronous
   purge upon session lock or credential rejection.
 

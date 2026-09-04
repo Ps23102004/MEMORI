@@ -502,14 +502,18 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
               <label for="memory-type-filter">Type</label>
               <select id="memory-type-filter" disabled>
                 <option value="">All types</option>
-                <option value="fact">Fact</option>
+                <option value="identity">Identity</option>
                 <option value="preference">Preference</option>
+                <option value="boundary">Boundary</option>
+                <option value="project">Project</option>
                 <option value="decision">Decision</option>
-                <option value="goal">Goal</option>
-                <option value="context">Context</option>
-                <option value="constraint">Constraint</option>
                 <option value="procedure">Procedure</option>
-                <option value="reflection">Reflection</option>
+                <option value="commitment">Commitment</option>
+                <option value="relationship">Relationship</option>
+                <option value="correction">Correction</option>
+                <option value="temporary">Temporary</option>
+                <option value="handoff">Handoff</option>
+                <option value="reference">Reference</option>
               </select>
             </div>
             <div class="filter-field">
@@ -528,9 +532,9 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
               <label for="memory-sensitivity-filter">Sensitivity</label>
               <select id="memory-sensitivity-filter" disabled>
                 <option value="">All sensitivities</option>
-                <option value="public">Public</option>
-                <option value="internal">Internal</option>
-                <option value="confidential">Confidential</option>
+                <option value="normal">Normal</option>
+                <option value="personal">Personal</option>
+                <option value="private">Private</option>
                 <option value="highly_sensitive">Highly Sensitive</option>
               </select>
             </div>
@@ -689,34 +693,53 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                 <div>
                   <label for="qc-type">Type <span class="req">*</span></label>
                   <select id="qc-type" required>
-                    <option value="fact">Fact</option>
+                    <option value="identity">Identity</option>
                     <option value="preference">Preference</option>
+                    <option value="boundary">Boundary</option>
+                    <option value="project">Project</option>
                     <option value="decision">Decision</option>
-                    <option value="goal">Goal</option>
-                    <option value="context">Context</option>
-                    <option value="constraint">Constraint</option>
                     <option value="procedure">Procedure</option>
-                    <option value="reflection">Reflection</option>
+                    <option value="commitment">Commitment</option>
+                    <option value="relationship">Relationship</option>
+                    <option value="correction">Correction</option>
+                    <option value="temporary">Temporary</option>
+                    <option value="handoff">Handoff</option>
+                    <option value="reference">Reference</option>
                   </select>
                 </div>
                 <div>
                   <label for="qc-scope">Scope</label>
                   <select id="qc-scope">
-                    <option value="user">User</option>
-                    <option value="assistant">Assistant</option>
-                    <option value="vault">Vault</option>
                     <option value="global">Global</option>
+                    <option value="project">Project</option>
+                    <option value="workspace">Workspace</option>
+                    <option value="person">Person</option>
+                    <option value="organization">Organization</option>
+                    <option value="topic">Topic</option>
                   </select>
                 </div>
+              </div>
+
+              <div id="qc-scope-id-field" hidden>
+                <label for="qc-scope-id">
+                  Scope id (required for non-global scopes)
+                </label>
+                <input
+                  id="qc-scope-id"
+                  type="text"
+                  maxlength="256"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
               </div>
 
               <div class="form-grid-2">
                 <div>
                   <label for="qc-sensitivity">Sensitivity</label>
                   <select id="qc-sensitivity">
-                    <option value="internal">Internal (default)</option>
-                    <option value="public">Public</option>
-                    <option value="confidential">Confidential</option>
+                    <option value="normal">Normal (default)</option>
+                    <option value="personal">Personal</option>
+                    <option value="private">Private</option>
                     <option value="highly_sensitive">Highly Sensitive</option>
                   </select>
                 </div>
@@ -783,22 +806,26 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                 <div>
                   <label for="edit-type">Type</label>
                   <select id="edit-type">
-                    <option value="fact">Fact</option>
+                    <option value="identity">Identity</option>
                     <option value="preference">Preference</option>
+                    <option value="boundary">Boundary</option>
+                    <option value="project">Project</option>
                     <option value="decision">Decision</option>
-                    <option value="goal">Goal</option>
-                    <option value="context">Context</option>
-                    <option value="constraint">Constraint</option>
                     <option value="procedure">Procedure</option>
-                    <option value="reflection">Reflection</option>
+                    <option value="commitment">Commitment</option>
+                    <option value="relationship">Relationship</option>
+                    <option value="correction">Correction</option>
+                    <option value="temporary">Temporary</option>
+                    <option value="handoff">Handoff</option>
+                    <option value="reference">Reference</option>
                   </select>
                 </div>
                 <div>
                   <label for="edit-sensitivity">Sensitivity</label>
                   <select id="edit-sensitivity">
-                    <option value="public">Public</option>
-                    <option value="internal">Internal</option>
-                    <option value="confidential">Confidential</option>
+                    <option value="normal">Normal (default)</option>
+                    <option value="personal">Personal</option>
+                    <option value="private">Private</option>
                     <option value="highly_sensitive">Highly Sensitive</option>
                   </select>
                 </div>
