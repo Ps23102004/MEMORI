@@ -940,3 +940,34 @@ export interface OwnerAssistantKnowledgeSimulationResult {
   activeHandoffId?: string;
   contentIncluded: false;
 }
+
+/** Owner-only exact composition request for one persisted assistant profile. */
+export interface OwnerAssistantContextPreviewRequest {
+  query?: string;
+  purpose?: string;
+  projectId?: string;
+  tokenBudget?: number;
+  includeActiveHandoff?: boolean;
+}
+
+/** Exact owner-readable Passport composed with the selected assistant policy. */
+export interface OwnerAssistantContextPreviewResult {
+  kind: "owner_assistant_context_preview";
+  schema: "memori-owner-assistant-context-preview/1";
+  assistantId: string;
+  policyId: string;
+  policyVersion: number;
+  effectiveQuery?: string;
+  effectivePurpose?: string;
+  effectiveProjectId?: string;
+  requestedTokenBudget?: number;
+  policyTokenBudget: number;
+  effectiveTokenBudget: number;
+  maxItems: number;
+  utf8Bytes: number;
+  truncated: boolean;
+  omittedReasonCounts: Record<string, number>;
+  activeHandoffId?: string;
+  passport: PassportPreview;
+  contentIncluded: true;
+}

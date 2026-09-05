@@ -155,26 +155,6 @@ function withoutVolatileToolReceipt(payload: Record<string, unknown>): unknown {
   } = rawReceipt as Record<string, unknown>;
   void _id;
   void _durationMs;
-  const passport = stable.passport;
-  if (
-    passport !== null &&
-    typeof passport === "object" &&
-    !Array.isArray(passport)
-  ) {
-    const passportRecord = passport as Record<string, unknown>;
-    if (typeof passportRecord.markdown === "string")
-      passportRecord.markdown = passportRecord.markdown.replace(
-        /^Generated: .*$/m,
-        "Generated: <request-time>",
-      );
-    const structure = passportRecord.structure;
-    if (
-      structure !== null &&
-      typeof structure === "object" &&
-      !Array.isArray(structure)
-    )
-      (structure as Record<string, unknown>).generatedAt = "<request-time>";
-  }
   return { ...stable, receipt: stableReceipt };
 }
 

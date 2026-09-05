@@ -12,6 +12,56 @@ function ranked(recs: ReturnType<typeof makeMemory>[], query = "dark mode") {
 }
 
 describe("context passport preview-hash stability", () => {
+  it("integrity-covers exact delivery text and stable input semantics", () => {
+    const delivery = {
+      schema: "memori-context-passport-hash/2",
+      input: {
+        assistantId: "a",
+        purpose: "review",
+        projectId: null,
+        query: "q",
+        vaultRevision: "r",
+        policyId: "p",
+        policyVersion: 1,
+        tokenBudget: 100,
+        includeActiveHandoff: false,
+      },
+      markdown: "# Passport\n- first",
+      items: [
+        {
+          kind: "memory",
+          ref: "mem:a@v1",
+          text: "- first",
+          section: "Supporting context",
+          explanation: { memoryId: "a" },
+        },
+      ],
+      omittedMemoryIds: [],
+      estimatedTokens: 2,
+      budgetExceeded: false,
+      structure: { purpose: "review" },
+    };
+    const first = computePassportHash(delivery);
+    assert.eq(
+      first,
+      computePassportHash({ ...delivery }),
+      "canonical delivery is deterministic",
+    );
+    assert.ok(
+      first !==
+        computePassportHash({ ...delivery, markdown: "# Passport\n- changed" }),
+      "markdown text is integrity-covered",
+    );
+    assert.ok(
+      first !==
+        computePassportHash({
+          ...delivery,
+          input: { ...delivery.input, query: "changed" },
+        }),
+      "effective query is integrity-covered",
+    );
+  });
+
   it("identical inputs + vault revision => identical payload hash", () => {
     const m = makeMemory({
       canonicalText: "use dark mode and vim",
@@ -181,12 +231,27 @@ describe("context passport preview-hash stability", () => {
     );
     assert.eq(
       result.payloadHash,
-      computePassportHash(
-        result.items.map((item) => item.ref),
-        input.vaultRevision,
-        input.policyId,
-        input.policyVersion,
-      ),
+      computePassportHash({
+        schema: "memori-context-passport-hash/2",
+        input: {
+          assistantId: input.assistantId,
+          purpose: input.purpose,
+          projectId: input.projectId,
+          query: null,
+          vaultRevision: input.vaultRevision,
+          policyId: input.policyId,
+          policyVersion: input.policyVersion,
+          tokenBudget: input.tokenBudget,
+          maxItems: null,
+          includeActiveHandoff: input.includeActiveHandoff === true,
+        },
+        markdown: result.markdown,
+        items: result.items,
+        omittedMemoryIds: result.omittedMemoryIds,
+        estimatedTokens: result.estimatedTokens,
+        budgetExceeded: result.budgetExceeded,
+        structure: result.structured,
+      }),
     );
     assert.eq(
       composePassport(input),

@@ -9,6 +9,7 @@ import { type Authority, AuthorityError } from "./authority.ts";
 import { type Caller, loadCredentialTable } from "./auth.ts";
 import type {
   OwnerAssistantKnowledgeSimulationRequest,
+  OwnerAssistantContextPreviewRequest,
   OwnerAssistantProfileCreateRequest,
   OwnerAssistantProfileMutationRequest,
 } from "@memori/schema";
@@ -1996,6 +1997,7 @@ function ownerRoute(pathname: string): boolean {
     ownerAssistantSubTarget(pathname, "/config") !== undefined ||
     ownerAssistantSubTarget(pathname, "/connection-test") !== undefined ||
     ownerAssistantSubTarget(pathname, "/simulate") !== undefined ||
+    ownerAssistantSubTarget(pathname, "/context-preview") !== undefined ||
     ownerAssistantMutationStatusId(pathname) !== undefined ||
     ownerAssistantDetailId(pathname) !== undefined ||
     pathname === "/v1/verify" ||
@@ -2549,6 +2551,25 @@ async function handleRequest(
           caller,
           assistantSimulateId,
           parsed.data as OwnerAssistantKnowledgeSimulationRequest,
+        ),
+        responseConfig,
+      );
+    }
+    const assistantContextPreviewId = ownerAssistantSubTarget(
+      pathname,
+      "/context-preview",
+    );
+    if (assistantContextPreviewId !== undefined && method === "POST") {
+      const parsed = assistantSimulateBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "invalid_request", responseConfig);
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerAssistantContextPreview(
+          caller,
+          assistantContextPreviewId,
+          parsed.data as OwnerAssistantContextPreviewRequest,
         ),
         responseConfig,
       );

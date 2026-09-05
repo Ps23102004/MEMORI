@@ -43,6 +43,8 @@ import type {
   OwnerAssistantConnectionTestResult,
   OwnerAssistantKnowledgeSimulationRequest,
   OwnerAssistantKnowledgeSimulationResult,
+  OwnerAssistantContextPreviewRequest,
+  OwnerAssistantContextPreviewResult,
   ProposalResult,
   ProposeRequest,
   PortableCommitRequest,
@@ -123,6 +125,8 @@ export type {
   OwnerAssistantConnectionTestResult,
   OwnerAssistantKnowledgeSimulationRequest,
   OwnerAssistantKnowledgeSimulationResult,
+  OwnerAssistantContextPreviewRequest,
+  OwnerAssistantContextPreviewResult,
 } from "@memori/schema";
 
 export interface Health {

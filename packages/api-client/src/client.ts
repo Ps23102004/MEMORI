@@ -19,6 +19,8 @@ import {
   validateOwnerAssistantConnectionTestResult,
   validateOwnerAssistantKnowledgeSimulationRequest,
   validateOwnerAssistantKnowledgeSimulationResult,
+  validateOwnerAssistantContextPreviewRequest,
+  validateOwnerAssistantContextPreviewResult,
   verifyMemoryRecordHash,
   MAX_MEMORY_RECORD_BYTES,
   type AccessReceiptV1,
@@ -38,6 +40,8 @@ import {
   type OwnerAssistantConnectionTestResult,
   type OwnerAssistantKnowledgeSimulationRequest,
   type OwnerAssistantKnowledgeSimulationResult,
+  type OwnerAssistantContextPreviewRequest,
+  type OwnerAssistantContextPreviewResult,
   type OwnerMemoryHistoryRequest,
   type OwnerMemoryHistoryResult,
   type OwnerMemoryHistorySummary,
@@ -2598,6 +2602,42 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
       validateOwnerAssistantKnowledgeSimulationResult(payload);
     } catch {
       return fail("invalid_response", "knowledge simulation result is invalid");
+    }
+    if (payload.assistantId !== id)
+      return fail("invalid_response", "assistant identity mismatch");
+    return payload;
+  }
+
+  async ownerAssistantContextPreview(
+    assistantId: string,
+    request: OwnerAssistantContextPreviewRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerAssistantContextPreviewResult> {
+    const id = ownerAssistantIdForRequest(assistantId);
+    try {
+      validateOwnerAssistantContextPreviewRequest(request);
+    } catch {
+      return fail(
+        "invalid_client_options",
+        "context preview request is invalid",
+      );
+    }
+    const payload = await this.request<unknown>(
+      "POST",
+      `/v1/owner/assistants/${encodeURIComponent(id)}/context-preview`,
+      request,
+      options,
+      "record",
+      false,
+      Math.min(
+        this.maxResponseBytes,
+        OWNER_ASSISTANT_SIMULATION_RESPONSE_BYTES,
+      ),
+    );
+    try {
+      validateOwnerAssistantContextPreviewResult(payload);
+    } catch {
+      return fail("invalid_response", "context preview result is invalid");
     }
     if (payload.assistantId !== id)
       return fail("invalid_response", "assistant identity mismatch");

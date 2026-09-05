@@ -31,6 +31,7 @@ const OWNER_ASSISTANT_MUTATION_STATUS_RESPONSE_BYTES = 64 * 1024;
 const OWNER_ASSISTANT_CONFIG_RESPONSE_BYTES = 64 * 1024;
 const OWNER_ASSISTANT_CONNECTION_RESPONSE_BYTES = 64 * 1024;
 const OWNER_ASSISTANT_SIMULATION_RESPONSE_BYTES = 512 * 1024;
+const OWNER_ASSISTANT_CONTEXT_PREVIEW_RESPONSE_BYTES = 512 * 1024;
 
 export interface BrowserOwnerStatus {
   vault: { id: string; indexRevision: number; available: boolean };
@@ -682,6 +683,11 @@ export interface BrowserOwnerSession {
     request: BrowserOwnerAssistantSimulationRequest,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerAssistantSimulationResult>>;
+  contextPreviewAssistant(
+    assistantId: string,
+    request: BrowserOwnerAssistantSimulationRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantContextPreviewResult>>;
   /** Observe automatic idle/authentication locks without receiving authority. */
   onClose(listener: () => void): () => void;
   /** Drops the bearer reference and aborts in-flight work; it does not rotate it. */
@@ -964,6 +970,35 @@ export interface BrowserOwnerAssistantSimulationResult {
   payloadHash: string;
   activeHandoffId?: string;
   contentIncluded: false;
+}
+
+export interface BrowserOwnerAssistantContextPreviewResult {
+  kind: "owner_assistant_context_preview";
+  schema: "memori-owner-assistant-context-preview/1";
+  assistantId: string;
+  policyId: string;
+  policyVersion: number;
+  effectiveQuery?: string;
+  effectivePurpose?: string;
+  effectiveProjectId?: string;
+  requestedTokenBudget?: number;
+  policyTokenBudget: number;
+  effectiveTokenBudget: number;
+  maxItems: number;
+  utf8Bytes: number;
+  truncated: boolean;
+  omittedReasonCounts: Record<string, number>;
+  activeHandoffId?: string;
+  passport: {
+    markdown: string;
+    items: Array<{ ref: string; section: string; text: string }>;
+    omittedMemoryIds: string[];
+    estimatedTokens: number;
+    budgetExceeded: boolean;
+    payloadHash: string;
+    structure: unknown;
+  };
+  contentIncluded: true;
 }
 
 const ERROR_MESSAGES: Record<BrowserOwnerErrorCode, string> = {
@@ -3349,6 +3384,357 @@ function parseBrowserOwnerAssistantSimulation(
   };
 }
 
+function parseBrowserOwnerAssistantContextPreview(
+  value: unknown,
+  expectedAssistantId: string,
+): BrowserOwnerAssistantContextPreviewResult | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "assistantId",
+      "policyId",
+      "policyVersion",
+      "policyTokenBudget",
+      "effectiveTokenBudget",
+      "maxItems",
+      "utf8Bytes",
+      "truncated",
+      "omittedReasonCounts",
+      "passport",
+      "contentIncluded",
+    ],
+    [
+      "effectiveQuery",
+      "effectivePurpose",
+      "effectiveProjectId",
+      "requestedTokenBudget",
+      "activeHandoffId",
+    ],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_assistant_context_preview" ||
+    row.schema !== "memori-owner-assistant-context-preview/1" ||
+    row.assistantId !== expectedAssistantId ||
+    row.contentIncluded !== true ||
+    typeof row.policyId !== "string" ||
+    typeof row.policyVersion !== "number" ||
+    !Number.isSafeInteger(row.policyVersion) ||
+    row.policyVersion < 1 ||
+    typeof row.truncated !== "boolean"
+  )
+    return;
+  const positive = [
+    row.policyTokenBudget,
+    row.effectiveTokenBudget,
+    row.maxItems,
+  ];
+  if (
+    positive.some(
+      (entry) =>
+        typeof entry !== "number" || !Number.isSafeInteger(entry) || entry < 1,
+    ) ||
+    typeof row.utf8Bytes !== "number" ||
+    !Number.isSafeInteger(row.utf8Bytes) ||
+    row.utf8Bytes < 0 ||
+    row.utf8Bytes > 40_000
+  )
+    return;
+  const passportRow = exactRecord(row.passport, [
+    "markdown",
+    "items",
+    "omittedMemoryIds",
+    "estimatedTokens",
+    "budgetExceeded",
+    "payloadHash",
+    "structure",
+  ]);
+  if (
+    passportRow === undefined ||
+    typeof passportRow.markdown !== "string" ||
+    new TextEncoder().encode(passportRow.markdown).byteLength > 40_000 ||
+    typeof passportRow.estimatedTokens !== "number" ||
+    !Number.isSafeInteger(passportRow.estimatedTokens) ||
+    passportRow.estimatedTokens < 0 ||
+    typeof passportRow.budgetExceeded !== "boolean" ||
+    typeof passportRow.payloadHash !== "string" ||
+    !/^[0-9a-f]{64}$/.test(passportRow.payloadHash) ||
+    !Array.isArray(passportRow.items) ||
+    !Array.isArray(passportRow.omittedMemoryIds)
+  )
+    return;
+  if (
+    row.utf8Bytes !== new TextEncoder().encode(passportRow.markdown).byteLength
+  )
+    return;
+  const items: Array<{ ref: string; section: string; text: string }> = [];
+  const itemByRef = new Map<string, { section: string; text: string }>();
+  let memoryItems = 0;
+  const sections = new Set([
+    "Boundaries and corrections",
+    "Active project state",
+    "Preferences relevant to this task",
+    "Current handoff",
+    "Supporting context",
+  ]);
+  for (const value of passportRow.items) {
+    const item = exactRecord(value, ["ref", "section", "text"]);
+    if (
+      item === undefined ||
+      typeof item.ref !== "string" ||
+      typeof item.section !== "string" ||
+      typeof item.text !== "string"
+    )
+      return;
+    const reference =
+      /^(?:mem|handoff):([A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?)@v([1-9][0-9]*)$/.exec(
+        item.ref,
+      );
+    if (
+      reference === null ||
+      proposalId(reference[1], 128) === undefined ||
+      !sections.has(item.section) ||
+      boundedUtf8(item.text, 40_000) === undefined ||
+      itemByRef.has(item.ref)
+    )
+      return;
+    if (!passportRow.markdown.includes(item.text)) return;
+    items.push({ ref: item.ref, section: item.section, text: item.text });
+    itemByRef.set(item.ref, { section: item.section, text: item.text });
+    if (item.ref.startsWith("mem:")) memoryItems++;
+  }
+  if (
+    items.length > (row.maxItems as number) + 1 ||
+    memoryItems > (row.maxItems as number) ||
+    passportRow.omittedMemoryIds.some(
+      (id) =>
+        typeof id !== "string" ||
+        proposalId(id.startsWith("handoff:") ? id.slice(8) : id, 128) ===
+          undefined,
+    ) ||
+    passportRow.omittedMemoryIds.length > 1_000
+  )
+    return;
+  if (
+    new Set(passportRow.omittedMemoryIds).size !==
+    passportRow.omittedMemoryIds.length
+  )
+    return;
+  if (
+    !isRecord(row.omittedReasonCounts) ||
+    Object.keys(row.omittedReasonCounts).length > 64
+  )
+    return;
+  const policyId = proposalId(row.policyId, 128);
+  if (
+    policyId === undefined ||
+    (passportRow.estimatedTokens as number) >
+      (row.effectiveTokenBudget as number)
+  )
+    return;
+  const expectedBudget = Math.min(
+    (row.requestedTokenBudget as number | undefined) ??
+      (row.policyTokenBudget as number),
+    row.policyTokenBudget as number,
+  );
+  if (row.effectiveTokenBudget !== expectedBudget) return;
+  const omittedMemoryIds = passportRow.omittedMemoryIds as unknown[];
+  const structure = exactRecord(passportRow.structure, [
+    "purpose",
+    "projectId",
+    "vaultRevision",
+    "policyId",
+    "policyVersion",
+    "sections",
+    "items",
+    "omittedMemoryIds",
+  ]);
+  if (
+    structure === undefined ||
+    structure.purpose !== (row.effectivePurpose ?? "general") ||
+    structure.projectId !== (row.effectiveProjectId ?? null) ||
+    structure.policyId !== row.policyId ||
+    structure.policyVersion !== row.policyVersion ||
+    boundedUtf8(structure.vaultRevision, 128) === undefined ||
+    !isRecord(structure.sections) ||
+    !Array.isArray(structure.items) ||
+    !Array.isArray(structure.omittedMemoryIds) ||
+    structure.items.length !== items.length ||
+    structure.omittedMemoryIds.length !== omittedMemoryIds.length ||
+    structure.omittedMemoryIds.some(
+      (id, index) => id !== omittedMemoryIds[index],
+    )
+  )
+    return;
+  for (const [section, values] of Object.entries(structure.sections)) {
+    if (
+      !sections.has(section) ||
+      !Array.isArray(values) ||
+      values.length > 1_001 ||
+      values.some(
+        (text) =>
+          typeof text !== "string" || boundedUtf8(text, 40_000) === undefined,
+      )
+    )
+      return;
+  }
+  const expectedSectionTexts = new Map<string, string[]>();
+  for (const item of items) {
+    const texts = expectedSectionTexts.get(item.section) ?? [];
+    texts.push(item.text);
+    expectedSectionTexts.set(item.section, texts);
+  }
+  if (Object.keys(structure.sections).length !== expectedSectionTexts.size)
+    return;
+  for (const [section, expected] of expectedSectionTexts) {
+    const values = structure.sections[section];
+    if (
+      !Array.isArray(values) ||
+      values.length !== expected.length ||
+      expected.some((text, index) => text !== values[index])
+    )
+      return;
+  }
+  for (const [index, entry] of structure.items.entries()) {
+    const item = exactRecord(entry, ["ref", "section", "explanation"]);
+    if (
+      item === undefined ||
+      typeof item.ref !== "string" ||
+      typeof item.section !== "string"
+    )
+      return;
+    const paired = itemByRef.get(item.ref);
+    const texts = structure.sections[item.section];
+    if (
+      paired === undefined ||
+      item.ref !== items[index]?.ref ||
+      paired.section !== item.section ||
+      !Array.isArray(texts) ||
+      !texts.includes(paired.text)
+    )
+      return;
+    const explanation = exactRecord(item.explanation, [
+      "memoryId",
+      "version",
+      "section",
+      "rationale",
+      "score",
+      "sensitivity",
+      "verification",
+      "stale",
+      "conflict",
+    ]);
+    const reference =
+      /^(?:mem|handoff):([A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?)@v([1-9][0-9]*)$/.exec(
+        item.ref,
+      );
+    if (
+      explanation === undefined ||
+      proposalId(explanation.memoryId as string, 128) === undefined ||
+      explanation.section !== item.section ||
+      boundedUtf8(explanation.rationale, 512) === undefined ||
+      typeof explanation.score !== "number" ||
+      !Number.isFinite(explanation.score) ||
+      !["normal", "personal", "private", "highly_sensitive"].includes(
+        explanation.sensitivity as string,
+      ) ||
+      ![
+        "user_confirmed",
+        "assistant_proposed",
+        "imported",
+        "inferred",
+      ].includes(explanation.verification as string) ||
+      typeof explanation.stale !== "boolean" ||
+      typeof explanation.conflict !== "boolean" ||
+      typeof explanation.version !== "number" ||
+      !Number.isSafeInteger(explanation.version) ||
+      explanation.version < 1 ||
+      reference === null ||
+      explanation.memoryId !== reference[1] ||
+      explanation.version !== Number(reference[2])
+    )
+      return;
+  }
+  const omittedReasonCounts: Record<string, number> = {};
+  for (const key of Object.keys(row.omittedReasonCounts).sort()) {
+    const count = row.omittedReasonCounts[key];
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
+      return;
+    omittedReasonCounts[key] = count;
+  }
+  const optionalText = (
+    key:
+      | "effectiveQuery"
+      | "effectivePurpose"
+      | "effectiveProjectId"
+      | "activeHandoffId",
+  ) => {
+    const value = row[key];
+    return value === undefined || typeof value === "string" ? value : undefined;
+  };
+  if (
+    [
+      "effectiveQuery",
+      "effectivePurpose",
+      "effectiveProjectId",
+      "activeHandoffId",
+    ].some(
+      (key) =>
+        row[key] !== undefined &&
+        optionalText(key as "effectiveQuery") === undefined,
+    )
+  )
+    return;
+  if (
+    row.requestedTokenBudget !== undefined &&
+    (typeof row.requestedTokenBudget !== "number" ||
+      !Number.isSafeInteger(row.requestedTokenBudget) ||
+      row.requestedTokenBudget < 1 ||
+      row.requestedTokenBudget > 20_000)
+  )
+    return;
+  return {
+    kind: row.kind,
+    schema: row.schema,
+    assistantId: row.assistantId,
+    policyId,
+    policyVersion: row.policyVersion,
+    ...(row.effectiveQuery === undefined
+      ? {}
+      : { effectiveQuery: row.effectiveQuery as string }),
+    ...(row.effectivePurpose === undefined
+      ? {}
+      : { effectivePurpose: row.effectivePurpose as string }),
+    ...(row.effectiveProjectId === undefined
+      ? {}
+      : { effectiveProjectId: row.effectiveProjectId as string }),
+    ...(row.requestedTokenBudget === undefined
+      ? {}
+      : { requestedTokenBudget: row.requestedTokenBudget as number }),
+    policyTokenBudget: row.policyTokenBudget as number,
+    effectiveTokenBudget: row.effectiveTokenBudget as number,
+    maxItems: row.maxItems as number,
+    utf8Bytes: row.utf8Bytes,
+    truncated: row.truncated,
+    omittedReasonCounts,
+    ...(row.activeHandoffId === undefined
+      ? {}
+      : { activeHandoffId: row.activeHandoffId as string }),
+    passport: {
+      markdown: passportRow.markdown,
+      items,
+      omittedMemoryIds: passportRow.omittedMemoryIds as string[],
+      estimatedTokens: passportRow.estimatedTokens,
+      budgetExceeded: passportRow.budgetExceeded,
+      payloadHash: passportRow.payloadHash,
+      structure: passportRow.structure,
+    },
+    contentIncluded: true,
+  };
+}
+
 function parseCsrf(value: unknown): string | undefined {
   const row = exactRecord(value, ["csrfToken"]);
   return row !== undefined &&
@@ -4574,6 +4960,46 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     return this.simulateAssistantKnowledge(assistantId, request, options);
   }
 
+  async contextPreviewAssistant(
+    assistantIdInput: string,
+    request: BrowserOwnerAssistantSimulationRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerAssistantContextPreviewResult>> {
+    const id = proposalId(assistantIdInput, 64);
+    const body = buildAssistantSimulationBody(request);
+    if (id === undefined || body === undefined)
+      return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        `/v1/owner/assistants/${id}/context-preview`,
+        body,
+        OWNER_ASSISTANT_CONTEXT_PREVIEW_RESPONSE_BYTES,
+        (value: unknown) => parseBrowserOwnerAssistantContextPreview(value, id),
+        options,
+        false,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
   async verify(
     options: BrowserOwnerRequestOptions = {},
   ): Promise<BrowserOwnerResult<BrowserOwnerVerifyReport>> {
@@ -4641,6 +5067,7 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | `/v1/owner/assistants/${string}/config`
       | `/v1/owner/assistants/${string}/connection-test`
       | `/v1/owner/assistants/${string}/simulate`
+      | `/v1/owner/assistants/${string}/context-preview`
       | `/v1/owner/assistant-mutations/${string}`,
     body: unknown,
     maximumResponseBytes: number,

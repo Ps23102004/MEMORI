@@ -49,6 +49,8 @@ import type {
   OwnerAssistantMutationOperation,
   OwnerAssistantMutationStatusValue,
   OwnerAssistantKnowledgeSimulationItem,
+  OwnerAssistantContextPreviewRequest,
+  OwnerAssistantContextPreviewResult,
 } from "@memori/schema";
 import {
   contentHashOf,
@@ -80,6 +82,8 @@ import {
   validateOwnerAssistantConnectionTestResult,
   validateOwnerAssistantKnowledgeSimulationRequest,
   validateOwnerAssistantKnowledgeSimulationResult,
+  validateOwnerAssistantContextPreviewRequest,
+  validateOwnerAssistantContextPreviewResult,
 } from "@memori/schema";
 import { filterByPolicy } from "@memori/policy";
 import {
@@ -1623,6 +1627,9 @@ export class Authority {
       policyVersion: caller.role === "owner" ? 1 : caller.policy.version,
       ranked: rankedForPassport,
       tokenBudget,
+      ...(effectiveMaxItems === undefined
+        ? {}
+        : { maxItems: effectiveMaxItems }),
       ...(activeHandoff !== undefined
         ? { activeHandoff, includeActiveHandoff: true }
         : {}),
@@ -5803,6 +5810,91 @@ export class Authority {
         throw new AuthorityError(
           "internal",
           "knowledge simulation could not be verified",
+        );
+      }
+      return result;
+    });
+  }
+
+  /**
+   * Owner-only exact composition for one persisted assistant. This is a pure
+   * read: it shares the assistant delivery path but deliberately writes no
+   * receipt, event, proposal, or memory.
+   */
+  async ownerAssistantContextPreview(
+    caller: Caller,
+    assistantId: string,
+    req: OwnerAssistantContextPreviewRequest,
+  ): Promise<OwnerAssistantContextPreviewResult> {
+    this.assertOwner(caller);
+    Authority.assertAssistantRouteId(assistantId);
+    try {
+      validateOwnerAssistantContextPreviewRequest(req);
+    } catch {
+      throw new AuthorityError(
+        "invalid_request",
+        "context preview request is invalid",
+      );
+    }
+    return this.withPortableRead(async () => {
+      const policy = this.readPolicies().get(assistantId);
+      if (policy === undefined)
+        throw new AuthorityError(
+          "not_found",
+          "assistant profile is unavailable",
+        );
+      const nowIso = this.clock();
+      if (policy.enabled !== true || Authority.profileExpiredAt(policy, nowIso))
+        throw new AuthorityError(
+          "not_authorized",
+          "assistant profile is unavailable",
+        );
+      const composed = await this.composeFreshParts(
+        { role: "assistant", assistantId, policy },
+        req,
+        "preview",
+      );
+      const result: OwnerAssistantContextPreviewResult = {
+        kind: "owner_assistant_context_preview",
+        schema: "memori-owner-assistant-context-preview/1",
+        assistantId,
+        policyId: policy.policyId,
+        policyVersion: policy.version,
+        ...(req.query === undefined ? {} : { effectiveQuery: req.query }),
+        ...(composed.context.declaredPurpose === "general" &&
+        req.purpose === undefined
+          ? {}
+          : { effectivePurpose: composed.context.declaredPurpose }),
+        ...(composed.context.projectId === undefined
+          ? {}
+          : { effectiveProjectId: composed.context.projectId }),
+        ...(req.tokenBudget === undefined
+          ? {}
+          : { requestedTokenBudget: req.tokenBudget }),
+        policyTokenBudget: policy.tokenBudget,
+        effectiveTokenBudget: Math.min(
+          req.tokenBudget ?? policy.tokenBudget,
+          policy.tokenBudget,
+        ),
+        maxItems: policy.maxItems,
+        utf8Bytes: new TextEncoder().encode(composed.passport.markdown)
+          .byteLength,
+        truncated:
+          composed.passport.budgetExceeded ||
+          composed.selected.length < composed.allowedCandidateCount,
+        omittedReasonCounts: composed.omittedReasonCounts,
+        ...(composed.activeHandoffId === undefined
+          ? {}
+          : { activeHandoffId: composed.activeHandoffId }),
+        passport: composed.passport,
+        contentIncluded: true,
+      };
+      try {
+        validateOwnerAssistantContextPreviewResult(result);
+      } catch {
+        throw new AuthorityError(
+          "internal",
+          "context preview could not be verified",
         );
       }
       return result;

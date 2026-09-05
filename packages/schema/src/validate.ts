@@ -14,6 +14,8 @@ import type {
   OwnerAssistantConnectionTestResult,
   OwnerAssistantKnowledgeSimulationRequest,
   OwnerAssistantKnowledgeSimulationResult,
+  OwnerAssistantContextPreviewRequest,
+  OwnerAssistantContextPreviewResult,
   OwnerAssistantProfileCreateRequest,
   OwnerAssistantProfileDetailResult,
   OwnerAssistantProfileListResult,
@@ -73,6 +75,12 @@ const SENSITIVITIES = [
   "personal",
   "private",
   "highly_sensitive",
+] as const;
+const VERIFICATIONS = [
+  "user_confirmed",
+  "assistant_proposed",
+  "imported",
+  "inferred",
 ] as const;
 const VERIFICATION_STATES = [
   "user_confirmed",
@@ -283,7 +291,7 @@ function boundedText(
     (!allowEmpty && value.length === 0) ||
     value.includes("\0") ||
     hasUnpairedSurrogate(value) ||
-    Buffer.byteLength(value, "utf8") > maxBytes
+    new TextEncoder().encode(value).byteLength > maxBytes
   )
     throw new SchemaError(field, "must be bounded UTF-8 text");
   return value;
@@ -2508,6 +2516,525 @@ export function validateOwnerAssistantKnowledgeSimulationRequest(
     root,
     "simulationRequest",
     MAX_OWNER_ASSISTANT_SIMULATION_REQUEST_BYTES,
+  );
+}
+
+export function validateOwnerAssistantContextPreviewRequest(
+  value: unknown,
+): asserts value is OwnerAssistantContextPreviewRequest {
+  validateOwnerAssistantKnowledgeSimulationRequest(value);
+}
+
+export function validateOwnerAssistantContextPreviewResult(
+  value: unknown,
+): asserts value is OwnerAssistantContextPreviewResult {
+  const root = objectAt(value, "contextPreviewResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "assistantId",
+      "policyId",
+      "policyVersion",
+      "policyTokenBudget",
+      "effectiveTokenBudget",
+      "maxItems",
+      "utf8Bytes",
+      "truncated",
+      "omittedReasonCounts",
+      "passport",
+      "contentIncluded",
+    ],
+    [
+      "effectiveQuery",
+      "effectivePurpose",
+      "effectiveProjectId",
+      "requestedTokenBudget",
+      "activeHandoffId",
+    ],
+    "contextPreviewResult",
+  );
+  rejectPresentUndefined(
+    root,
+    [
+      "effectiveQuery",
+      "effectivePurpose",
+      "effectiveProjectId",
+      "requestedTokenBudget",
+      "activeHandoffId",
+    ],
+    "contextPreviewResult",
+  );
+  if (
+    root.kind !== "owner_assistant_context_preview" ||
+    root.schema !== "memori-owner-assistant-context-preview/1" ||
+    root.contentIncluded !== true
+  )
+    throw new SchemaError(
+      "contextPreviewResult",
+      "has an invalid discriminator",
+    );
+  safeResourceId(root.assistantId, "contextPreviewResult.assistantId", 64);
+  safeResourceId(root.policyId, "contextPreviewResult.policyId", 128);
+  positiveInteger(
+    root.policyVersion,
+    "contextPreviewResult.policyVersion",
+    2_147_483_647,
+  );
+  positiveInteger(
+    root.policyTokenBudget,
+    "contextPreviewResult.policyTokenBudget",
+    20_000,
+  );
+  positiveInteger(
+    root.effectiveTokenBudget,
+    "contextPreviewResult.effectiveTokenBudget",
+    20_000,
+  );
+  positiveInteger(root.maxItems, "contextPreviewResult.maxItems", 1_000);
+  nonNegativeInteger(root.utf8Bytes, "contextPreviewResult.utf8Bytes", 40_000);
+  if (typeof root.truncated !== "boolean")
+    throw new SchemaError(
+      "contextPreviewResult.truncated",
+      "must be a boolean",
+    );
+  if (Object.hasOwn(root, "requestedTokenBudget"))
+    positiveInteger(
+      root.requestedTokenBudget,
+      "contextPreviewResult.requestedTokenBudget",
+      20_000,
+    );
+  if (Object.hasOwn(root, "effectiveQuery"))
+    boundedText(
+      root.effectiveQuery,
+      "contextPreviewResult.effectiveQuery",
+      8_000,
+      false,
+    );
+  if (Object.hasOwn(root, "effectivePurpose"))
+    boundedText(
+      root.effectivePurpose,
+      "contextPreviewResult.effectivePurpose",
+      256,
+      false,
+    );
+  if (Object.hasOwn(root, "effectiveProjectId"))
+    safeResourceId(
+      root.effectiveProjectId,
+      "contextPreviewResult.effectiveProjectId",
+      128,
+    );
+  if (Object.hasOwn(root, "activeHandoffId"))
+    safeResourceId(
+      root.activeHandoffId,
+      "contextPreviewResult.activeHandoffId",
+      128,
+    );
+  const omissions = objectAt(
+    root.omittedReasonCounts,
+    "contextPreviewResult.omittedReasonCounts",
+  );
+  if (Object.keys(omissions).length > 64)
+    throw new SchemaError(
+      "contextPreviewResult.omittedReasonCounts",
+      "has too many entries",
+    );
+  for (const [reason, count] of Object.entries(omissions)) {
+    boundedText(
+      reason,
+      `contextPreviewResult.omittedReasonCounts.${reason}`,
+      64,
+      false,
+    );
+    nonNegativeInteger(
+      count,
+      `contextPreviewResult.omittedReasonCounts.${reason}`,
+      1_000_000,
+    );
+  }
+  const passport = objectAt(root.passport, "contextPreviewResult.passport");
+  exactKeys(
+    passport,
+    [
+      "markdown",
+      "items",
+      "omittedMemoryIds",
+      "estimatedTokens",
+      "budgetExceeded",
+      "payloadHash",
+      "structure",
+    ],
+    [],
+    "contextPreviewResult.passport",
+  );
+  const markdown = boundedText(
+    passport.markdown,
+    "contextPreviewResult.passport.markdown",
+    40_000,
+    true,
+  );
+  if (new TextEncoder().encode(markdown).byteLength !== root.utf8Bytes)
+    throw new SchemaError(
+      "contextPreviewResult.utf8Bytes",
+      "must match exact Markdown UTF-8 bytes",
+    );
+  const sections = [
+    "Boundaries and corrections",
+    "Active project state",
+    "Preferences relevant to this task",
+    "Current handoff",
+    "Supporting context",
+  ];
+  const passportItems = arrayAt(
+    passport.items,
+    "contextPreviewResult.passport.items",
+    1_001,
+  );
+  const itemByRef = new Map<string, { section: string; text: string }>();
+  let memoryItems = 0;
+  for (const [index, value] of passportItems.entries()) {
+    const item = objectAt(
+      value,
+      `contextPreviewResult.passport.items[${index}]`,
+    );
+    exactKeys(
+      item,
+      ["ref", "section", "text"],
+      [],
+      `contextPreviewResult.passport.items[${index}]`,
+    );
+    const ref = boundedText(
+      item.ref,
+      `contextPreviewResult.passport.items[${index}].ref`,
+      160,
+      false,
+    );
+    const memory =
+      /^mem:([A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?)@v([1-9][0-9]*)$/.exec(
+        ref,
+      );
+    const handoff =
+      /^handoff:([A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?)@v([1-9][0-9]*)$/.exec(
+        ref,
+      );
+    if (memory === null && handoff === null)
+      throw new SchemaError(
+        `contextPreviewResult.passport.items[${index}].ref`,
+        "must be a safe memory or handoff reference",
+      );
+    if (memory !== null) {
+      safeResourceId(
+        memory[1],
+        `contextPreviewResult.passport.items[${index}].ref`,
+        128,
+      );
+      memoryItems++;
+    } else if (handoff !== null) {
+      safeResourceId(
+        handoff![1],
+        `contextPreviewResult.passport.items[${index}].ref`,
+        128,
+      );
+    }
+    const section = member(
+      item.section,
+      sections,
+      `contextPreviewResult.passport.items[${index}].section`,
+    );
+    const text = boundedText(
+      item.text,
+      `contextPreviewResult.passport.items[${index}].text`,
+      40_000,
+      false,
+    );
+    if (!markdown.includes(text) || itemByRef.has(ref))
+      throw new SchemaError(
+        `contextPreviewResult.passport.items[${index}]`,
+        "must be unique and appear in Markdown",
+      );
+    itemByRef.set(ref, { section, text });
+  }
+  if (
+    memoryItems > (root.maxItems as number) ||
+    passportItems.length > (root.maxItems as number) + 1
+  )
+    throw new SchemaError(
+      "contextPreviewResult.passport.items",
+      "exceeds the assistant item cap",
+    );
+  const omittedIds = arrayAt(
+    passport.omittedMemoryIds,
+    "contextPreviewResult.passport.omittedMemoryIds",
+    1_001,
+  );
+  const omitted = new Set<string>();
+  for (const [index, value] of omittedIds.entries()) {
+    const id = boundedText(
+      value,
+      `contextPreviewResult.passport.omittedMemoryIds[${index}]`,
+      136,
+      false,
+    );
+    const candidate = id.startsWith("handoff:")
+      ? id.slice("handoff:".length)
+      : id;
+    safeResourceId(
+      candidate,
+      `contextPreviewResult.passport.omittedMemoryIds[${index}]`,
+      128,
+    );
+    if (omitted.has(id))
+      throw new SchemaError(
+        `contextPreviewResult.passport.omittedMemoryIds[${index}]`,
+        "must be unique",
+      );
+    omitted.add(id);
+  }
+  nonNegativeInteger(
+    passport.estimatedTokens,
+    "contextPreviewResult.passport.estimatedTokens",
+    100_000_000,
+  );
+  if (
+    (passport.estimatedTokens as number) > (root.effectiveTokenBudget as number)
+  )
+    throw new SchemaError(
+      "contextPreviewResult.passport.estimatedTokens",
+      "must not exceed the effective token budget",
+    );
+  if (
+    typeof passport.budgetExceeded !== "boolean" ||
+    typeof passport.payloadHash !== "string" ||
+    !/^[0-9a-f]{64}$/.test(passport.payloadHash)
+  )
+    throw new SchemaError("contextPreviewResult.passport", "is invalid");
+  const expectedBudget = Math.min(
+    Object.hasOwn(root, "requestedTokenBudget")
+      ? (root.requestedTokenBudget as number)
+      : (root.policyTokenBudget as number),
+    root.policyTokenBudget as number,
+  );
+  if (root.effectiveTokenBudget !== expectedBudget)
+    throw new SchemaError(
+      "contextPreviewResult.effectiveTokenBudget",
+      "must be the policy-clamped requested budget",
+    );
+  const structure = objectAt(
+    passport.structure,
+    "contextPreviewResult.passport.structure",
+  );
+  exactKeys(
+    structure,
+    [
+      "purpose",
+      "projectId",
+      "vaultRevision",
+      "policyId",
+      "policyVersion",
+      "sections",
+      "items",
+      "omittedMemoryIds",
+    ],
+    [],
+    "contextPreviewResult.passport.structure",
+  );
+  if (
+    structure.purpose !== (root.effectivePurpose ?? "general") ||
+    structure.projectId !== (root.effectiveProjectId ?? null) ||
+    structure.policyId !== root.policyId ||
+    structure.policyVersion !== root.policyVersion
+  )
+    throw new SchemaError(
+      "contextPreviewResult.passport.structure",
+      "must agree with effective preview metadata",
+    );
+  boundedText(
+    structure.vaultRevision,
+    "contextPreviewResult.passport.structure.vaultRevision",
+    128,
+    false,
+  );
+  const structuredSections = objectAt(
+    structure.sections,
+    "contextPreviewResult.passport.structure.sections",
+  );
+  const expectedSectionTexts = new Map<string, string[]>();
+  for (const item of itemByRef.values()) {
+    const texts = expectedSectionTexts.get(item.section) ?? [];
+    texts.push(item.text);
+    expectedSectionTexts.set(item.section, texts);
+  }
+  if (Object.keys(structuredSections).length !== expectedSectionTexts.size)
+    throw new SchemaError(
+      "contextPreviewResult.passport.structure.sections",
+      "must exactly represent Passport sections",
+    );
+  for (const key of Object.keys(structuredSections)) {
+    if (!sections.includes(key))
+      throw new SchemaError(
+        "contextPreviewResult.passport.structure.sections",
+        "contains an unknown section",
+      );
+    const values = arrayAt(
+      structuredSections[key],
+      `contextPreviewResult.passport.structure.sections.${key}`,
+      1_001,
+    );
+    for (const [index, text] of values.entries())
+      boundedText(
+        text,
+        `contextPreviewResult.passport.structure.sections.${key}[${index}]`,
+        40_000,
+        false,
+      );
+    const expected = expectedSectionTexts.get(key);
+    if (
+      expected === undefined ||
+      expected.length !== values.length ||
+      expected.some((text, index) => text !== values[index])
+    )
+      throw new SchemaError(
+        `contextPreviewResult.passport.structure.sections.${key}`,
+        "must match Passport item text and order",
+      );
+  }
+  const structuredItems = arrayAt(
+    structure.items,
+    "contextPreviewResult.passport.structure.items",
+    1_001,
+  );
+  if (structuredItems.length !== passportItems.length)
+    throw new SchemaError(
+      "contextPreviewResult.passport.structure.items",
+      "must match Passport items",
+    );
+  for (const [index, value] of structuredItems.entries()) {
+    const item = objectAt(
+      value,
+      `contextPreviewResult.passport.structure.items[${index}]`,
+    );
+    exactKeys(
+      item,
+      ["ref", "section", "explanation"],
+      [],
+      `contextPreviewResult.passport.structure.items[${index}]`,
+    );
+    const passportItem = passportItems[index] as Record<string, unknown>;
+    const paired = itemByRef.get(item.ref as string);
+    if (
+      paired === undefined ||
+      item.ref !== passportItem.ref ||
+      paired.section !== item.section
+    )
+      throw new SchemaError(
+        `contextPreviewResult.passport.structure.items[${index}]`,
+        "must match a Passport item",
+      );
+    const sectionValues = structuredSections[item.section as string];
+    if (!Array.isArray(sectionValues) || !sectionValues.includes(paired.text))
+      throw new SchemaError(
+        `contextPreviewResult.passport.structure.items[${index}]`,
+        "must appear in its structured section",
+      );
+    const explanation = objectAt(
+      item.explanation,
+      `contextPreviewResult.passport.structure.items[${index}].explanation`,
+    );
+    exactKeys(
+      explanation,
+      [
+        "memoryId",
+        "version",
+        "section",
+        "rationale",
+        "score",
+        "sensitivity",
+        "verification",
+        "stale",
+        "conflict",
+      ],
+      [],
+      `contextPreviewResult.passport.structure.items[${index}].explanation`,
+    );
+    safeResourceId(
+      explanation.memoryId,
+      `contextPreviewResult.passport.structure.items[${index}].explanation.memoryId`,
+      128,
+    );
+    positiveInteger(
+      explanation.version,
+      `contextPreviewResult.passport.structure.items[${index}].explanation.version`,
+      2_147_483_647,
+    );
+    const reference =
+      /^(?:mem|handoff):([A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?)@v([1-9][0-9]*)$/.exec(
+        item.ref as string,
+      );
+    if (
+      reference === null ||
+      explanation.memoryId !== reference[1] ||
+      explanation.version !== Number(reference[2])
+    )
+      throw new SchemaError(
+        `contextPreviewResult.passport.structure.items[${index}].explanation`,
+        "must bind the referenced item identity and version",
+      );
+    if (explanation.section !== item.section)
+      throw new SchemaError(
+        `contextPreviewResult.passport.structure.items[${index}].explanation.section`,
+        "must match the item section",
+      );
+    boundedText(
+      explanation.rationale,
+      `contextPreviewResult.passport.structure.items[${index}].explanation.rationale`,
+      512,
+      false,
+    );
+    if (
+      typeof explanation.score !== "number" ||
+      !Number.isFinite(explanation.score)
+    )
+      throw new SchemaError(
+        `contextPreviewResult.passport.structure.items[${index}].explanation.score`,
+        "must be finite",
+      );
+    member(
+      explanation.sensitivity,
+      SENSITIVITIES,
+      `contextPreviewResult.passport.structure.items[${index}].explanation.sensitivity`,
+    );
+    member(
+      explanation.verification,
+      VERIFICATIONS,
+      `contextPreviewResult.passport.structure.items[${index}].explanation.verification`,
+    );
+    if (
+      typeof explanation.stale !== "boolean" ||
+      typeof explanation.conflict !== "boolean"
+    )
+      throw new SchemaError(
+        `contextPreviewResult.passport.structure.items[${index}].explanation`,
+        "must contain boolean flags",
+      );
+  }
+  const structuredOmitted = arrayAt(
+    structure.omittedMemoryIds,
+    "contextPreviewResult.passport.structure.omittedMemoryIds",
+    1_001,
+  );
+  if (
+    structuredOmitted.length !== omittedIds.length ||
+    structuredOmitted.some((id, index) => id !== omittedIds[index])
+  )
+    throw new SchemaError(
+      "contextPreviewResult.passport.structure.omittedMemoryIds",
+      "must match Passport omissions",
+    );
+  serializedBytes(
+    root,
+    "contextPreviewResult",
+    MAX_OWNER_ASSISTANT_SIMULATION_BYTES,
   );
 }
 

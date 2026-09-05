@@ -17,7 +17,6 @@ export interface InclusionExplanation {
   score: number;
   sensitivity: string;
   verification: string;
-  ageDays: number;
   stale: boolean;
   conflict: boolean;
 }
@@ -43,6 +42,7 @@ export interface PassportInput {
   activeHandoff?: HandoffCapsuleV1;
   excludedMemoryIds?: string[]; // one-time exclusions
   tokenBudget: number;
+  maxItems?: number;
   includeActiveHandoff?: boolean;
 }
 
@@ -98,7 +98,6 @@ function renderMarkdown(
   lines.push(`# MEMORI Context Passport`);
   lines.push(`Purpose: ${input.purpose ?? "general"}`);
   lines.push(`Project: ${input.projectId ?? "none"}`);
-  lines.push(`Generated: ${input.nowIso}`);
   lines.push(`Vault revision: ${input.vaultRevision}`);
   lines.push(`Policy: ${input.policyId}/v${input.policyVersion}`);
   lines.push("");
@@ -143,18 +142,13 @@ export interface PassportResult {
 }
 
 /**
- * Determine a stable payload hash over the *same* inputs+vault revision.
- * Computed over canonical structured form so the preview hash matches delivery.
+ * Determine a stable hash over the complete delivered Passport representation.
+ * Wall-clock generation metadata is intentionally not delivered: equivalent
+ * authorization and ranking results over the same vault snapshot have the
+ * same delivery bytes and hash.
  */
-export function computePassportHash(
-  pairs: string[],
-  revision: string,
-  policyId: string,
-  policyVersion: number,
-): string {
-  return sha256(
-    canonicalStringify({ pairs, revision, policyId, policyVersion }),
-  );
+export function computePassportHash(delivery: unknown): string {
+  return sha256(canonicalStringify(delivery));
 }
 
 export function composePassport(input: PassportInput): PassportResult {
@@ -177,9 +171,6 @@ export function composePassport(input: PassportInput): PassportResult {
       omittedMemoryIds.push(rec.id);
       continue; // trim lowest-priority items first after higher ones are placed
     }
-    const ageMs = input.nowIso
-      ? new Date(input.nowIso).getTime() - new Date(rec.updatedAt).getTime()
-      : 0;
     const candidate: ContextItem = {
       kind: "memory",
       ref: refOf(rec),
@@ -193,7 +184,6 @@ export function composePassport(input: PassportInput): PassportResult {
         score: Number(score.toFixed(4)),
         sensitivity: rec.sensitivity,
         verification: rec.verification,
-        ageDays: Math.floor(ageMs / 86400000),
         stale: false, // only active records are composed
         conflict: rec.relations.contradicts.length > 0,
       },
@@ -226,7 +216,6 @@ export function composePassport(input: PassportInput): PassportResult {
           score: 0,
           sensitivity: "normal",
           verification: "user_confirmed",
-          ageDays: 0,
           stale: false,
           conflict: false,
         },
@@ -250,7 +239,6 @@ export function composePassport(input: PassportInput): PassportResult {
   const structured = {
     purpose: input.purpose ?? "general",
     projectId: input.projectId ?? null,
-    generatedAt: input.nowIso,
     vaultRevision: input.vaultRevision,
     policyId: input.policyId,
     policyVersion: input.policyVersion,
@@ -265,13 +253,27 @@ export function composePassport(input: PassportInput): PassportResult {
     omittedMemoryIds,
   };
 
-  const pairs = items.map((i) => i.ref);
-  const payloadHash = computePassportHash(
-    pairs,
-    input.vaultRevision,
-    input.policyId,
-    input.policyVersion,
-  );
+  const payloadHash = computePassportHash({
+    schema: "memori-context-passport-hash/2",
+    input: {
+      assistantId: input.assistantId,
+      purpose: input.purpose ?? "general",
+      projectId: input.projectId ?? null,
+      query: input.query ?? null,
+      vaultRevision: input.vaultRevision,
+      policyId: input.policyId,
+      policyVersion: input.policyVersion,
+      tokenBudget: input.tokenBudget,
+      maxItems: input.maxItems ?? null,
+      includeActiveHandoff: input.includeActiveHandoff === true,
+    },
+    markdown,
+    items,
+    omittedMemoryIds,
+    estimatedTokens: usedTokens,
+    budgetExceeded,
+    structure: structured,
+  });
 
   return {
     markdown,
