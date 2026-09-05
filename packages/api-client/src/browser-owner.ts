@@ -32,6 +32,36 @@ const OWNER_ASSISTANT_CONFIG_RESPONSE_BYTES = 64 * 1024;
 const OWNER_ASSISTANT_CONNECTION_RESPONSE_BYTES = 64 * 1024;
 const OWNER_ASSISTANT_SIMULATION_RESPONSE_BYTES = 512 * 1024;
 const OWNER_ASSISTANT_CONTEXT_PREVIEW_RESPONSE_BYTES = 512 * 1024;
+const OWNER_ACTIVITY_RESPONSE_BYTES = 512 * 1024;
+
+export interface BrowserOwnerActivityFilters {
+  kind?: "receipt" | "audit_event";
+  assistantId?: string;
+  operation?: "search" | "preview" | "deliver" | "read_handoff";
+  eventType?: string;
+  projectId?: string;
+  policyVersion?: number;
+  from?: string;
+  to?: string;
+  limit?: number;
+  cursor?: string;
+}
+export interface BrowserOwnerActivityList {
+  kind: "owner_activity_list";
+  schema: "memori-owner-activity-list/1";
+  vaultId: string;
+  vaultRevision: string;
+  normalizedFilters: BrowserOwnerActivityFilters;
+  activities: Record<string, unknown>[];
+  nextCursor?: string;
+}
+export interface BrowserOwnerActivityDetail {
+  kind: "owner_activity_detail";
+  schema: "memori-owner-activity-detail/1";
+  vaultId: string;
+  vaultRevision: string;
+  activity: Record<string, unknown>;
+}
 
 export interface BrowserOwnerStatus {
   vault: { id: string; indexRevision: number; available: boolean };
@@ -552,6 +582,15 @@ export interface BrowserOwnerSession {
   status(
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerStatus>>;
+  activityList(
+    filters?: BrowserOwnerActivityFilters,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerActivityList>>;
+  activityDetail(
+    kind: "receipt" | "audit_event",
+    id: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerActivityDetail>>;
   /** Read-like POST used to prove the protected CSRF transport. */
   verify(
     options?: BrowserOwnerRequestOptions,
@@ -1035,8 +1074,570 @@ function positiveSafeInteger(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
 }
 
+function safeId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(value) &&
+    value.length <= 128
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validActivityFilters(value: BrowserOwnerActivityFilters): boolean {
+  const keys = new Set([
+    "kind",
+    "assistantId",
+    "operation",
+    "eventType",
+    "projectId",
+    "policyVersion",
+    "from",
+    "to",
+    "limit",
+    "cursor",
+  ]);
+  if (Object.keys(value).some((key) => !keys.has(key))) return false;
+  if (
+    value.kind !== undefined &&
+    value.kind !== "receipt" &&
+    value.kind !== "audit_event"
+  )
+    return false;
+  if (
+    value.operation !== undefined &&
+    !["search", "preview", "deliver", "read_handoff"].includes(value.operation)
+  )
+    return false;
+  if (
+    value.limit !== undefined &&
+    (!Number.isInteger(value.limit) || value.limit < 1 || value.limit > 100)
+  )
+    return false;
+  if (
+    value.policyVersion !== undefined &&
+    (!Number.isSafeInteger(value.policyVersion) || value.policyVersion < 1)
+  )
+    return false;
+  if (
+    value.cursor !== undefined &&
+    (typeof value.cursor !== "string" ||
+      value.cursor.length === 0 ||
+      new TextEncoder().encode(value.cursor).byteLength > 512)
+  )
+    return false;
+  for (const date of [value.from, value.to])
+    if (
+      date !== undefined &&
+      (typeof date !== "string" ||
+        Number.isNaN(Date.parse(date)) ||
+        new Date(date).toISOString() !== date)
+    )
+      return false;
+  if (
+    typeof value.from === "string" &&
+    typeof value.to === "string" &&
+    value.from > value.to
+  )
+    return false;
+  return Object.values(value).every(
+    (entry) =>
+      entry === undefined ||
+      typeof entry === "string" ||
+      typeof entry === "number",
+  );
+}
+
+function parseActivityList(
+  value: unknown,
+): BrowserOwnerActivityList | undefined {
+  if (
+    !isRecord(value) ||
+    !exactRecord(
+      value,
+      [
+        "kind",
+        "schema",
+        "vaultId",
+        "vaultRevision",
+        "normalizedFilters",
+        "activities",
+      ],
+      ["nextCursor"],
+    ) ||
+    value.kind !== "owner_activity_list" ||
+    value.schema !== "memori-owner-activity-list/1" ||
+    !safeId(value.vaultId) ||
+    typeof value.vaultRevision !== "string" ||
+    !isRecord(value.normalizedFilters) ||
+    !validActivityFilters(value.normalizedFilters) ||
+    !Array.isArray(value.activities) ||
+    value.activities.length > 100 ||
+    !value.activities.every((entry) => validActivity(entry)) ||
+    (value.nextCursor !== undefined &&
+      (typeof value.nextCursor !== "string" ||
+        value.nextCursor.length === 0 ||
+        new TextEncoder().encode(value.nextCursor).byteLength > 512))
+  )
+    return undefined;
+  if (
+    new Set(value.activities.map((row) => row.id)).size !==
+    value.activities.length
+  )
+    return undefined;
+  return value as unknown as BrowserOwnerActivityList;
+}
+function parseActivityDetail(
+  value: unknown,
+): BrowserOwnerActivityDetail | undefined {
+  if (
+    !isRecord(value) ||
+    !exactRecord(
+      value,
+      ["kind", "schema", "vaultId", "vaultRevision", "activity"],
+      [],
+    ) ||
+    value.kind !== "owner_activity_detail" ||
+    value.schema !== "memori-owner-activity-detail/1" ||
+    !safeId(value.vaultId) ||
+    typeof value.vaultRevision !== "string" ||
+    !validActivity(value.activity, true)
+  )
+    return undefined;
+  return value as unknown as BrowserOwnerActivityDetail;
+}
+
+function validActivity(
+  value: unknown,
+  detail = false,
+): value is Record<string, unknown> {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    typeof value.timestamp !== "string" ||
+    Number.isNaN(Date.parse(value.timestamp)) ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.timestamp) ||
+    new Date(value.timestamp).toISOString() !== value.timestamp
+  )
+    return false;
+  if (value.kind === "receipt")
+    return (
+      !!exactRecord(
+        value,
+        [
+          "kind",
+          "id",
+          "timestamp",
+          "assistantId",
+          "operation",
+          "declaredPurpose",
+          "policyId",
+          "policyVersion",
+          "vaultRevision",
+          "returnedCount",
+          "redactedCount",
+          "omittedCount",
+          "payloadHash",
+          "estimatedTokens",
+          "durationMs",
+        ],
+        detail
+          ? [
+              "projectId",
+              "outcome",
+              "returnedRefs",
+              "redactedMemoryIds",
+              "omittedReasonCounts",
+              "queryHash",
+            ]
+          : ["projectId", "outcome"],
+      ) &&
+      safeId(value.id) &&
+      safeId(value.assistantId) &&
+      ["search", "preview", "deliver", "read_handoff"].includes(
+        value.operation as string,
+      ) &&
+      typeof value.declaredPurpose === "string" &&
+      safeId(value.policyId) &&
+      positiveSafeInteger(value.policyVersion as number) &&
+      typeof value.vaultRevision === "string" &&
+      /^[0-9a-f]{64}$/.test(value.payloadHash as string) &&
+      [
+        value.returnedCount,
+        value.redactedCount,
+        value.omittedCount,
+        value.estimatedTokens,
+        value.durationMs,
+      ].every(
+        (n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0,
+      ) &&
+      (value.projectId === undefined || safeId(value.projectId)) &&
+      (value.outcome === undefined ||
+        ["useful", "not_useful", "incorrect", "unknown"].includes(
+          value.outcome as string,
+        )) &&
+      (!detail || validReceiptDetail(value))
+    );
+  if (value.kind === "audit_event")
+    return (
+      !!exactRecord(
+        value,
+        ["kind", "id", "timestamp", "eventType", "actor"],
+        [
+          "assistantId",
+          "operation",
+          "logicalTargetKind",
+          "logicalTargetId",
+          "status",
+          "version",
+          "hash",
+          "durationMs",
+          "counts",
+          "booleans",
+          "decision",
+          "decisionNotePresent",
+          "originalCanonicalHash",
+          "targetMemoryId",
+          "mutationId",
+        ],
+      ) &&
+      /^[0-9a-f]{64}$/.test(value.id) &&
+      safeId(value.eventType) &&
+      (value.actor === "owner" || value.actor === "assistant") &&
+      [
+        "assistantId",
+        "operation",
+        "logicalTargetKind",
+        "logicalTargetId",
+        "status",
+      ].every(
+        (key) =>
+          value[key] === undefined ||
+          (typeof value[key] === "string" &&
+            value[key].length > 0 &&
+            value[key].length <= 128),
+      ) &&
+      (value.version === undefined ||
+        positiveSafeInteger(value.version as number)) &&
+      (value.durationMs === undefined ||
+        (typeof value.durationMs === "number" &&
+          Number.isSafeInteger(value.durationMs) &&
+          value.durationMs >= 0)) &&
+      (value.hash === undefined ||
+        (typeof value.hash === "string" &&
+          /^[0-9a-f]{64}$/.test(value.hash))) &&
+      validActivityCounts(value.counts) &&
+      validActivityBooleans(value.booleans) &&
+      (value.decision === undefined ||
+        ["approve", "edit_and_approve", "reject", "merge"].includes(
+          value.decision as string,
+        )) &&
+      (value.decisionNotePresent === undefined ||
+        typeof value.decisionNotePresent === "boolean") &&
+      (value.originalCanonicalHash === undefined ||
+        (typeof value.originalCanonicalHash === "string" &&
+          /^[0-9a-f]{64}$/.test(value.originalCanonicalHash))) &&
+      (value.targetMemoryId === undefined || safeId(value.targetMemoryId)) &&
+      (value.mutationId === undefined || safeId(value.mutationId)) &&
+      validActivityEventShape(value)
+    );
+  return false;
+}
+
+function validReceiptDetail(value: Record<string, unknown>): boolean {
+  if (
+    value.queryHash !== undefined &&
+    (typeof value.queryHash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(value.queryHash))
+  )
+    return false;
+  if (
+    !Array.isArray(value.returnedRefs) ||
+    value.returnedRefs.length !== value.returnedCount ||
+    !value.returnedRefs.every(
+      (ref) =>
+        isRecord(ref) &&
+        !!exactRecord(ref, ["memoryId", "version"], []) &&
+        safeId(ref.memoryId) &&
+        positiveSafeInteger(ref.version as number),
+    )
+  )
+    return false;
+  if (
+    !Array.isArray(value.redactedMemoryIds) ||
+    value.redactedMemoryIds.length !== value.redactedCount ||
+    !value.redactedMemoryIds.every(safeId)
+  )
+    return false;
+  if (
+    !isRecord(value.omittedReasonCounts) ||
+    !validActivityCounts(value.omittedReasonCounts) ||
+    Object.values(value.omittedReasonCounts).reduce<number>(
+      (total, entry) => total + (entry as number),
+      0,
+    ) !== value.omittedCount
+  )
+    return false;
+  return true;
+}
+
+function validActivityCounts(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value) || Object.keys(value).length > 16) return false;
+  return Object.entries(value).every(
+    ([key, entry]) =>
+      /^[A-Za-z0-9_][A-Za-z0-9_-]{0,126}[A-Za-z0-9_]$/.test(key) &&
+      typeof entry === "number" &&
+      Number.isSafeInteger(entry) &&
+      entry >= 0 &&
+      entry <= 2_147_483_647,
+  );
+}
+
+function validActivityBooleans(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value) || Object.keys(value).length > 16) return false;
+  return Object.entries(value).every(
+    ([key, entry]) =>
+      /^[A-Za-z0-9_][A-Za-z0-9_-]{0,126}[A-Za-z0-9_]$/.test(key) &&
+      typeof entry === "boolean",
+  );
+}
+
+function validActivityEventShape(value: Record<string, unknown>): boolean {
+  const event = value.eventType;
+  const allowed: Record<string, string[]> = {
+    quarantine: [],
+    propose: [
+      "assistantId",
+      "operation",
+      "status",
+      "logicalTargetKind",
+      "logicalTargetId",
+      "counts",
+      "durationMs",
+    ],
+    owner_memory_mutation: [
+      "operation",
+      "logicalTargetKind",
+      "logicalTargetId",
+      "mutationId",
+      "targetMemoryId",
+      "version",
+      "hash",
+    ],
+    proposal_decision: [
+      "operation",
+      "status",
+      "logicalTargetKind",
+      "logicalTargetId",
+      "decision",
+      "decisionNotePresent",
+      "counts",
+      "targetMemoryId",
+      "version",
+      "hash",
+      "booleans",
+      "originalCanonicalHash",
+    ],
+    durable_upsert: ["logicalTargetKind", "logicalTargetId", "version", "hash"],
+    delete_memory: ["logicalTargetKind", "logicalTargetId", "booleans"],
+    create_policy: ["assistantId"],
+    index_rebuild: ["counts"],
+    owner_assistant_mutation: [
+      "assistantId",
+      "operation",
+      "logicalTargetKind",
+      "logicalTargetId",
+      "mutationId",
+    ],
+  };
+  const extras = Object.keys(value).filter(
+    (key) =>
+      !new Set([
+        "kind",
+        "id",
+        "timestamp",
+        "eventType",
+        "actor",
+        ...(allowed[event as string] ?? []),
+      ]).has(key),
+  );
+  if (extras.length > 0) return false;
+  const has = (...keys: string[]) =>
+    keys.every((key) => Object.hasOwn(value, key));
+  const exactCounts = (...keys: string[]) =>
+    isRecord(value.counts) &&
+    Object.keys(value.counts).length === keys.length &&
+    keys.every((key) =>
+      Object.hasOwn(value.counts as Record<string, unknown>, key),
+    );
+  const exactBooleans = (...keys: string[]) =>
+    isRecord(value.booleans) &&
+    Object.keys(value.booleans).length === keys.length &&
+    keys.every((key) =>
+      Object.hasOwn(value.booleans as Record<string, unknown>, key),
+    );
+  if (event === "quarantine") return value.actor === "owner";
+  if (event === "propose")
+    return (
+      has(
+        "assistantId",
+        "operation",
+        "status",
+        "logicalTargetKind",
+        "logicalTargetId",
+        "counts",
+        "durationMs",
+      ) &&
+      value.actor === "assistant" &&
+      value.logicalTargetKind === "proposal" &&
+      value.status === "pending" &&
+      ["create", "update", "supersede", "expire", "delete_request"].includes(
+        value.operation as string,
+      ) &&
+      exactCounts("duplicates", "conflicts")
+    );
+  if (event === "owner_memory_mutation")
+    return (
+      has(
+        "operation",
+        "logicalTargetKind",
+        "logicalTargetId",
+        "mutationId",
+        "version",
+        "hash",
+      ) &&
+      value.actor === "owner" &&
+      value.logicalTargetKind === "memory" &&
+      ["create", "update", "supersede", "expire"].includes(
+        value.operation as string,
+      ) &&
+      (["create", "update"].includes(value.operation as string)
+        ? value.targetMemoryId === undefined
+        : safeId(value.targetMemoryId)) &&
+      (value.operation !== "expire" ||
+        value.targetMemoryId === value.logicalTargetId)
+    );
+  if (event === "proposal_decision")
+    return (
+      has(
+        "operation",
+        "status",
+        "logicalTargetKind",
+        "logicalTargetId",
+        "decision",
+        "decisionNotePresent",
+      ) &&
+      value.actor === "owner" &&
+      value.logicalTargetKind === "proposal" &&
+      ["create", "update", "supersede", "expire", "delete_request"].includes(
+        value.operation as string,
+      ) &&
+      (
+        {
+          approve: "approved",
+          edit_and_approve: "edited_and_approved",
+          reject: "rejected",
+          merge: "merged",
+        } as Record<string, string>
+      )[value.decision as string] === value.status &&
+      validDecisionEffects(value, exactCounts, exactBooleans)
+    );
+  if (event === "durable_upsert")
+    return (
+      has("logicalTargetKind", "logicalTargetId", "version", "hash") &&
+      value.actor === "owner" &&
+      value.logicalTargetKind === "memory"
+    );
+  if (event === "delete_memory")
+    return (
+      has("logicalTargetKind", "logicalTargetId", "booleans") &&
+      value.actor === "owner" &&
+      value.logicalTargetKind === "memory" &&
+      exactBooleans(
+        "tombstoned",
+        "alreadyTombstoned",
+        "removedCanonical",
+        "indexPurged",
+        "cleanupPending",
+      )
+    );
+  if (event === "create_policy")
+    return has("assistantId") && value.actor === "owner";
+  if (event === "index_rebuild")
+    return has("counts") && value.actor === "owner" && exactCounts("entries");
+  if (event === "owner_assistant_mutation")
+    return (
+      has(
+        "assistantId",
+        "operation",
+        "logicalTargetKind",
+        "logicalTargetId",
+        "mutationId",
+      ) &&
+      value.actor === "owner" &&
+      value.logicalTargetKind === "mutation" &&
+      [
+        "create",
+        "update",
+        "enable",
+        "disable",
+        "set_expiry",
+        "rotate_credential",
+      ].includes(value.operation as string)
+    );
+  return false;
+}
+
+function validDecisionEffects(
+  value: Record<string, unknown>,
+  exactCounts: (...keys: string[]) => boolean,
+  exactBooleans: (...keys: string[]) => boolean,
+): boolean {
+  const has = (key: string) => Object.hasOwn(value, key);
+  if (has("counts") && value.decision !== "merge") return false;
+  if (has("originalCanonicalHash") && value.decision !== "edit_and_approve")
+    return false;
+  const effects = [
+    "targetMemoryId",
+    "version",
+    "hash",
+    "booleans",
+    "counts",
+    "originalCanonicalHash",
+  ].filter(has);
+  if (value.decision === "reject") return effects.length === 0;
+  if (value.operation === "delete_request")
+    return (
+      safeId(value.targetMemoryId) &&
+      exactBooleans("deleted") &&
+      value.booleans !== undefined &&
+      (value.booleans as Record<string, unknown>).deleted === true &&
+      !has("version") &&
+      !has("hash") &&
+      !has("counts")
+    );
+  if (
+    !safeId(value.targetMemoryId) ||
+    !has("version") ||
+    !has("hash") ||
+    has("booleans")
+  )
+    return false;
+  if (value.counts !== undefined && !exactCounts("duplicateIds")) return false;
+  if (value.decision === "merge")
+    return (
+      (value.operation === "create" || value.operation === "update") &&
+      exactCounts("duplicateIds") &&
+      ((value.counts as Record<string, unknown>).duplicateIds as number) >= 1
+    );
+  return (
+    value.originalCanonicalHash === undefined ||
+    value.decision === "edit_and_approve"
+  );
 }
 
 function exactRecord(
@@ -4283,6 +4884,57 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     return result;
   }
 
+  async activityList(
+    filters: BrowserOwnerActivityFilters = {},
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerActivityList>> {
+    if (!validActivityFilters(filters)) return failure("invalid_options");
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters))
+      if (value !== undefined) query.set(key, String(value));
+    const route: "/v1/owner/activity" | `/v1/owner/activity?${string}` =
+      query.size === 0 ? "/v1/owner/activity" : `/v1/owner/activity?${query}`;
+    const result = await this.#request(
+      "GET",
+      route,
+      undefined,
+      OWNER_ACTIVITY_RESPONSE_BYTES,
+      parseActivityList,
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async activityDetail(
+    kind: "receipt" | "audit_event",
+    id: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerActivityDetail>> {
+    if (
+      (kind !== "receipt" && kind !== "audit_event") ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(id)
+    )
+      return failure("invalid_options");
+    const result = await this.#request(
+      "GET",
+      `/v1/owner/activity/${kind}/${id}`,
+      undefined,
+      OWNER_ACTIVITY_RESPONSE_BYTES,
+      parseActivityDetail,
+      options,
+      false,
+    );
+    if (
+      result.ok &&
+      (result.value.activity.id !== id || result.value.activity.kind !== kind)
+    )
+      return failure("malformed_response");
+    if (result.ok) this.#touch();
+    return result;
+  }
+
   async proposalList(
     options: BrowserOwnerRequestOptions = {},
   ): Promise<BrowserOwnerResult<BrowserOwnerProposalList>> {
@@ -5051,6 +5703,10 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | "/v1/csrf"
       | "/v1/verify"
       | "/v1/owner/proposals"
+      | "/v1/owner/activity"
+      | `/v1/owner/activity?${string}`
+      | `/v1/owner/activity/receipt/${string}`
+      | `/v1/owner/activity/audit_event/${string}`
       | `/v1/owner/proposals/${string}`
       | `/v1/owner/proposals/${string}/decision`
       | "/v1/owner/memories"

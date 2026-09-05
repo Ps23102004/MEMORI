@@ -1,0 +1,311 @@
+{
+  "gate": "web-context-e2e",
+  "viewports": 5,
+  "modes": 5,
+  "journeys": 1,
+  "axeViolations": 0,
+  "assistantReceipts": 8,
+  "cases": [
+    {
+      "viewport": "1440x900",
+      "mode": "light",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1440x900",
+      "mode": "dark",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1440x900",
+      "mode": "high-contrast",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1440x900",
+      "mode": "reduced-transparency",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1440x900",
+      "mode": "reduced-motion",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1280x800",
+      "mode": "light",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1280x800",
+      "mode": "dark",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1280x800",
+      "mode": "high-contrast",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1280x800",
+      "mode": "reduced-transparency",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1280x800",
+      "mode": "reduced-motion",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1024x768",
+      "mode": "light",
+      "axe": 0,
+      "counters": {
+        "csrf": 8,
+        "ownerPreview": 8,
+        "profileDetail": 4,
+        "profileList": 1,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1024x768",
+      "mode": "dark",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1024x768",
+      "mode": "high-contrast",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1024x768",
+      "mode": "reduced-transparency",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "1024x768",
+      "mode": "reduced-motion",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "390x844",
+      "mode": "light",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "390x844",
+      "mode": "dark",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "390x844",
+      "mode": "high-contrast",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "390x844",
+      "mode": "reduced-transparency",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "390x844",
+      "mode": "reduced-motion",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "360x800",
+      "mode": "light",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "360x800",
+      "mode": "dark",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "360x800",
+      "mode": "high-contrast",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "360x800",
+      "mode": "reduced-transparency",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    },
+    {
+      "viewport": "360x800",
+      "mode": "reduced-motion",
+      "axe": 0,
+      "counters": {
+        "csrf": 1,
+        "ownerPreview": 1,
+        "profileDetail": 1,
+        "profileList": 0,
+        "unknown": 0
+      }
+    }
+  ],
+  "cleanup": "completed"
+}

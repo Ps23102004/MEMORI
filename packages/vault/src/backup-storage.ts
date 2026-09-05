@@ -40,6 +40,9 @@ import { registerStrictRestoreVerifier } from "./backup-restore.ts";
 const POSIX_MODES = process.platform !== "win32";
 const BACKUP_DIRECTORY_MODE = 0o700n;
 const BACKUP_FILE_MODE = 0o600n;
+// Exactly five audit leaves exist: three serialized authority logs plus the
+// two excluded runtime mutation registries that are only boundary-inspected.
+const AUDIT_INVENTORY_LIMIT = 5;
 
 interface DirectoryIdentity {
   dev: bigint;
@@ -709,6 +712,103 @@ function strictPolicies(
   return { inventory, policies };
 }
 
+/**
+ * Runtime mutation replay/status registries inside the audit directory are
+ * excluded from the portable backup contract by design. They are still part
+ * of the inspected source boundary: exact names, no-follow current-UID regular
+ * files, single-link inode identity, bounded stat size charged to the source
+ * budget, and final revalidation. Their bytes are never read or copied into a
+ * bundle.
+ */
+function inspectExcludedRegistry(
+  directory: BoundDirectory,
+  filename: string,
+  component: string,
+  budget: SourceBudget,
+  captured: CapturedFile[],
+  absent: AbsentFile[],
+): void {
+  assertDirectory(directory);
+  const filePath = path.join(directory.path, filename);
+  const currentUid = process.getuid?.();
+  const ownedByCurrentUser = (stats: fs.BigIntStats): boolean =>
+    !POSIX_MODES ||
+    currentUid === undefined ||
+    stats.uid === BigInt(currentUid);
+  let beforeStats: fs.BigIntStats;
+  try {
+    beforeStats = fs.lstatSync(filePath, { bigint: true });
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error;
+    assertDirectory(directory);
+    try {
+      fs.lstatSync(filePath, { bigint: true });
+      fail("storage_changed", "backup source changed during access");
+    } catch (secondError) {
+      if (secondError instanceof BackupStorageError) throw secondError;
+      if (errorCode(secondError) !== "ENOENT") throw secondError;
+    }
+    assertDirectory(directory);
+    absent.push({ path: filePath, directory });
+    return;
+  }
+  if (
+    beforeStats.isSymbolicLink() ||
+    !beforeStats.isFile() ||
+    beforeStats.nlink !== 1n ||
+    beforeStats.size < 0n ||
+    beforeStats.size > BigInt(MAX_AUDIT_LOG_FILE_BYTES) ||
+    beforeStats.size > BigInt(Number.MAX_SAFE_INTEGER) ||
+    !ownedByCurrentUser(beforeStats)
+  )
+    fail("invalid_storage", "backup source audit storage is invalid");
+  const before = fileIdentity(beforeStats);
+  chargeSource(
+    budget,
+    component,
+    Number(before.size),
+    MAX_AUDIT_LOG_FILE_BYTES,
+  );
+  let descriptor: number | undefined;
+  let succeeded = false;
+  try {
+    descriptor = fs.openSync(
+      filePath,
+      fs.constants.O_RDONLY | requireNoFollow(),
+    );
+    const openedStats = fs.fstatSync(descriptor, { bigint: true });
+    if (
+      !openedStats.isFile() ||
+      openedStats.nlink !== 1n ||
+      !ownedByCurrentUser(openedStats) ||
+      !sameFile(before, fileIdentity(openedStats))
+    )
+      fail("storage_changed", "backup source changed during access");
+    const finalDescriptor = fs.fstatSync(descriptor, { bigint: true });
+    const finalPath = fs.lstatSync(filePath, { bigint: true });
+    if (
+      !finalDescriptor.isFile() ||
+      finalDescriptor.nlink !== 1n ||
+      !ownedByCurrentUser(finalDescriptor) ||
+      finalPath.isSymbolicLink() ||
+      !finalPath.isFile() ||
+      finalPath.nlink !== 1n ||
+      !ownedByCurrentUser(finalPath) ||
+      !sameFile(before, fileIdentity(finalDescriptor)) ||
+      !sameFile(before, fileIdentity(finalPath))
+    )
+      fail("storage_changed", "backup source changed during access");
+    assertDirectory(directory);
+    const completed = descriptor;
+    descriptor = undefined;
+    closeChecked(completed);
+    captured.push({ path: filePath, identity: before });
+    succeeded = true;
+  } finally {
+    if (!succeeded && descriptor !== undefined) closeCleanup(descriptor);
+  }
+}
+
 function strictAudit(
   directory: BoundDirectory,
   manifest: VaultManifest,
@@ -721,11 +821,13 @@ function strictAudit(
   receipts: AccessReceiptV1[];
   events: BackupAuditEventV1[];
 } {
-  const inventory = streamInventory(directory, 3);
+  const inventory = streamInventory(directory, AUDIT_INVENTORY_LIMIT);
   const allowed = new Set([
     "tombstones.jsonl",
     "receipts.jsonl",
     "events.jsonl",
+    "mutations.jsonl",
+    "assistant-mutations.jsonl",
   ]);
   if (inventory.some((name) => !allowed.has(name)))
     fail("invalid_audit", "backup source audit storage is invalid");
@@ -762,6 +864,22 @@ function strictAudit(
       captured,
       absent,
     ) ?? Buffer.alloc(0);
+  inspectExcludedRegistry(
+    directory,
+    "mutations.jsonl",
+    "mutations",
+    budget,
+    captured,
+    absent,
+  );
+  inspectExcludedRegistry(
+    directory,
+    "assistant-mutations.jsonl",
+    "assistant-mutations",
+    budget,
+    captured,
+    absent,
+  );
   const tombstones = parseJsonl(
     tombstoneBytes,
     "invalid_tombstones",
@@ -882,7 +1000,12 @@ export function loadVaultBackup(rootValue: string): BackupBundleV1 {
         )
       )
         fail("storage_changed", "backup source changed during access");
-      if (!equalNames(auditState.inventory, streamInventory(audit, 3)))
+      if (
+        !equalNames(
+          auditState.inventory,
+          streamInventory(audit, AUDIT_INVENTORY_LIMIT),
+        )
+      )
         fail("storage_changed", "backup source changed during access");
       for (const directory of directories) assertDirectory(directory);
 

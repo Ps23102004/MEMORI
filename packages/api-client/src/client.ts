@@ -21,6 +21,9 @@ import {
   validateOwnerAssistantKnowledgeSimulationResult,
   validateOwnerAssistantContextPreviewRequest,
   validateOwnerAssistantContextPreviewResult,
+  validateOwnerActivityListResult,
+  validateOwnerActivityDetailResult,
+  validateOwnerActivityFilters,
   verifyMemoryRecordHash,
   MAX_MEMORY_RECORD_BYTES,
   type AccessReceiptV1,
@@ -47,6 +50,9 @@ import {
   type OwnerMemoryHistorySummary,
   type OwnerMemoryMutationOperation,
   type OwnerMemoryMutationStatusValue,
+  type OwnerActivityFilters,
+  type OwnerActivityListResult,
+  type OwnerActivityDetailResult,
 } from "@memori/schema";
 import {
   type BackupFileRequest,
@@ -2191,6 +2197,74 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
       options,
       "array",
     );
+  }
+
+  async ownerActivityList(
+    filters: OwnerActivityFilters = {},
+    options?: RequestOptions,
+  ): Promise<OwnerActivityListResult> {
+    try {
+      validateOwnerActivityFilters(filters);
+    } catch {
+      throw new MemoriClientError(
+        "invalid_client_options",
+        "activity request is invalid",
+      );
+    }
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters))
+      if (value !== undefined) query.set(key, String(value));
+    const result = await this.request<unknown>(
+      "GET",
+      `/v1/owner/activity${query.size === 0 ? "" : `?${query}`}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, 512 * 1024),
+    );
+    try {
+      validateOwnerActivityListResult(result);
+    } catch {
+      throw new MemoriClientError(
+        "invalid_response",
+        "daemon response is invalid",
+      );
+    }
+    return result;
+  }
+
+  ownerActivityDetail(
+    kind: "receipt" | "audit_event",
+    id: string,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityDetailResult> {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id))
+      return Promise.reject(new Error("invalid activity id"));
+    return this.request<unknown>(
+      "GET",
+      `/v1/owner/activity/${kind}/${id}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, 512 * 1024),
+    ).then((result) => {
+      try {
+        validateOwnerActivityDetailResult(result);
+      } catch {
+        throw new MemoriClientError(
+          "invalid_response",
+          "daemon response is invalid",
+        );
+      }
+      if (result.activity.kind !== kind || result.activity.id !== id)
+        throw new MemoriClientError(
+          "invalid_response",
+          "daemon response is invalid",
+        );
+      return result;
+    });
   }
 
   async ownerProposalList(

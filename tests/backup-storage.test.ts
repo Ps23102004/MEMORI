@@ -23,7 +23,11 @@ import {
   type AssistantPolicyV1,
   type MemoryRecordV1,
 } from "@memori/schema";
-import type { BackupAuditEventV1, Tombstone } from "@memori/audit";
+import {
+  MAX_AUDIT_LOG_FILE_BYTES,
+  type BackupAuditEventV1,
+  type Tombstone,
+} from "@memori/audit";
 import { Authority, AuthorityError } from "../apps/daemon/src/authority.ts";
 import type { Caller } from "../apps/daemon/src/auth.ts";
 import type {
@@ -149,6 +153,26 @@ function writeJsonl(file: string, rows: readonly unknown[]): void {
     rows.map((row) => `${JSON.stringify(row)}\n`).join(""),
     "utf8",
   );
+}
+
+// The loader canonicalizes parsed rows to sorted keys, so parsed objects must
+// be compared semantically rather than through insertion-order JSON bytes.
+function canonical(value: unknown): string {
+  if (value === null) return "null";
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  )
+    return JSON.stringify(value);
+  if (Array.isArray(value))
+    return `[${value.map((entry) => canonical(entry)).join(",")}]`;
+  if (typeof value !== "object") throw new Error("test value is not JSON");
+  const object = value as Record<string, unknown>;
+  return `{${Object.keys(object)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`)
+    .join(",")}}`;
 }
 
 function writeRecord(root: string, value: MemoryRecordV1): void {
@@ -433,7 +457,7 @@ describe(
             ".portable-export-outcomes.jsonl",
           ),
         );
-        expectStorageError(() => loadVaultBackup(f.root), "entry_limit");
+        expectStorageError(() => loadVaultBackup(f.root), "invalid_audit");
         assert.eq(fs.readFileSync(sentinel, "utf8"), "UNCHANGED");
       } finally {
         cleanup(f);
@@ -464,6 +488,339 @@ describe(
         mutableFs.lstatSync = originalLstat;
         syncBuiltinESMExports();
         cleanup(f);
+      }
+    });
+
+    it("loads modern owner audit events from disk strictly", () => {
+      const modern: BackupAuditEventV1[] = [
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_create_1",
+          operation: "create",
+          memoryId: "mem_active",
+          version: 1,
+          contentHash: "c".repeat(64),
+          at: isoNow(),
+        },
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_expire_1",
+          operation: "expire",
+          targetMemoryId: "mem_superseded",
+          memoryId: "mem_superseded",
+          version: 2,
+          contentHash: "d".repeat(64),
+          at: isoNow(),
+        },
+        {
+          event: "proposal_decision",
+          at: isoNow(),
+          proposalId: "proposal_alpha",
+          decision: "merge",
+          operation: "update",
+          status: "merged",
+          decisionNotePresent: false,
+          memoryId: "mem_active",
+          version: 3,
+          contentHash: "e".repeat(64),
+          duplicateIds: ["mem_deleted"],
+        },
+        {
+          event: "owner_assistant_mutation",
+          mutationId: "amut_rotate_1",
+          operation: "rotate_credential",
+          assistantId: "assistant_alpha",
+          at: isoNow(),
+        },
+      ];
+      const f = fixture();
+      try {
+        writeJsonl(path.join(vaultPaths(f.root).audit, "events.jsonl"), modern);
+        const loaded = loadVaultBackup(f.root);
+        assert.eq(canonical(loaded.audit.events), canonical(modern));
+        assert.eq(
+          Buffer.from(serializeBackupFile(loaded)).toString("hex"),
+          Buffer.from(serializeBackupFile(loadVaultBackup(f.root))).toString(
+            "hex",
+          ),
+        );
+      } finally {
+        cleanup(f);
+      }
+
+      const malformed: Record<string, unknown>[] = [
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_bad",
+          operation: "create",
+          targetMemoryId: "mem_active",
+          memoryId: "mem_active",
+          version: 1,
+          contentHash: "c".repeat(64),
+          at: isoNow(),
+        },
+        {
+          event: "proposal_decision",
+          at: isoNow(),
+          proposalId: "proposal_bad",
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          decisionNotePresent: false,
+          version: 1,
+        },
+        {
+          event: "owner_assistant_mutation",
+          mutationId: "amut_bad",
+          operation: "rotate",
+          assistantId: "assistant_alpha",
+          at: isoNow(),
+        },
+      ];
+      for (const row of malformed) {
+        const f2 = fixture();
+        try {
+          writeJsonl(path.join(vaultPaths(f2.root).audit, "events.jsonl"), [
+            row,
+          ]);
+          expectStorageError(() => loadVaultBackup(f2.root), "invalid_events");
+        } finally {
+          cleanup(f2);
+        }
+      }
+    });
+
+    it("backs up a vault with either or both runtime mutation registries", () => {
+      const registryRows = (): Record<string, unknown>[] => [
+        {
+          mutationId: "mut_registry_probe",
+          requestHash: "f".repeat(64),
+          operation: "create",
+          status: "committed",
+          memoryId: "mem_active",
+          version: 1,
+          appliedAt: isoNow(),
+          tokenPath: "SECRET_BACKUP_REGISTRY_TOKENPATH",
+          credentialRotated: true,
+        },
+      ];
+      for (const names of [
+        ["mutations.jsonl"],
+        ["assistant-mutations.jsonl"],
+        ["mutations.jsonl", "assistant-mutations.jsonl"],
+      ] as const) {
+        const f = fixture();
+        try {
+          for (const name of names)
+            writeJsonl(
+              path.join(vaultPaths(f.root).audit, name),
+              registryRows(),
+            );
+          assert.eq(
+            fs.readdirSync(vaultPaths(f.root).audit).sort(),
+            [
+              "events.jsonl",
+              "receipts.jsonl",
+              "tombstones.jsonl",
+              ...names,
+            ].sort(),
+          );
+          const loaded = loadVaultBackup(f.root);
+          const without = loadVaultBackup(f.root);
+          assert.eq(loaded, without);
+          assert.eq(
+            loaded.audit.events.map((value) => value.event),
+            f.events.map((value) => value.event),
+          );
+          const bytes = Buffer.from(serializeBackupFile(loaded)).toString(
+            "utf8",
+          );
+          assert.ok(!bytes.includes("SECRET_BACKUP_REGISTRY_TOKENPATH"));
+          assert.ok(!bytes.includes("mut_registry_probe"));
+          assert.ok(!bytes.includes("credentialRotated"));
+          const publication = createLocalBackup(f.root, "registries.mbak");
+          assert.eq(publication.vaultId, VAULT_ID);
+        } finally {
+          cleanup(f);
+        }
+      }
+    });
+
+    it("rejects an excluded registry owned by another user", () => {
+      if (process.platform === "win32" || process.getuid === undefined) return;
+      const f = fixture();
+      const target = path.join(vaultPaths(f.root).audit, "mutations.jsonl");
+      const mutableFs = createRequire(import.meta.url)("node:fs") as {
+        lstatSync: typeof fs.lstatSync;
+      };
+      const originalLstat = mutableFs.lstatSync;
+      try {
+        fs.writeFileSync(target, "{}\n", "utf8");
+        mutableFs.lstatSync = ((
+          candidate: fs.PathLike,
+          options?: fs.StatOptions,
+        ) => {
+          const stats = originalLstat(candidate, options as never);
+          if (String(candidate) !== target) return stats;
+          return new Proxy(stats, {
+            get(value, property, receiver) {
+              if (property === "uid") return BigInt(process.getuid!() + 1);
+              return Reflect.get(value, property, receiver);
+            },
+          });
+        }) as typeof fs.lstatSync;
+        syncBuiltinESMExports();
+        expectStorageError(() => loadVaultBackup(f.root), "invalid_storage");
+      } finally {
+        mutableFs.lstatSync = originalLstat;
+        syncBuiltinESMExports();
+        cleanup(f);
+      }
+    });
+
+    it("charges excluded registry sizes to the aggregate source budget", () => {
+      const f = fixture();
+      try {
+        for (let index = 0; index < 1_600; index += 1) {
+          const value = makeMemory({
+            vaultId: VAULT_ID,
+            title: `Aggregate budget ${index}`,
+            canonicalText: "x".repeat(31_000),
+          });
+          value.id = `mem_aggregate_${String(index).padStart(3, "0")}`;
+          value.contentHash = contentHashOf(value);
+          writeRecord(f.root, value);
+        }
+        for (const name of [
+          "mutations.jsonl",
+          "assistant-mutations.jsonl",
+        ] as const) {
+          const target = path.join(vaultPaths(f.root).audit, name);
+          fs.writeFileSync(target, "", "utf8");
+          fs.truncateSync(target, MAX_AUDIT_LOG_FILE_BYTES);
+        }
+        expectStorageError(() => loadVaultBackup(f.root), "source_limit");
+      } finally {
+        cleanup(f);
+      }
+    });
+
+    it("rejects tampered excluded runtime mutation registries without following", () => {
+      const sentinelValue = "REGISTRY_SENTINEL_UNCHANGED";
+      const cases: Array<(f: Fixture) => void> = [
+        (f) => {
+          const sentinel = path.join(f.base, "registry-sentinel");
+          fs.writeFileSync(sentinel, sentinelValue, "utf8");
+          fs.symlinkSync(
+            sentinel,
+            path.join(vaultPaths(f.root).audit, "mutations.jsonl"),
+          );
+        },
+        (f) =>
+          fs.mkdirSync(
+            path.join(vaultPaths(f.root).audit, "assistant-mutations.jsonl"),
+          ),
+        (f) => {
+          const target = path.join(vaultPaths(f.root).audit, "mutations.jsonl");
+          fs.writeFileSync(target, "{}\n", "utf8");
+          fs.truncateSync(target, MAX_AUDIT_LOG_FILE_BYTES + 1);
+        },
+        (f) => {
+          const target = path.join(
+            vaultPaths(f.root).audit,
+            "assistant-mutations.jsonl",
+          );
+          fs.writeFileSync(target, "{}\n", "utf8");
+          fs.linkSync(target, path.join(f.base, "hardlink-partner"));
+        },
+        (f) =>
+          fs.writeFileSync(
+            path.join(vaultPaths(f.root).audit, "mutations.jsonl.link"),
+            "{}\n",
+            "utf8",
+          ),
+        (f) => {
+          for (const name of [
+            "mutations.jsonl",
+            "assistant-mutations.jsonl",
+          ] as const)
+            fs.writeFileSync(
+              path.join(vaultPaths(f.root).audit, name),
+              "{}\n",
+              "utf8",
+            );
+          fs.writeFileSync(
+            path.join(vaultPaths(f.root).audit, "extra-unknown.jsonl"),
+            "{}\n",
+            "utf8",
+          );
+        },
+      ];
+      for (const mutate of cases) {
+        const f = fixture();
+        try {
+          mutate(f);
+          expectStorageError(() => loadVaultBackup(f.root));
+          const sentinel = path.join(f.base, "registry-sentinel");
+          if (fs.existsSync(sentinel))
+            assert.eq(fs.readFileSync(sentinel, "utf8"), sentinelValue);
+        } finally {
+          cleanup(f);
+        }
+      }
+    });
+
+    it("rejects a replaced registry or changed audit inventory at revalidation", () => {
+      const registryPath = (f: Fixture): string =>
+        path.join(vaultPaths(f.root).audit, "mutations.jsonl");
+      const mutate = (
+        f: Fixture,
+        onSecondStat: (target: string) => void,
+      ): void => {
+        const mutableFs = createRequire(import.meta.url)("node:fs") as {
+          lstatSync: typeof fs.lstatSync;
+        };
+        const originalLstat = mutableFs.lstatSync;
+        const target = registryPath(f);
+        let stats = 0;
+        mutableFs.lstatSync = ((
+          candidate: fs.PathLike,
+          options?: fs.StatOptions,
+        ) => {
+          if (String(candidate) === target && ++stats === 2)
+            onSecondStat(target);
+          return originalLstat(candidate, options as never);
+        }) as typeof fs.lstatSync;
+        syncBuiltinESMExports();
+        try {
+          expectStorageError(() => loadVaultBackup(f.root), "storage_changed");
+          assert.ok(stats >= 2);
+        } finally {
+          mutableFs.lstatSync = originalLstat;
+          syncBuiltinESMExports();
+        }
+      };
+
+      const replaced = fixture();
+      try {
+        fs.writeFileSync(registryPath(replaced), "{}\n", "utf8");
+        mutate(replaced, (target) => fs.appendFileSync(target, " "));
+      } finally {
+        cleanup(replaced);
+      }
+
+      const inventory = fixture();
+      try {
+        fs.writeFileSync(registryPath(inventory), "{}\n", "utf8");
+        mutate(inventory, () =>
+          fs.writeFileSync(
+            path.join(vaultPaths(inventory.root).audit, "late-arrival.jsonl"),
+            "{}\n",
+            "utf8",
+          ),
+        );
+      } finally {
+        cleanup(inventory);
       }
     });
   },

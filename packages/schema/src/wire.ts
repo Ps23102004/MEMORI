@@ -14,6 +14,83 @@ import type {
   VerificationState,
 } from "./types.ts";
 
+/** Content-free owner audit activity.  New sources are additive discriminants. */
+export type OwnerActivityKind = "receipt" | "audit_event";
+export interface OwnerActivityFilters {
+  kind?: OwnerActivityKind;
+  assistantId?: string;
+  operation?: "search" | "preview" | "deliver" | "read_handoff";
+  eventType?: string;
+  projectId?: string;
+  policyVersion?: number;
+  from?: string;
+  to?: string;
+  limit?: number;
+  cursor?: string;
+}
+export interface OwnerActivityReceipt {
+  kind: "receipt";
+  id: string;
+  timestamp: string;
+  assistantId: string;
+  operation: AccessReceiptV1["operation"];
+  declaredPurpose: string;
+  projectId?: string;
+  policyId: string;
+  policyVersion: number;
+  vaultRevision: string;
+  returnedCount: number;
+  redactedCount: number;
+  omittedCount: number;
+  payloadHash: string;
+  estimatedTokens: number;
+  durationMs: number;
+  outcome?: AccessReceiptV1["outcome"];
+  returnedRefs?: Array<{ memoryId: string; version: number }>;
+  redactedMemoryIds?: string[];
+  omittedReasonCounts?: Record<string, number>;
+  queryHash?: string;
+}
+export interface OwnerActivityEvent {
+  kind: "audit_event";
+  id: string;
+  timestamp: string;
+  eventType: string;
+  actor: "owner" | "assistant";
+  assistantId?: string;
+  operation?: string;
+  logicalTargetKind?: string;
+  logicalTargetId?: string;
+  status?: string;
+  version?: number;
+  hash?: string;
+  durationMs?: number;
+  counts?: Record<string, number>;
+  booleans?: Record<string, boolean>;
+  decision?: "approve" | "edit_and_approve" | "reject" | "merge";
+  decisionNotePresent?: boolean;
+  originalCanonicalHash?: string;
+  targetMemoryId?: string;
+  mutationId?: string;
+}
+export type OwnerActivity = OwnerActivityReceipt | OwnerActivityEvent;
+export interface OwnerActivityListResult {
+  kind: "owner_activity_list";
+  schema: "memori-owner-activity-list/1";
+  vaultId: string;
+  vaultRevision: string;
+  normalizedFilters: OwnerActivityFilters;
+  activities: OwnerActivity[];
+  nextCursor?: string;
+}
+export interface OwnerActivityDetailResult {
+  kind: "owner_activity_detail";
+  schema: "memori-owner-activity-detail/1";
+  vaultId: string;
+  vaultRevision: string;
+  activity: OwnerActivity;
+}
+
 /** Assistant-visible receipt metadata. Denied ids and denial counts are owner-only. */
 export interface AccessReceiptSummary {
   id: string;

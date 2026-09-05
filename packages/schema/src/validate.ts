@@ -32,6 +32,9 @@ import type {
   OwnerMemoryMutationResult,
   OwnerMemoryMutationStatusResult,
   OwnerMemoryMutationStatusValue,
+  OwnerActivityFilters,
+  OwnerActivityListResult,
+  OwnerActivityDetailResult,
 } from "./wire.ts";
 
 export class SchemaError extends Error {
@@ -47,6 +50,7 @@ export const MAX_MEMORY_RECORD_BYTES = 512 * 1024;
 export const MAX_MEMORY_PROPOSAL_BYTES = 256 * 1024;
 export const MAX_ASSISTANT_POLICY_BYTES = 256 * 1024;
 export const MAX_ACCESS_RECEIPT_BYTES = 256 * 1024;
+export const MAX_OWNER_ACTIVITY_RESPONSE_BYTES = 512 * 1024;
 
 const MEMORY_TYPES = [
   "identity",
@@ -323,6 +327,584 @@ function canonicalIso(value: unknown, field: string): string {
   )
     throw new SchemaError(field, "must be a canonical finite ISO timestamp");
   return iso;
+}
+
+function activityFilters(value: unknown, field: string): void {
+  const root = objectAt(value, field);
+  exactKeys(
+    root,
+    [],
+    [
+      "kind",
+      "assistantId",
+      "operation",
+      "eventType",
+      "projectId",
+      "policyVersion",
+      "from",
+      "to",
+      "limit",
+      "cursor",
+    ],
+    field,
+  );
+  if (
+    root.kind !== undefined &&
+    root.kind !== "receipt" &&
+    root.kind !== "audit_event"
+  )
+    throw new SchemaError(field, "has invalid kind");
+  if (root.assistantId !== undefined)
+    auditIdentifier(root.assistantId, `${field}.assistantId`);
+  if (
+    root.operation !== undefined &&
+    !["search", "preview", "deliver", "read_handoff"].includes(
+      root.operation as string,
+    )
+  )
+    throw new SchemaError(field, "has invalid operation");
+  if (root.eventType !== undefined)
+    auditIdentifier(root.eventType, `${field}.eventType`);
+  if (root.projectId !== undefined)
+    safeResourceId(root.projectId, `${field}.projectId`);
+  if (root.policyVersion !== undefined)
+    positiveInteger(
+      root.policyVersion,
+      `${field}.policyVersion`,
+      2_147_483_647,
+    );
+  if (root.from !== undefined) canonicalIso(root.from, `${field}.from`);
+  if (root.to !== undefined) canonicalIso(root.to, `${field}.to`);
+  if (
+    typeof root.from === "string" &&
+    typeof root.to === "string" &&
+    root.from > root.to
+  )
+    throw new SchemaError(field, "has reversed dates");
+  if (root.limit !== undefined)
+    positiveInteger(root.limit, `${field}.limit`, 100);
+  if (root.cursor !== undefined)
+    boundedText(root.cursor, `${field}.cursor`, 512, false);
+}
+
+export function validateOwnerActivityFilters(
+  value: unknown,
+): asserts value is OwnerActivityFilters {
+  activityFilters(value, "activityFilters");
+}
+
+function activity(value: unknown, field: string, detail = false): void {
+  const root = objectAt(value, field);
+  if (root.kind === "receipt") {
+    exactKeys(
+      root,
+      [
+        "kind",
+        "id",
+        "timestamp",
+        "assistantId",
+        "operation",
+        "declaredPurpose",
+        "policyId",
+        "policyVersion",
+        "vaultRevision",
+        "returnedCount",
+        "redactedCount",
+        "omittedCount",
+        "payloadHash",
+        "estimatedTokens",
+        "durationMs",
+      ],
+      detail
+        ? [
+            "projectId",
+            "outcome",
+            "returnedRefs",
+            "redactedMemoryIds",
+            "omittedReasonCounts",
+            "queryHash",
+          ]
+        : ["projectId", "outcome"],
+      field,
+    );
+    auditIdentifier(root.id, `${field}.id`);
+    canonicalIso(root.timestamp, `${field}.timestamp`);
+    auditIdentifier(root.assistantId, `${field}.assistantId`);
+    if (
+      !["search", "preview", "deliver", "read_handoff"].includes(
+        root.operation as string,
+      )
+    )
+      throw new SchemaError(field, "has invalid operation");
+    boundedText(root.declaredPurpose, `${field}.declaredPurpose`, 256, false);
+    if (root.projectId !== undefined)
+      safeResourceId(root.projectId, `${field}.projectId`);
+    auditIdentifier(root.policyId, `${field}.policyId`);
+    positiveInteger(
+      root.policyVersion,
+      `${field}.policyVersion`,
+      2_147_483_647,
+    );
+    boundedText(root.vaultRevision, `${field}.vaultRevision`, 16, false);
+    for (const key of [
+      "returnedCount",
+      "redactedCount",
+      "omittedCount",
+      "estimatedTokens",
+      "durationMs",
+    ])
+      nonNegativeInteger(root[key], `${field}.${key}`, 2_147_483_647);
+    if (
+      typeof root.payloadHash !== "string" ||
+      !LOWER_HEX_64.test(root.payloadHash)
+    )
+      throw new SchemaError(field, "has invalid hash");
+    if (
+      root.outcome !== undefined &&
+      !["useful", "not_useful", "incorrect", "unknown"].includes(
+        root.outcome as string,
+      )
+    )
+      throw new SchemaError(field, "has invalid outcome");
+    if (detail) {
+      if (
+        root.returnedRefs === undefined ||
+        root.redactedMemoryIds === undefined ||
+        root.omittedReasonCounts === undefined
+      )
+        throw new SchemaError(field, "is missing receipt detail metadata");
+      {
+        const refs = arrayAt(
+          root.returnedRefs,
+          `${field}.returnedRefs`,
+          10_000,
+        );
+        if (refs.length !== root.returnedCount)
+          throw new SchemaError(field, "has inconsistent returned refs");
+        for (const [index, ref] of refs.entries()) {
+          const item = objectAt(ref, `${field}.returnedRefs[${index}]`);
+          exactKeys(
+            item,
+            ["memoryId", "version"],
+            [],
+            `${field}.returnedRefs[${index}]`,
+          );
+          safeResourceId(
+            item.memoryId,
+            `${field}.returnedRefs[${index}].memoryId`,
+          );
+          positiveInteger(
+            item.version,
+            `${field}.returnedRefs[${index}].version`,
+            2_147_483_647,
+          );
+        }
+      }
+      resourceIdArray(
+        root.redactedMemoryIds,
+        `${field}.redactedMemoryIds`,
+        10_000,
+      );
+      if ((root.redactedMemoryIds as unknown[]).length !== root.redactedCount)
+        throw new SchemaError(field, "has inconsistent redacted ids");
+      validateOmittedReasonCounts(root.omittedReasonCounts);
+      if (
+        Object.values(
+          root.omittedReasonCounts as Record<string, number>,
+        ).reduce((total, value) => total + value, 0) !== root.omittedCount
+      )
+        throw new SchemaError(field, "has inconsistent omitted reasons");
+      if (
+        root.queryHash !== undefined &&
+        (typeof root.queryHash !== "string" ||
+          !LOWER_HEX_64.test(root.queryHash))
+      )
+        throw new SchemaError(field, "has invalid query hash");
+    }
+  } else if (root.kind === "audit_event") {
+    exactKeys(
+      root,
+      ["kind", "id", "timestamp", "eventType", "actor"],
+      [
+        "assistantId",
+        "operation",
+        "logicalTargetKind",
+        "logicalTargetId",
+        "status",
+        "version",
+        "hash",
+        "durationMs",
+        "counts",
+        "booleans",
+        "decision",
+        "decisionNotePresent",
+        "originalCanonicalHash",
+        "targetMemoryId",
+        "mutationId",
+      ],
+      field,
+    );
+    if (typeof root.id !== "string" || !LOWER_HEX_64.test(root.id))
+      throw new SchemaError(field, "has invalid id");
+    canonicalIso(root.timestamp, `${field}.timestamp`);
+    auditIdentifier(root.eventType, `${field}.eventType`);
+    if (root.actor !== "owner" && root.actor !== "assistant")
+      throw new SchemaError(field, "has invalid actor");
+    for (const key of [
+      "assistantId",
+      "operation",
+      "logicalTargetKind",
+      "logicalTargetId",
+      "status",
+    ])
+      if (root[key] !== undefined)
+        boundedText(root[key], `${field}.${key}`, 128, false);
+    if (root.version !== undefined)
+      positiveInteger(root.version, `${field}.version`, 2_147_483_647);
+    if (root.durationMs !== undefined)
+      nonNegativeInteger(root.durationMs, `${field}.durationMs`, 2_147_483_647);
+    if (
+      root.hash !== undefined &&
+      (typeof root.hash !== "string" || !LOWER_HEX_64.test(root.hash))
+    )
+      throw new SchemaError(field, "has invalid hash");
+    if (
+      root.decision !== undefined &&
+      !["approve", "edit_and_approve", "reject", "merge"].includes(
+        root.decision as string,
+      )
+    )
+      throw new SchemaError(field, "has invalid decision");
+    if (
+      root.decisionNotePresent !== undefined &&
+      typeof root.decisionNotePresent !== "boolean"
+    )
+      throw new SchemaError(field, "has invalid decision note marker");
+    if (
+      root.originalCanonicalHash !== undefined &&
+      (typeof root.originalCanonicalHash !== "string" ||
+        !LOWER_HEX_64.test(root.originalCanonicalHash))
+    )
+      throw new SchemaError(field, "has invalid original hash");
+    if (root.targetMemoryId !== undefined)
+      safeResourceId(root.targetMemoryId, `${field}.targetMemoryId`);
+    if (root.mutationId !== undefined)
+      auditIdentifier(root.mutationId, `${field}.mutationId`);
+    for (const key of ["counts", "booleans"])
+      if (root[key] !== undefined) {
+        const nested = objectAt(root[key], `${field}.${key}`);
+        if (Object.keys(nested).length > 16)
+          throw new SchemaError(field, "has too many metadata fields");
+        for (const [name, entry] of Object.entries(nested)) {
+          auditIdentifier(name, `${field}.${key}`);
+          if (key === "counts")
+            nonNegativeInteger(entry, `${field}.${key}.${name}`, 2_147_483_647);
+          else if (typeof entry !== "boolean")
+            throw new SchemaError(field, "has invalid boolean metadata");
+        }
+      }
+    validateActivityEventShape(root, field);
+  } else throw new SchemaError(field, "has invalid activity kind");
+}
+
+function validateActivityEventShape(root: JsonObject, field: string): void {
+  const event = root.eventType;
+  const allowed: Record<string, readonly string[]> = {
+    quarantine: [],
+    propose: [
+      "assistantId",
+      "operation",
+      "status",
+      "logicalTargetKind",
+      "logicalTargetId",
+      "counts",
+      "durationMs",
+    ],
+    owner_memory_mutation: [
+      "operation",
+      "logicalTargetKind",
+      "logicalTargetId",
+      "mutationId",
+      "targetMemoryId",
+      "version",
+      "hash",
+    ],
+    proposal_decision: [
+      "operation",
+      "status",
+      "logicalTargetKind",
+      "logicalTargetId",
+      "decision",
+      "decisionNotePresent",
+      "counts",
+      "targetMemoryId",
+      "version",
+      "hash",
+      "booleans",
+      "originalCanonicalHash",
+    ],
+    durable_upsert: ["logicalTargetKind", "logicalTargetId", "version", "hash"],
+    delete_memory: ["logicalTargetKind", "logicalTargetId", "booleans"],
+    create_policy: ["assistantId"],
+    index_rebuild: ["counts"],
+    owner_assistant_mutation: [
+      "assistantId",
+      "operation",
+      "logicalTargetKind",
+      "logicalTargetId",
+      "mutationId",
+    ],
+  };
+  const base = new Set([
+    "kind",
+    "id",
+    "timestamp",
+    "eventType",
+    "actor",
+    ...(allowed[event as string] ?? []),
+  ]);
+  if (Object.keys(root).some((key) => !base.has(key)))
+    throw new SchemaError(field, "has cross-event metadata");
+  const require = (...keys: string[]): void => {
+    for (const key of keys)
+      if (!Object.hasOwn(root, key))
+        throw new SchemaError(field, "is missing event metadata");
+  };
+  const onlyCounts = (...keys: string[]): void => {
+    const counts = objectAt(root.counts, `${field}.counts`);
+    exactKeys(counts, keys, [], `${field}.counts`);
+  };
+  const onlyBooleans = (...keys: string[]): void => {
+    const booleans = objectAt(root.booleans, `${field}.booleans`);
+    exactKeys(booleans, keys, [], `${field}.booleans`);
+  };
+  if (event === "quarantine") {
+    if (root.actor !== "owner")
+      throw new SchemaError(field, "has invalid quarantine actor");
+    return;
+  }
+  if (event === "propose") {
+    require("assistantId", "operation", "status", "logicalTargetKind", "logicalTargetId", "counts", "durationMs");
+    if (
+      root.actor !== "assistant" ||
+      root.logicalTargetKind !== "proposal" ||
+      root.status !== "pending" ||
+      !["create", "update", "supersede", "expire", "delete_request"].includes(
+        root.operation as string,
+      )
+    )
+      throw new SchemaError(field, "has invalid proposal projection");
+    onlyCounts("duplicates", "conflicts");
+    return;
+  }
+  if (event === "owner_memory_mutation") {
+    require("operation", "logicalTargetKind", "logicalTargetId", "mutationId", "version", "hash");
+    if (
+      root.actor !== "owner" ||
+      root.logicalTargetKind !== "memory" ||
+      !["create", "update", "supersede", "expire"].includes(
+        root.operation as string,
+      )
+    )
+      throw new SchemaError(field, "has invalid mutation projection");
+    if (
+      ["create", "update"].includes(root.operation as string) &&
+      Object.hasOwn(root, "targetMemoryId")
+    )
+      throw new SchemaError(field, "has unexpected mutation target");
+    if (
+      ["supersede", "expire"].includes(root.operation as string) &&
+      !Object.hasOwn(root, "targetMemoryId")
+    )
+      throw new SchemaError(field, "is missing mutation target");
+    if (
+      root.operation === "expire" &&
+      root.targetMemoryId !== root.logicalTargetId
+    )
+      throw new SchemaError(field, "has incoherent expiry target");
+    return;
+  }
+  if (event === "proposal_decision") {
+    require("operation", "status", "logicalTargetKind", "logicalTargetId", "decision", "decisionNotePresent");
+    if (
+      root.actor !== "owner" ||
+      root.logicalTargetKind !== "proposal" ||
+      !["create", "update", "supersede", "expire", "delete_request"].includes(
+        root.operation as string,
+      ) ||
+      !["approved", "edited_and_approved", "rejected", "merged"].includes(
+        root.status as string,
+      )
+    )
+      throw new SchemaError(field, "has invalid decision projection");
+    const expectedStatus: Record<string, string> = {
+      approve: "approved",
+      edit_and_approve: "edited_and_approved",
+      reject: "rejected",
+      merge: "merged",
+    };
+    if (root.status !== expectedStatus[root.decision as string])
+      throw new SchemaError(field, "has incoherent decision status");
+    const effects = [
+      "targetMemoryId",
+      "version",
+      "hash",
+      "booleans",
+      "counts",
+      "originalCanonicalHash",
+    ].filter((key) => Object.hasOwn(root, key));
+    if (root.decision === "reject" && effects.length > 0)
+      throw new SchemaError(field, "has rejected decision effects");
+    if (root.decision !== "reject" && root.operation === "delete_request") {
+      require("targetMemoryId", "booleans");
+      if (
+        Object.hasOwn(root, "version") ||
+        Object.hasOwn(root, "hash") ||
+        Object.hasOwn(root, "counts") ||
+        !isDeletionMarker(root.booleans)
+      )
+        throw new SchemaError(field, "has incoherent deletion decision");
+    }
+    if (root.decision !== "reject" && root.operation !== "delete_request") {
+      require("targetMemoryId", "version", "hash");
+      if (Object.hasOwn(root, "booleans"))
+        throw new SchemaError(field, "has incoherent application decision");
+    }
+    if (root.counts !== undefined) {
+      if (root.decision !== "merge")
+        throw new SchemaError(field, "has incoherent duplicate count");
+      onlyCounts("duplicateIds");
+    }
+    if (root.booleans !== undefined) onlyBooleans("deleted");
+    if (
+      root.decision === "merge" &&
+      ((root.operation !== "create" && root.operation !== "update") ||
+        !Object.hasOwn(root, "counts") ||
+        (objectAt(root.counts, `${field}.counts`).duplicateIds as number) < 1)
+    )
+      throw new SchemaError(field, "has incoherent merge decision");
+    if (
+      root.originalCanonicalHash !== undefined &&
+      root.decision !== "edit_and_approve"
+    )
+      throw new SchemaError(field, "has incoherent edit hash");
+    return;
+  }
+  if (event === "durable_upsert") {
+    require("logicalTargetKind", "logicalTargetId", "version", "hash");
+    if (root.actor !== "owner" || root.logicalTargetKind !== "memory")
+      throw new SchemaError(field, "has invalid upsert projection");
+    return;
+  }
+  if (event === "delete_memory") {
+    require("logicalTargetKind", "logicalTargetId", "booleans");
+    if (root.actor !== "owner" || root.logicalTargetKind !== "memory")
+      throw new SchemaError(field, "has invalid deletion projection");
+    onlyBooleans(
+      "tombstoned",
+      "alreadyTombstoned",
+      "removedCanonical",
+      "indexPurged",
+      "cleanupPending",
+    );
+    return;
+  }
+  if (event === "create_policy") {
+    require("assistantId");
+    if (root.actor !== "owner")
+      throw new SchemaError(field, "has invalid policy projection");
+    return;
+  }
+  if (event === "index_rebuild") {
+    require("counts");
+    if (root.actor !== "owner")
+      throw new SchemaError(field, "has invalid rebuild projection");
+    onlyCounts("entries");
+    return;
+  }
+  if (event === "owner_assistant_mutation") {
+    require("assistantId", "operation", "logicalTargetKind", "logicalTargetId", "mutationId");
+    if (
+      root.actor !== "owner" ||
+      root.logicalTargetKind !== "mutation" ||
+      ![
+        "create",
+        "update",
+        "enable",
+        "disable",
+        "set_expiry",
+        "rotate_credential",
+      ].includes(root.operation as string)
+    )
+      throw new SchemaError(field, "has invalid assistant mutation projection");
+    return;
+  }
+  throw new SchemaError(field, "has unsupported event type");
+}
+
+function isDeletionMarker(value: unknown): boolean {
+  const row = objectAt(value, "decision.booleans");
+  return Object.keys(row).length === 1 && row.deleted === true;
+}
+
+export function validateOwnerActivityListResult(
+  value: unknown,
+): asserts value is OwnerActivityListResult {
+  const root = objectAt(value, "activityList");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "normalizedFilters",
+      "activities",
+    ],
+    ["nextCursor"],
+    "activityList",
+  );
+  if (
+    root.kind !== "owner_activity_list" ||
+    root.schema !== "memori-owner-activity-list/1"
+  )
+    throw new SchemaError("activityList", "has invalid envelope");
+  safeResourceId(root.vaultId, "activityList.vaultId");
+  boundedText(root.vaultRevision, "activityList.vaultRevision", 16, false);
+  activityFilters(root.normalizedFilters, "activityList.normalizedFilters");
+  const rows = arrayAt(root.activities, "activityList.activities", 100);
+  const ids = new Set<string>();
+  for (const [index, row] of rows.entries()) {
+    activity(row, `activityList.activities[${index}]`);
+    const id = (row as Record<string, unknown>).id as string;
+    if (ids.has(id))
+      throw new SchemaError("activityList.activities", "has duplicate ids");
+    ids.add(id);
+  }
+  if (root.nextCursor !== undefined)
+    boundedText(root.nextCursor, "activityList.nextCursor", 512, false);
+  serializedBytes(root, "activityList", MAX_OWNER_ACTIVITY_RESPONSE_BYTES);
+}
+
+export function validateOwnerActivityDetailResult(
+  value: unknown,
+): asserts value is OwnerActivityDetailResult {
+  const root = objectAt(value, "activityDetail");
+  exactKeys(
+    root,
+    ["kind", "schema", "vaultId", "vaultRevision", "activity"],
+    [],
+    "activityDetail",
+  );
+  if (
+    root.kind !== "owner_activity_detail" ||
+    root.schema !== "memori-owner-activity-detail/1"
+  )
+    throw new SchemaError("activityDetail", "has invalid envelope");
+  safeResourceId(root.vaultId, "activityDetail.vaultId");
+  boundedText(root.vaultRevision, "activityDetail.vaultRevision", 16, false);
+  activity(root.activity, "activityDetail.activity", true);
+  serializedBytes(root, "activityDetail", MAX_OWNER_ACTIVITY_RESPONSE_BYTES);
 }
 
 function finiteUnit(value: unknown, field: string): void {

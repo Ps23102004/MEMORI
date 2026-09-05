@@ -95,6 +95,54 @@ export type BackupAuditEventV1 =
       event: "index_rebuild";
       at: string;
       entries: number;
+    }
+  | {
+      event: "owner_memory_mutation";
+      mutationId: string;
+      operation: "create" | "update";
+      memoryId: string;
+      version: number;
+      contentHash: string;
+      at: string;
+    }
+  | {
+      event: "owner_memory_mutation";
+      mutationId: string;
+      operation: "supersede" | "expire";
+      targetMemoryId: string;
+      memoryId: string;
+      version: number;
+      contentHash: string;
+      at: string;
+    }
+  | {
+      event: "proposal_decision";
+      at: string;
+      proposalId: string;
+      decision: "approve" | "edit_and_approve" | "reject" | "merge";
+      operation:
+        "create" | "update" | "supersede" | "expire" | "delete_request";
+      status: "approved" | "edited_and_approved" | "rejected" | "merged";
+      decisionNotePresent: boolean;
+      memoryId?: string;
+      version?: number;
+      contentHash?: string;
+      deleted?: true;
+      duplicateIds?: string[];
+      originalCanonicalHash?: string;
+    }
+  | {
+      event: "owner_assistant_mutation";
+      mutationId: string;
+      operation:
+        | "create"
+        | "update"
+        | "enable"
+        | "disable"
+        | "set_expiry"
+        | "rotate_credential";
+      assistantId: string;
+      at: string;
     };
 
 interface LogConfig<T> {
@@ -318,6 +366,77 @@ function eventBoolean(value: unknown): boolean {
   return value;
 }
 
+/** Exact required fields plus a closed set of operation-dependent optionals. */
+function exactEventKeysWithOptional(
+  row: Record<string, unknown>,
+  required: readonly string[],
+  optional: readonly string[],
+): void {
+  const allowed = new Set([...required, ...optional]);
+  for (const key of Object.keys(row)) {
+    if (!allowed.has(key)) fail("event contains an unknown field");
+  }
+  for (const key of required) {
+    if (!Object.hasOwn(row, key)) fail("event is missing a required field");
+  }
+}
+
+function memberOf(value: unknown, values: readonly string[]): boolean {
+  return typeof value === "string" && values.includes(value);
+}
+
+/** Decision-to-status mapping mirrored from the authority decision lifecycle. */
+const PROPOSAL_DECISION_STATUS = {
+  approve: "approved",
+  edit_and_approve: "edited_and_approved",
+  reject: "rejected",
+  merge: "merged",
+} as const;
+
+const PROPOSAL_DECISIONS = [
+  "approve",
+  "edit_and_approve",
+  "reject",
+  "merge",
+] as const;
+
+const PROPOSAL_OPERATIONS = [
+  "create",
+  "update",
+  "supersede",
+  "expire",
+  "delete_request",
+] as const;
+
+// Mirrors the schema bound on proposal duplicate candidate identifiers.
+const MAX_PROPOSAL_DUPLICATE_IDS = 256;
+
+function eventContentHash(value: unknown): string {
+  if (typeof value !== "string" || !LOWER_HEX_64.test(value))
+    fail("event contains an invalid content hash");
+  return value;
+}
+
+function eventPositiveVersion(value: unknown): number {
+  const version = eventCount(value);
+  if (version === 0) fail("event contains an invalid version");
+  return version;
+}
+
+function eventDuplicateIds(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0)
+    fail("event contains an invalid duplicate list");
+  const ids = new Set<string>();
+  for (const entry of value) {
+    const id = safeResourceId(entry);
+    if (ids.has(id)) fail("event contains an invalid duplicate list");
+    ids.add(id);
+  }
+  if (ids.size > MAX_PROPOSAL_DUPLICATE_IDS)
+    fail("event contains an invalid duplicate list");
+  return [...ids];
+}
+
 /** Exact supported event union used as backup/restore audit authority. */
 export function validateBackupAuditEvent(value: unknown): BackupAuditEventV1 {
   const row = plainObject(value);
@@ -421,6 +540,209 @@ export function validateBackupAuditEvent(value: unknown): BackupAuditEventV1 {
       event,
       at: canonicalIso(row.at),
       entries: eventCount(row.entries),
+    };
+  }
+  if (event === "owner_memory_mutation") {
+    // The authority emits targetMemoryId only for supersede and expire.
+    const targeted =
+      row.operation === "supersede" || row.operation === "expire";
+    if (!memberOf(row.operation, ["create", "update", "supersede", "expire"]))
+      fail("event contains an invalid owner mutation operation");
+    exactEventKeys(
+      row,
+      targeted
+        ? [
+            "event",
+            "mutationId",
+            "operation",
+            "targetMemoryId",
+            "memoryId",
+            "version",
+            "contentHash",
+            "at",
+          ]
+        : [
+            "event",
+            "mutationId",
+            "operation",
+            "memoryId",
+            "version",
+            "contentHash",
+            "at",
+          ],
+    );
+    // Expiry rewrites the same record, so the target and mutated IDs match;
+    // only supersede names a fresh replacement identifier.
+    if (row.operation === "expire" && row.memoryId !== row.targetMemoryId)
+      fail("event contains an incoherent expiry identity");
+    return targeted
+      ? {
+          event,
+          mutationId: safeResourceId(row.mutationId),
+          operation: row.operation as "supersede" | "expire",
+          targetMemoryId: safeResourceId(row.targetMemoryId),
+          memoryId: safeResourceId(row.memoryId),
+          version: eventPositiveVersion(row.version),
+          contentHash: eventContentHash(row.contentHash),
+          at: canonicalIso(row.at),
+        }
+      : {
+          event,
+          mutationId: safeResourceId(row.mutationId),
+          operation: row.operation as "create" | "update",
+          memoryId: safeResourceId(row.memoryId),
+          version: eventPositiveVersion(row.version),
+          contentHash: eventContentHash(row.contentHash),
+          at: canonicalIso(row.at),
+        };
+  }
+  if (event === "proposal_decision") {
+    exactEventKeysWithOptional(
+      row,
+      [
+        "event",
+        "at",
+        "proposalId",
+        "decision",
+        "operation",
+        "status",
+        "decisionNotePresent",
+      ],
+      [
+        "memoryId",
+        "version",
+        "contentHash",
+        "deleted",
+        "duplicateIds",
+        "originalCanonicalHash",
+      ],
+    );
+    if (
+      !memberOf(row.decision, PROPOSAL_DECISIONS) ||
+      !memberOf(row.operation, PROPOSAL_OPERATIONS)
+    )
+      fail("event contains an invalid proposal decision value");
+    if (
+      row.status !==
+      PROPOSAL_DECISION_STATUS[
+        row.decision as keyof typeof PROPOSAL_DECISION_STATUS
+      ]
+    )
+      fail("event contains an incoherent proposal decision status");
+    const applied = [
+      "memoryId",
+      "version",
+      "contentHash",
+      "deleted",
+      "duplicateIds",
+      "originalCanonicalHash",
+    ].filter((key) => Object.hasOwn(row, key));
+    if (row.decision === "reject") {
+      // Rejected proposals never reach the apply branches.
+      if (applied.length > 0)
+        fail("event contains an unapplied proposal decision effect");
+      return {
+        event,
+        at: canonicalIso(row.at),
+        proposalId: auditIdentifier(row.proposalId),
+        decision: row.decision as "reject",
+        operation: row.operation as (typeof PROPOSAL_OPERATIONS)[number],
+        status: "rejected",
+        decisionNotePresent: eventBoolean(row.decisionNotePresent),
+      };
+    }
+    const hasMemoryId = Object.hasOwn(row, "memoryId");
+    const hasVersion = Object.hasOwn(row, "version");
+    const hasContentHash = Object.hasOwn(row, "contentHash");
+    const hasDeleted = Object.hasOwn(row, "deleted");
+    const hasDuplicates = Object.hasOwn(row, "duplicateIds");
+    const hasOriginalHash = Object.hasOwn(row, "originalCanonicalHash");
+    // Only delete_request deletion reports the target without a new version.
+    if (row.operation === "delete_request") {
+      if (!hasMemoryId || !hasDeleted || hasVersion || hasContentHash)
+        fail("event contains an incoherent proposal deletion effect");
+      if (row.deleted !== true)
+        fail("event contains an invalid proposal deletion effect");
+      if (hasDuplicates)
+        fail("event contains an incoherent proposal deletion effect");
+    } else if (!hasMemoryId || !hasVersion || !hasContentHash || hasDeleted)
+      fail("event contains an incoherent proposal application group");
+    // Merges are the only decision that reports linked duplicate identifiers.
+    if (hasDuplicates && row.decision !== "merge")
+      fail("event contains an incoherent proposal duplicate report");
+    if (
+      hasDuplicates &&
+      row.operation !== "create" &&
+      row.operation !== "update"
+    )
+      fail("event contains an incoherent proposal duplicate report");
+    // The authority offers merge only for create/update proposals that already
+    // carry at least one duplicate candidate, so the report is always present.
+    if (row.decision === "merge") {
+      if (row.operation !== "create" && row.operation !== "update")
+        fail("event contains an incoherent proposal merge operation");
+      if (!hasDuplicates)
+        fail("event contains an incoherent proposal merge report");
+    }
+    // Only an edited approval can record the superseded candidate hash.
+    if (hasOriginalHash && row.decision !== "edit_and_approve")
+      fail("event contains an incoherent proposal edit hash");
+    return {
+      event,
+      at: canonicalIso(row.at),
+      proposalId: auditIdentifier(row.proposalId),
+      decision: row.decision as (typeof PROPOSAL_DECISIONS)[number],
+      operation: row.operation as (typeof PROPOSAL_OPERATIONS)[number],
+      status:
+        PROPOSAL_DECISION_STATUS[
+          row.decision as keyof typeof PROPOSAL_DECISION_STATUS
+        ],
+      decisionNotePresent: eventBoolean(row.decisionNotePresent),
+      ...(hasMemoryId ? { memoryId: safeResourceId(row.memoryId) } : {}),
+      ...(hasVersion ? { version: eventPositiveVersion(row.version) } : {}),
+      ...(hasContentHash
+        ? { contentHash: eventContentHash(row.contentHash) }
+        : {}),
+      ...(hasDeleted ? { deleted: true } : {}),
+      ...(hasDuplicates
+        ? { duplicateIds: eventDuplicateIds(row.duplicateIds) }
+        : {}),
+      ...(hasOriginalHash
+        ? { originalCanonicalHash: eventContentHash(row.originalCanonicalHash) }
+        : {}),
+    };
+  }
+  if (event === "owner_assistant_mutation") {
+    exactEventKeys(row, [
+      "event",
+      "mutationId",
+      "operation",
+      "assistantId",
+      "at",
+    ]);
+    if (
+      !memberOf(row.operation, [
+        "create",
+        "update",
+        "enable",
+        "disable",
+        "set_expiry",
+        "rotate_credential",
+      ])
+    )
+      fail("event contains an invalid assistant mutation operation");
+    return {
+      event,
+      mutationId: safeResourceId(row.mutationId),
+      operation: row.operation as
+        | "create"
+        | "update"
+        | "enable"
+        | "disable"
+        | "set_expiry"
+        | "rotate_credential",
+      assistantId: auditIdentifier(row.assistantId),
+      at: canonicalIso(row.at),
     };
   }
   fail("event contains an unsupported kind");

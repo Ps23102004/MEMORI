@@ -1894,6 +1894,10 @@ function authorityFailure(error: unknown): { status: number; code: string } {
   switch (error.code) {
     case "invalid_request":
       return { status: 400, code: "invalid_request" };
+    case "invalid_cursor":
+      return { status: 400, code: "invalid_cursor" };
+    case "audit_unavailable":
+      return { status: 503, code: "audit_unavailable" };
     case "not_authorized":
       return { status: 403, code: "not_authorized" };
     case "owner_required":
@@ -1982,6 +1986,8 @@ function ownerRoute(pathname: string): boolean {
   return (
     pathname === "/status" ||
     pathname === "/v1/receipts" ||
+    pathname === "/v1/owner/activity" ||
+    ownerActivityDetailTarget(pathname) !== undefined ||
     pathname === "/v1/owner/proposals" ||
     ownerProposalDetailId(pathname) !== undefined ||
     ownerProposalDecisionTarget(pathname) !== undefined ||
@@ -2010,6 +2016,16 @@ function ownerRoute(pathname: string): boolean {
     pathname.startsWith("/v1/admin/restore/") ||
     pathname.startsWith("/v1/admin/portable/")
   );
+}
+
+function ownerActivityDetailTarget(
+  pathname: string,
+): { kind: string; id: string } | undefined {
+  const match =
+    /^\/v1\/owner\/activity\/(receipt|audit_event)\/([A-Za-z0-9_-]{1,128})$/.exec(
+      pathname,
+    );
+  return match === null ? undefined : { kind: match[1]!, id: match[2]! };
 }
 
 /** Exact owner proposal decision route; no wildcard dispatch. */
@@ -2332,6 +2348,47 @@ async function handleRequest(
       return send(res, 200, runtime.authority.status(), responseConfig);
     if (pathname === "/v1/receipts" && method === "GET")
       return send(res, 200, await runtime.authority.receipts(), responseConfig);
+    if (pathname === "/v1/owner/activity" && method === "GET") {
+      const values: Record<string, string> = {};
+      for (const [key, value] of target.searchParams) {
+        if (Object.hasOwn(values, key))
+          return fail(res, 400, "invalid_request", responseConfig);
+        values[key] = value;
+      }
+      const limit =
+        values.limit === undefined ? undefined : Number(values.limit);
+      const policyVersion =
+        values.policyVersion === undefined
+          ? undefined
+          : Number(values.policyVersion);
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerActivityList({
+          ...values,
+          ...(limit === undefined ? {} : { limit }),
+          ...(policyVersion === undefined ? {} : { policyVersion }),
+        }),
+        {
+          ...responseConfig,
+          maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+        },
+      );
+    }
+    const activityTarget = ownerActivityDetailTarget(pathname);
+    if (activityTarget !== undefined && method === "GET")
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerActivityDetail(
+          activityTarget.kind,
+          activityTarget.id,
+        ),
+        {
+          ...responseConfig,
+          maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+        },
+      );
     if (pathname === "/v1/owner/proposals" && method === "GET")
       return send(
         res,

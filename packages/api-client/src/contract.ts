@@ -45,6 +45,9 @@ import type {
   OwnerAssistantKnowledgeSimulationResult,
   OwnerAssistantContextPreviewRequest,
   OwnerAssistantContextPreviewResult,
+  OwnerActivityFilters,
+  OwnerActivityListResult,
+  OwnerActivityDetailResult,
   ProposalResult,
   ProposeRequest,
   PortableCommitRequest,
@@ -198,6 +201,15 @@ export interface DaemonClient {
     options?: RequestOptions,
   ): Promise<{ indexRevision: number; entries: number }>;
   ownerReceipts(options?: RequestOptions): Promise<AccessReceiptV1[]>;
+  ownerActivityList?(
+    filters?: OwnerActivityFilters,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityListResult>;
+  ownerActivityDetail?(
+    kind: "receipt" | "audit_event",
+    id: string,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityDetailResult>;
   ownerAssistantProfiles(
     options?: RequestOptions,
   ): Promise<OwnerAssistantProfileListResult>;

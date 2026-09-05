@@ -14,14 +14,20 @@ GLM5.3/5.2/Turbo, and Prime with local `lmstudio/qwen3.8:27b-mlx`. Generic old
 subagent names are mapped in the user-facing model roster; new names include the
 model. Incomplete initial CLI attempts and accepted retries are recorded in
 AGENT_LEDGER.md. Luna owns RAM/continuity monitoring and Antigravity/Gemini route
-discovery; requested Gemini3.8 is not advertised and is not claimed as used.
+discovery. Direct `agy` successfully completed two supplied-context tasks using
+the selected `gemini-3.8-flash-high` route; AGY does not independently echo the
+backend model identity. Earlier failures were specific to OmniRoute.
 Historical model-routing instructions below are superseded by current routing.
 
 Activity UI, Handoff authoring/review UI, Recovery UI, decision history gaps,
 benchmark harness/artifact correction and final P0 release evidence remain
 required. P0 and MVP are NOT COMPLETE. The benchmark artifact retains its initial
 modified bytes and stays unstaged until its dedicated slice. No push performed.
-See EXECUTION_PLAN.md for the exact next bounded B0 architecture packet.
+A1 remains accepted at `0be566d`. This checkpoint additionally accepts the B0a
+owner Activity backend/client prerequisite and modern backup compatibility after
+independent Sol PASS, targeted81/81 and root full verify570/570, a11y26/26, all
+browser gates and ten deterministic build artifacts. Activity UI and operational
+snapshot readers are still absent. See EXECUTION_PLAN.md for the next packet.
 
 ## Current phase
 

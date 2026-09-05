@@ -130,7 +130,11 @@ and rebuilds its disposable projection. The P0-4D owner wire returns only bounde
 leaf names, hashes, revisions, counts, and status; no path, credential, identity,
 time, or memory content is returned. Restored policies remain inert until the
 owner creates fresh credentials, and the built flow proves source credentials are
-rejected. Backups are plaintext and may contain user-authored secrets; approval is
+rejected. The private runtime memory and assistant mutation outcome registries
+remain durable across an ordinary daemon restart, but backup only validates their
+source-file boundary: it does not copy their contents, and isolated restore does
+not preserve old mutation replay or status results. The main validated audit event
+history remains in the backup. Backups are plaintext and may contain user-authored secrets; approval is
 an owner attestation, not automatic scanning. The disposable SQLite FTS5 projection stores
 owner-private indexed memory text under `0600`. Deletion purges it eagerly from
 tombstone authority; other canonical writes invalidate the stored revision and

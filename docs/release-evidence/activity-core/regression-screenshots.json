@@ -1,0 +1,130 @@
+{
+  "scope": "Current existing-browser regression captures; historical A1 manifests are anchored at 0be566d",
+  "screenshots": [
+    {
+      "path": "docs/screenshots/web-context/web-context-desktop-output.png",
+      "bytes": 106847,
+      "sha256": "ed6f5a65f951e3eea49bd8415aac83fa5944b7235c80c77eafb9ae69b6b4a1a8"
+    },
+    {
+      "path": "docs/screenshots/web-context/web-context-desktop-preview.png",
+      "bytes": 64652,
+      "sha256": "9f7b6b324c98cf51cad3cab350fba9872a9401754525774aacd640a7afd6f47c"
+    },
+    {
+      "path": "docs/screenshots/web-context/web-context-mobile-output.png",
+      "bytes": 86606,
+      "sha256": "0c624e8ec9d502f85e3c953687a936caf0acb695fd3c532d4bcd5a16c3d0d37c"
+    },
+    {
+      "path": "docs/screenshots/web-context/web-context-mobile.png",
+      "bytes": 56043,
+      "sha256": "4f7e7b7155daaaba095d7c14abda39101ad35059e765ba23fa545379aee059dc"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-dark-memory-library.png",
+      "bytes": 100361,
+      "sha256": "d7ebbdc6b00750b26169e562a6e382a834d80b45c323dc0c6ec44c2200083396"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-desktop-detail-history.png",
+      "bytes": 99332,
+      "sha256": "29a70f49b300b8112196434ee0709d60fb939240824a2d5e9907c4126778c390"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-desktop-edit-conflict.png",
+      "bytes": 85998,
+      "sha256": "4286de1b7df0acaa686c32d3a0bb6b0de317ecb719717d3a390cd389b929fc11"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-desktop-edit-modal.png",
+      "bytes": 80062,
+      "sha256": "62ae034f67b17d791110901e5fe837544475f223c456590d67b0f2bfa50e9dd6"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-desktop-memory-detail.png",
+      "bytes": 100337,
+      "sha256": "7bea6646be51a21bb83a7664aa33322651a340e0bbf22516056e594f5b780442"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-desktop-quick-capture.png",
+      "bytes": 82377,
+      "sha256": "7b199fd2b5f1309ae5bcd7bd565b7a9bed7deb5cd17fbedea426246197ca1e49"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-high-contrast-memory-library.png",
+      "bytes": 84578,
+      "sha256": "735b825d0a3a52aaf409e6939a719868a750d3f63c86476f7ac8b1b0be0ddee7"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-mobile-memory-detail.png",
+      "bytes": 51851,
+      "sha256": "3cdbeac1f5ac24c77fb63a5b682a16baa4c1b31fe74653ddc2b0731ce50e5ffd"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-mobile-memory-library.png",
+      "bytes": 63263,
+      "sha256": "3cbf7dd3c0066b7b1a356a9b27fecc341ac7d632174ca8e8404c2d2ba0e29aeb"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-mobile-quick-capture.png",
+      "bytes": 38845,
+      "sha256": "869e44d4d180a6998954664a050f7fdbc60399b093181bf386950f01ad8ecf7b"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-dark-assistant-library.png",
+      "bytes": 79339,
+      "sha256": "464ec132b9bb742d4b465195e4f48ae305ee0baa14ce9f17bfe7167008c58ef8"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-assistant-detail.png",
+      "bytes": 115335,
+      "sha256": "59eabc45a03e6d18fce20af061ffc90943f2ea74a8e929541ee1a8f9c22f6d5e"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-config.png",
+      "bytes": 142421,
+      "sha256": "0609867f3da2e7bd101b6a7b8dd4deaa2240c9d49b114987e24c52f20c630365"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-connection-test.png",
+      "bytes": 110353,
+      "sha256": "265f29826eca8bd3678736f99324090839146aea0e69b8e54b6088a55d223dd5"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-create-assistant.png",
+      "bytes": 78213,
+      "sha256": "85bac329d6faab646b442ace955478fe911f9a14d79cc0b17bb635bb5bccbd89"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-policy-editor.png",
+      "bytes": 88263,
+      "sha256": "806e54eb488861eb77ae422d21b32c6f69d0c969bd91dbc56a9b2d73c9c16da5"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-simulator-form.png",
+      "bytes": 92015,
+      "sha256": "dc239942d94a4eec2db9ecaf6be329ce83a44572ba9bdf31cb2d9723a7ccad94"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-simulator-result.png",
+      "bytes": 98019,
+      "sha256": "593f1e9cb66558b608c14216ea02793dd38312ca7320938c1bcbb037b03fea60"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-high-contrast-assistant-library.png",
+      "bytes": 80310,
+      "sha256": "433d81927462f087fbebec4fd41b71aa53ebaafac76db7372defd5852fb3d751"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-mobile-assistant-detail.png",
+      "bytes": 57241,
+      "sha256": "9cba3cd733c144e8d420c16563e33ff3827ee3556cf6d0f80f36a0b661e90a2f"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-mobile-assistant-list.png",
+      "bytes": 51634,
+      "sha256": "731812bacec326cc2d9c54a8825a40afe2b8d74ec581894a22f496ffc51e9e46"
+    }
+  ]
+}

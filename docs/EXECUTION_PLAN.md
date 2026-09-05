@@ -24,74 +24,46 @@ Starting revision: c691cf724d6be6c24cb54347baa22d90613dcdfe; accepted A0 revisio
 
 Acceptance: focused tests, actual diff inspection, independent review, regression verification, accurate durable docs, exact staged files and local checkpoint per accepted slice. No push.
 
-Next executable task: B0 architecture and strict owner Activity/Receipt contract after the runtime checkpoint. Task-table worker labels are initial assignments; consult AGENT_LEDGER for actual external routes and revised ownership. Gemini3.8 is not advertised; explicit Gemini3.6 Flash fallback is being evaluated, never silently relabeled.
+Current executable work: accepted B0a Activity/backend and backup compatibility checkpoint, then B0b portable operational snapshot reader. Task-table worker labels are initial assignments; consult AGENT_LEDGER for actual external routes and revised ownership. Direct `agy` successfully completed a review using the selected `gemini-3.8-flash-high` route; the earlier Gemini failures were specific to OmniRoute. Backend model identity was not independently echoed by AGY.
 
 ## Exact next task packet
 
 ### Task ID
 
-B0a-ACTIVITY-CORE-CONTRACT
+B0b-PORTABLE-OPERATION-SNAPSHOT
 
-### Assigned model
+### Assigned model and role
 
-GPT-5.6 Sol (`gpt-5.6-sol`) security architecture; GLM5.3 (`glm-5.3` via glm) independent cross-check. GPT-5.6 Terra implements only after review. Luna monitors RAM and continuity. Any Gemini assignment uses its verified exact ID.
+GPT-5.6 Terra implementation; GPT-5.6 Sol independent security review. GLM5.3 operational source investigation and independent Sol/ Terra source opinions informed ADR-005. Root owns integration, seven orchestration docs and local checkpoint.
 
-### Role
+### Objective and dependencies
 
-Architecture reviewer, then bounded implementer.
+Implement the first strict owning-module portable-operation snapshot prerequisite under ADR-005. B0a and modern backup compatibility have independent PASS and root full verify570/570; source checkpoint precedes these edits. This reader is not the Activity UI or full Phase B.
 
-### Objective
+### Repository and owned files
 
-Implement the reviewed B0a additive owner list/detail/filter prerequisite over existing validated receipts and nine allowlisted primary events. Preserve current receipt API. B0b operational durability, B0c mutation/recovery sources, and B1 UI remain required; B0a is not whole PhaseB completion. See ADR-004.
+Work in /Users/parthsingh/Developer/MEMORI, main. Verify actual checkpoint HEAD before edits. Own only apps/daemon/src/portable-transaction.ts and a new tests/portable-operation-snapshot.test.ts. Read existing directly relevant portable transaction tests/helpers as needed. No schema/API/HTTP/Authority/UI/root-config changes yet. No real vault, model/global config, protected benchmark, quarantine, reset or commit actions.
 
-### Current revision
+### Exact contract
 
-Verify actual local A1 checkpoint HEAD and dirty benchmark SHA before edits; A1 base was c938a60.
+Export readPortableOperationSnapshot(root: string): PortableOperationSnapshotV1, with exported owning-module TypeScript types. Return a fresh deeply frozen exact object with schema memori-portable-operation-snapshot/1, historicalComplete:false, coverage {exports:recent_recorded_attempts,exportLimit:32,imports:current_journal_plus_recent_checkpoint,importRecentLimit:32,importPendingLimit:1}, exports and imports arrays. No caller-controlled limits.
 
-### Relevant repository state
+Export items have exactly kind:portable_export, id (lowerhex64), state:recorded_attempt, planHash, outputHash and preparedAt. ID is SHA256 of canonical encoding {domain:memori-portable-export-activity-id/1,locationHash,filenameHash,planHash,outputHash}. Private location/filename hashes stay inside identity computation and never cross the return boundary. Stored rows precede publication, so even a matching live artifact does not change this snapshot state to committed. Preserve oldest-to-newest durable append order; maximum32.
 
-A0/A1 Context accepted; owner preview appends no receipt, assistant access does. Existing Authority.receipts reads the validated append log; Authority.events may contain arbitrary fields. Receipt operation taxonomy and generic event kinds are distinct. Earlier GLM proposals conflating them are rejected.
+Import items share kind:portable_import, id, transactionId and planHash. ID is SHA256 of canonical {domain:memori-portable-import-activity-id/1,transactionId}. Pending adds state:pending, preparedAt, admittedAt. Proven current intent+commit adds state:committed or cleanup_pending plus preparedAt, admittedAt, committedAt, using existing stage proof for cleanup state. Compacted outcomes add only state:compacted_outcome; omit all times consistently, including the checkpoint anchor, rather than implying times for generic retained outcomes.
 
-### Read these files
+Expand checkpoint recentOutcomes in durable order, then subsequent rows; current pending last. Dedupe identical overlapping transaction IDs, keeping the richer current projection without moving first-seen order. The same transaction ID with conflicting plan hash fails; different transaction IDs sharing a plan hash remain legal. Keep the most recent32 completed evidence items after semantic dedupe plus at most one pending; total maximum33. Require uniqueness of opaque export IDs and import transaction IDs, rejecting conflicting evidence.
 
-apps/daemon/src/authority.ts receipt/event methods; http.ts owner auth/receipt routes; packages/schema/src/wire.ts and validate.ts actual AccessReceiptV1 definitions; packages/api-client/src/client.ts, contract.ts and browser-owner.ts; directly relevant audit tests; PRIVACY.md and THREAT_MODEL.md relevant boundaries.
+### Storage/security behavior
 
-### Owned files
+Reuse portableExportOutcomeState and parseImportJournal inside their owning module, plus existing transactionStagePresent. No generic hidden journal parser elsewhere, new log, event writer, recovery or cleanup. Any malformed/noncanonical/conflicting/unavailable authority throws existing sanitized PortableTransactionError with no partial arrays or raw input/path echo. No directory, leaf, locationHash, filenameHash, action/conflict body, source/destination hashes or request content in result. Read leaves source bytes/stage inventory unchanged. Clone/freeze all nested containers/items.
 
-After RAM preflight (architecture accepted): authority/http; schema wire/validate; Node/contract/browser-owner; new tests/owner-activity.test.ts. Root owns root config and seven orchestration docs. No UI ownership yet.
+### Acceptance and commands
 
-### Do not edit
+Meaningful synthetic tests: pre-publication or failed-publication export remains recorded_attempt; stable opaque ID and differing private bindings; no secret fields/path leakage; pending/current committed/cleanup state; compacted outcomes no fabricated timestamps; same plan with different transaction IDs; overlap dedupe and conflicting same-ID rejection; retention32+1; malformed/noncanonical/over-limit fail-closed; immutable/fresh result and read-only byte/inventory proof. Use existing deterministic fixture clocks and finally cleanup.
 
-quarantine/, protected docs/benchmark-results.json, unrelated changes, global model configuration or real user vaults. Do not replace ownerReceipts incompatibly or serialize raw generic events.
-
-### Dependencies
-
-A1 checkpoint, RAM readiness, implementation opinion and independent Sol boundary review.
-
-### Required behavior
-
-Reuse existing engines. Exact content-free discriminated DTOs from actual schema; include project/policy-version filters and existing backup/restore/portable/recovery event sources as required by PhaseB; deterministic bounded pagination/detail/filter and cursor contract; exact identifiers, limits and response byte bounds; default-deny owner authorization; strict Node/browser malformed/unknown-shape rejection without response echo or retry. Preserve four MCP tools. Specify malformed/unknown persisted audit behavior explicitly rather than silently skipping records.
-
-### Security/privacy constraints
-
-No query text, memory body, secrets, tokens, arbitrary filesystem paths or uncontrolled event fields in summaries. Prove hostile extra fields cannot cross projection. Owner reads append no receipt. Do not apply selected-assistant disabled/expiry rules to owner authentication by analogy.
-
-### Acceptance criteria
-
-Reviewed contract; pagination/filter/byte/cursor bounds; owner/non-owner and method/Host/Origin/CSRF checks; strict hostile client responses/no retry/no echo; excluded sensitive canaries; actual assistant-access receipt visible while owner preview appends none; old receipt client remains compatible; focused tests/typecheck and independent diff review before checkpoint.
-
-### Commands to run
-
-Verify git status/protected hash; read-only architecture before edits. After implementation run typecheck and relevant focused tests with numeric runAll exit. Reviewers verify independently; root runs regression/build/checkpoint after PASS.
+Run typecheck and focused portable transaction plus new reader tests with numeric runAll exit, then independent Sol diff/test review. Raw-format exact owned files with prettier.format(input,{filepath}) defaults; do not use global format or CLI-config resolution. Root runs appropriate regression after PASS; no worker commits.
 
 ### Required return
 
-Exact contract/decision, files changed, actual test exits/counts, risks, verdict and ready-for-review. Never claim whole P0 complete.
-
-## B0a implementation contract refinement
-
-Sol approved the bounded prerequisite after Terra implementation opinion. Sources: audit/receipts.jsonl and explicit projections of nine main event kinds only. New GET /v1/owner/activity and GET /v1/owner/activity/:kind/:id; keep GET /v1/receipts/clientownerReceipts unchanged. Request filters include kind, assistantId, namespaced operation/eventType, persisted projectId/policyVersion, canonical from/to, limit1..100(default50), cursor≤512bytes. Fixed512KiB daemon/client response bounds. Strict receipt schema; known eventrequiredfields validated, extras excluded by projection; unknown/malformed source fails sanitized without mutating logs. Bodyless authenticated owner reads require no new CSRF ceremony. Compatible discriminated envelopes leave future sources additive.
-
-Cursor binds filter, both snapshot counts and combined validatedprefix digest plus lasttimestamp/kindrank/ordinal under per-Authority randomHMACkey. Concurrentappendexcludedfromcapturedsnapshot; prefixchange/compaction/restart/tamperinvalidcursor, never fallbacktopageone. Testsmallencodedboundandrestart. Detailidentity deterministic fromreceiptID or domain-separatedhashofprojectedevent+sourceordinal.
-
-B0b must supply new timestamped operational audit history by reusing existing durable transaction boundaries and eventLog; atomically expand current strictbackup eventvalidation and allreaders withnewwriters. No backfillfabrication. B0c safemutation/recovery projections must reuse owning modules' validatedreaders, not duplicatehiddenjournalparsers. WholePhaseB remainsPARTIAL until those sourcesandB1UIrequiredjourneys pass. NativeSol/Terra planningcomplete; heavyimplementationheldforLunaRAMpreflight. CurrentHEAD0be566d.
+Actual implementation, exact files, numeric test counts/exits, independent-review readiness and residual limits. No API/UI/whole-Phase-B PASS claim. Preserve existing working state on context limit and return exact remaining correction packet.

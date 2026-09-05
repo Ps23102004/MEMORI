@@ -25,13 +25,18 @@ restore operation.
   must be unique; repeated target histories remain intact.
 - Exact access receipts in append order with unique IDs, bounded source
   revisions, and exact owner/policy authority binding.
-- Only the six supported designed audit events: quarantine, proposal, durable
-  upsert, memory deletion, policy creation, and index rebuild.
+- Only the nine supported designed audit events: quarantine, proposal, durable
+  upsert, memory deletion, policy creation, index rebuild, owner memory
+  mutation, proposal decision, and owner assistant mutation.
 
 The contract excludes tokens and credentials, portable transaction and outcome
 metadata, proposals, handoff capsules, history, index/cache, quarantine contents,
-locks, existing backups, process configuration, and every other log. Restored
-policies will be inert until an owner creates new credentials.
+locks, existing backups, process configuration, and every other log. The runtime
+memory and assistant mutation replay/status registries are inspected as source
+storage but are not serialized or restored. Their normal daemon-restart
+persistence is unchanged, while restoring a backup does not preserve old
+mutation replay or status results. Restored policies will be inert until an
+owner creates new credentials.
 
 ### Deterministic object and bytes
 
@@ -60,10 +65,13 @@ policies will be inert until an owner creates new credentials.
   repeated device/inode checks. Source files additionally bind exact size,
   mtime, ctime, and single-link state.
 - The loader reads only `manifest.json`, every `memories/*.md`, every
-  `policies/assistants/*.policy.json`, and the optional exact audit leaves
-  `tombstones.jsonl`, `receipts.jsonl`, and `events.jsonl`. Unknown entries in
-  included directories fail closed. Portable outcome metadata lives at the
-  vault root and is excluded.
+  `policies/assistants/*.policy.json`, and the first three optional audit leaves
+  `tombstones.jsonl`, `receipts.jsonl`, and `events.jsonl`. It permits and
+  boundary-inspects exactly two additional audit leaves, `mutations.jsonl` and
+  `assistant-mutations.jsonl`, without reading or serializing their contents.
+  Thus the audit directory has an exact five-name boundary; every other entry
+  fails closed. Portable outcome metadata lives at the vault root and is
+  excluded.
 - Enumeration stops at the count limit before sorting. Stat sizes are charged
   to per-component and 64-MiB aggregate source limits before allocation. JSONL
   requires fatal UTF-8, nonblank rows, and a final LF for every nonempty log.

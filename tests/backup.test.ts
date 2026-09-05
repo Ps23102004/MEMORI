@@ -789,6 +789,517 @@ describe(
         );
     });
 
+    it("round-trips every legitimate modern owner audit event through bytes", () => {
+      const events: BackupAuditEventV1[] = [
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_create_1",
+          operation: "create",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "c".repeat(64),
+          at: isoNow(),
+        },
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_update_1",
+          operation: "update",
+          memoryId: "mem_alpha",
+          version: 2,
+          contentHash: "d".repeat(64),
+          at: isoNow(),
+        },
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_supersede_1",
+          operation: "supersede",
+          targetMemoryId: "mem_alpha",
+          memoryId: "mem_replacement",
+          version: 1,
+          contentHash: "e".repeat(64),
+          at: isoNow(),
+        },
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_expire_1",
+          operation: "expire",
+          targetMemoryId: "mem_alpha",
+          memoryId: "mem_alpha",
+          version: 3,
+          contentHash: "f".repeat(64),
+          at: isoNow(),
+        },
+        {
+          event: "proposal_decision",
+          at: isoNow(),
+          proposalId: "proposal_create",
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          decisionNotePresent: false,
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "1".repeat(64),
+        },
+        {
+          event: "proposal_decision",
+          at: isoNow(),
+          proposalId: "proposal_reject",
+          decision: "reject",
+          operation: "update",
+          status: "rejected",
+          decisionNotePresent: true,
+        },
+        {
+          event: "proposal_decision",
+          at: isoNow(),
+          proposalId: "proposal_merge",
+          decision: "merge",
+          operation: "create",
+          status: "merged",
+          decisionNotePresent: false,
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "2".repeat(64),
+          duplicateIds: ["mem_beta", "mem_deleted"],
+        },
+        {
+          event: "proposal_decision",
+          at: isoNow(),
+          proposalId: "proposal_edit",
+          decision: "edit_and_approve",
+          operation: "update",
+          status: "edited_and_approved",
+          decisionNotePresent: false,
+          memoryId: "mem_alpha",
+          version: 4,
+          contentHash: "3".repeat(64),
+          originalCanonicalHash: "4".repeat(64),
+        },
+        {
+          event: "proposal_decision",
+          at: isoNow(),
+          proposalId: "proposal_delete",
+          decision: "approve",
+          operation: "delete_request",
+          status: "approved",
+          decisionNotePresent: false,
+          memoryId: "mem_deleted",
+          deleted: true,
+        },
+        ...(
+          [
+            "create",
+            "update",
+            "enable",
+            "disable",
+            "set_expiry",
+            "rotate_credential",
+          ] as const
+        ).map((operation): BackupAuditEventV1 => ({
+          event: "owner_assistant_mutation",
+          mutationId: `amut_${operation}`,
+          operation,
+          assistantId: "assistant_backup",
+          at: isoNow(),
+        })),
+      ];
+      const source = backup({ events });
+      assert.eq(canonical(source.audit.events), canonical(events));
+      assert.eq(source.manifest.counts.events, events.length);
+      const bytes = serializeBackupFile(source);
+      const parsed = parseBackupFile(bytes);
+      assert.eq(canonical(parsed.audit.events), canonical(events));
+      assert.eq(parsed, validateBackupBundle(source));
+      assert.eq(backupFileHash(parsed), backupFileHash(source));
+    });
+
+    it("rejects owner memory mutations with missing, surplus, or invalid targets", () => {
+      const base = {
+        event: "owner_memory_mutation",
+        mutationId: "mut_probe",
+        memoryId: "mem_alpha",
+        version: 2,
+        contentHash: "c".repeat(64),
+        at: isoNow(),
+      } as const;
+      const invalid: unknown[] = [
+        { ...base, operation: "create", targetMemoryId: "mem_beta" },
+        { ...base, operation: "update", targetMemoryId: "mem_beta" },
+        {
+          ...base,
+          operation: "supersede",
+          targetMemoryId: "mem_beta",
+          target: "mem_gamma",
+        },
+        { ...base, operation: "delete", targetMemoryId: "mem_beta" },
+        { ...base, operation: "purge" },
+        { ...base, operation: "create", version: 0 },
+        { ...base, operation: "create", contentHash: "C".repeat(64) },
+        { ...base, operation: "create", contentHash: "c".repeat(63) },
+        { ...base, operation: "create", memoryId: "../escape" },
+        { ...base, operation: "create", mutationId: "" },
+        { ...base, operation: "create", at: "2026-01-01T00:00:00Z" },
+        { ...base, operation: "create", replay: false },
+        {
+          ...base,
+          operation: "expire",
+          targetMemoryId: "mem_beta",
+        },
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_supersede_probe",
+          operation: "supersede",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "c".repeat(64),
+          at: isoNow(),
+        },
+      ];
+      for (const probe of invalid)
+        expectBackupError(() =>
+          backup({ events: [probe as BackupAuditEventV1] }),
+        );
+    });
+
+    it("accepts only coherent proposal decision application groups", () => {
+      const header = {
+        event: "proposal_decision",
+        at: isoNow(),
+        proposalId: "proposal_probe",
+        decisionNotePresent: false,
+      } as const;
+      const legitimate: BackupAuditEventV1[] = [
+        {
+          ...header,
+          proposalId: "proposal_merge_create",
+          decision: "merge",
+          operation: "create",
+          status: "merged",
+          memoryId: "mem_alpha",
+          version: 2,
+          contentHash: "5".repeat(64),
+          duplicateIds: ["mem_beta"],
+        },
+        {
+          ...header,
+          proposalId: "proposal_edited_delete",
+          decision: "edit_and_approve",
+          operation: "delete_request",
+          status: "edited_and_approved",
+          memoryId: "mem_deleted",
+          deleted: true,
+          originalCanonicalHash: "6".repeat(64),
+        },
+        {
+          ...header,
+          proposalId: "proposal_merge_update",
+          decision: "merge",
+          operation: "update",
+          status: "merged",
+          memoryId: "mem_alpha",
+          version: 5,
+          contentHash: "7".repeat(64),
+          duplicateIds: ["mem_deleted"],
+        },
+      ];
+      assert.eq(
+        canonical(backup({ events: legitimate }).audit.events),
+        canonical(legitimate),
+      );
+
+      const invalid: unknown[] = [
+        {
+          ...header,
+          decision: "approve",
+          operation: "create",
+          status: "merged",
+        },
+        {
+          ...header,
+          decision: "reject",
+          operation: "create",
+          status: "rejected",
+          memoryId: "mem_alpha",
+        },
+        {
+          ...header,
+          decision: "reject",
+          operation: "create",
+          status: "rejected",
+          originalCanonicalHash: "8".repeat(64),
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          memoryId: "mem_alpha",
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          memoryId: "mem_alpha",
+          version: 1,
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          version: 1,
+          contentHash: "9".repeat(64),
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "9".repeat(64),
+          deleted: false,
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "delete_request",
+          status: "approved",
+          deleted: true,
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "delete_request",
+          status: "approved",
+          memoryId: "mem_deleted",
+          deleted: true,
+          version: 1,
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "delete_request",
+          status: "approved",
+          memoryId: "mem_deleted",
+          deleted: true,
+          duplicateIds: ["mem_beta"],
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "9".repeat(64),
+          duplicateIds: ["mem_beta"],
+        },
+        {
+          ...header,
+          decision: "merge",
+          operation: "supersede",
+          status: "merged",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "9".repeat(64),
+          duplicateIds: ["mem_beta"],
+        },
+        {
+          ...header,
+          decision: "merge",
+          operation: "supersede",
+          status: "merged",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "9".repeat(64),
+        },
+        {
+          ...header,
+          decision: "merge",
+          operation: "expire",
+          status: "merged",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "9".repeat(64),
+          duplicateIds: ["mem_beta"],
+        },
+        {
+          ...header,
+          decision: "merge",
+          operation: "delete_request",
+          status: "merged",
+          memoryId: "mem_deleted",
+          deleted: true,
+        },
+        {
+          ...header,
+          decision: "merge",
+          operation: "create",
+          status: "merged",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "9".repeat(64),
+        },
+        {
+          ...header,
+          decision: "merge",
+          operation: "create",
+          status: "merged",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "9".repeat(64),
+          duplicateIds: ["mem_beta", "mem_beta"],
+        },
+        {
+          ...header,
+          decision: "merge",
+          operation: "create",
+          status: "merged",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "9".repeat(64),
+          duplicateIds: [],
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "9".repeat(64),
+          originalCanonicalHash: "8".repeat(64),
+        },
+        {
+          ...header,
+          decision: "edit_and_approve",
+          operation: "create",
+          status: "edited_and_approved",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "9".repeat(64),
+          originalCanonicalHash: "NOT_A_HASH",
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          memoryId: "mem_alpha",
+          version: 0,
+          contentHash: "9".repeat(64),
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          decisionNote: "SECRET_BACKUP_DECISION_NOTE",
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          decisionNotePresent: "yes",
+        },
+        { ...header, decision: "approve", operation: "create" },
+        {
+          ...header,
+          decision: "escalate",
+          operation: "create",
+          status: "approved",
+        },
+        {
+          ...header,
+          decision: "approve",
+          operation: "merge_all",
+          status: "approved",
+        },
+      ];
+      for (const probe of invalid)
+        expectBackupError(() =>
+          backup({ events: [probe as BackupAuditEventV1] }),
+        );
+    });
+
+    it("rejects unknown assistant mutation operations and invented fields", () => {
+      const base = {
+        event: "owner_assistant_mutation",
+        mutationId: "amut_probe",
+        assistantId: "assistant_backup",
+        at: isoNow(),
+      } as const;
+      const invalid: unknown[] = [
+        { ...base, operation: "rotate" },
+        { ...base, operation: "rotate_credential", policyVersion: 2 },
+        { ...base, operation: "rotate_credential", token: "SECRET_TOKEN" },
+        {
+          ...base,
+          operation: "rotate_credential",
+          tokenPath: "/secret/token/path",
+        },
+        { ...base, operation: "set_expiry", expiresAt: isoNow() },
+        {
+          ...base,
+          operation: "update",
+          patch: { displayName: "invented patch" },
+        },
+        { ...base, operation: "create", assistantId: "assistant owner" },
+        { ...base, operation: "create", mutationId: "../escape" },
+        { ...base, operation: "create", at: "not-a-timestamp" },
+      ];
+      for (const probe of invalid)
+        expectBackupError(() =>
+          backup({ events: [probe as BackupAuditEventV1] }),
+        );
+    });
+
+    it("rejects forged modern event kinds and secret canaries without echo", () => {
+      const canary = "SECRET_BACKUP_MODERN_EVENT";
+      const invalid: unknown[] = [
+        { event: "forged_modern", secret: canary },
+        { event: "owner_memory_mutation_v2", secret: canary },
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_canary",
+          operation: "create",
+          memoryId: "mem_alpha",
+          version: 1,
+          contentHash: "c".repeat(64),
+          at: isoNow(),
+          secret: canary,
+        },
+        {
+          event: "proposal_decision",
+          at: isoNow(),
+          proposalId: "proposal_canary",
+          decision: "approve",
+          operation: "create",
+          status: "approved",
+          decisionNotePresent: false,
+          rationale: canary,
+        },
+        {
+          event: "owner_assistant_mutation",
+          mutationId: "amut_canary",
+          operation: "create",
+          assistantId: "assistant_backup",
+          at: isoNow(),
+          requestHash: canary,
+        },
+      ];
+      for (const probe of invalid) {
+        const error = expectBackupError(() =>
+          backup({ events: [probe as BackupAuditEventV1] }),
+        );
+        assert.ok(!error.message.includes(canary));
+      }
+    });
+
     it("enforces aggregate and component bytes before later semantic failures", () => {
       const largeRecords = Array.from({ length: 2_100 }, (_, index) =>
         record(

@@ -28,7 +28,7 @@ import {
   type AssistantPolicyV1,
   type MemoryRecordV1,
 } from "@memori/schema";
-import type { Tombstone } from "@memori/audit";
+import type { BackupAuditEventV1, Tombstone } from "@memori/audit";
 import { Authority } from "../apps/daemon/src/authority.ts";
 import type { Caller } from "../apps/daemon/src/auth.ts";
 import { isoNow, makeMemory, makePolicy } from "./helpers.ts";
@@ -77,6 +77,26 @@ function writeJsonl(file: string, rows: readonly unknown[]): void {
     rows.map((row) => `${JSON.stringify(row)}\n`).join(""),
     { mode: 0o600 },
   );
+}
+
+// The loader canonicalizes parsed rows to sorted keys, so parsed objects must
+// be compared semantically rather than through insertion-order JSON bytes.
+function canonical(value: unknown): string {
+  if (value === null) return "null";
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  )
+    return JSON.stringify(value);
+  if (Array.isArray(value))
+    return `[${value.map((entry) => canonical(entry)).join(",")}]`;
+  if (typeof value !== "object") throw new Error("test value is not JSON");
+  const object = value as Record<string, unknown>;
+  return `{${Object.keys(object)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`)
+    .join(",")}}`;
 }
 
 function fixture(): Fixture {
@@ -250,6 +270,122 @@ describe(
         assert.eq(fs.readdirSync(value.destinationParent).sort(), [
           destinationName,
         ]);
+      } finally {
+        cleanup(value);
+      }
+    });
+
+    it("restores modern owner audit events without runtime mutation registries", () => {
+      const value = fixture();
+      const destinationName = "restored modern vault";
+      const destination = path.join(value.destinationParent, destinationName);
+      const backupFilename = "modern events.mbak";
+      const events: BackupAuditEventV1[] = [
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_restore_create",
+          operation: "create",
+          memoryId: "mem_active",
+          version: 1,
+          contentHash: "a".repeat(64),
+          at: isoNow(),
+        },
+        {
+          event: "owner_memory_mutation",
+          mutationId: "mut_restore_supersede",
+          operation: "supersede",
+          targetMemoryId: "mem_active",
+          memoryId: "mem_replacement",
+          version: 1,
+          contentHash: "b".repeat(64),
+          at: isoNow(),
+        },
+        {
+          event: "proposal_decision",
+          at: isoNow(),
+          proposalId: "proposal_restore",
+          decision: "edit_and_approve",
+          operation: "update",
+          status: "edited_and_approved",
+          decisionNotePresent: true,
+          memoryId: "mem_active",
+          version: 2,
+          contentHash: "c".repeat(64),
+          originalCanonicalHash: "d".repeat(64),
+        },
+        {
+          event: "owner_assistant_mutation",
+          mutationId: "amut_restore_disable",
+          operation: "disable",
+          assistantId: "assistant_restore",
+          at: isoNow(),
+        },
+      ];
+      const registryRows = [
+        {
+          mutationId: "mut_restore_registry",
+          requestHash: "e".repeat(64),
+          operation: "update",
+          status: "committed",
+          memoryId: "mem_active",
+          version: 2,
+          appliedAt: isoNow(),
+          tokenPath: "SECRET_RESTORE_REGISTRY_TOKENPATH",
+        },
+      ];
+      try {
+        writeJsonl(
+          path.join(vaultPaths(value.source).audit, "events.jsonl"),
+          events,
+        );
+        writeJsonl(
+          path.join(vaultPaths(value.source).audit, "mutations.jsonl"),
+          registryRows,
+        );
+        writeJsonl(
+          path.join(
+            vaultPaths(value.source).audit,
+            "assistant-mutations.jsonl",
+          ),
+          registryRows,
+        );
+        const sourceBundle = loadVaultBackup(value.source);
+        assert.eq(canonical(sourceBundle.audit.events), canonical(events));
+        const sourceBytes = Buffer.from(serializeBackupFile(sourceBundle));
+        assert.ok(!sourceBytes.toString("utf8").includes("SECRET_RESTORE"));
+        createLocalBackup(value.source, backupFilename);
+        const result = restoreBackupIsolated({
+          backupDirectory: value.backupDirectory,
+          backupFilename,
+          destinationParent: value.destinationParent,
+          destinationName,
+          expectedVaultId: VAULT_ID,
+        });
+        assert.eq(result.status, "restored");
+        const restored = loadVaultBackup(destination);
+        assert.eq(canonical(restored.audit.events), canonical(events));
+        assert.eq(
+          Buffer.from(serializeBackupFile(restored)).toString("hex"),
+          sourceBytes.toString("hex"),
+        );
+        assert.eq(fs.readdirSync(vaultPaths(destination).audit).sort(), [
+          "events.jsonl",
+          "receipts.jsonl",
+          "tombstones.jsonl",
+        ]);
+        assert.ok(
+          !fs.existsSync(
+            path.join(vaultPaths(destination).audit, "mutations.jsonl"),
+          ),
+        );
+        assert.ok(
+          !fs.existsSync(
+            path.join(
+              vaultPaths(destination).audit,
+              "assistant-mutations.jsonl",
+            ),
+          ),
+        );
       } finally {
         cleanup(value);
       }
