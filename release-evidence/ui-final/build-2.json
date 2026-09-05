@@ -1,0 +1,52 @@
+[
+  {
+    "path": "apps/cli/dist/index.js",
+    "bytes": 292794,
+    "sha256": "20052aa09ba3e942dde07c987a5d9293ac06e1190ce9730d823e47cb71f04b45"
+  },
+  {
+    "path": "apps/daemon/dist/handoff-loader-worker.js",
+    "bytes": 23752,
+    "sha256": "7e58b98386343a6e7b80484d8ebaf080b111eae71198d035d54467f02b36f245"
+  },
+  {
+    "path": "apps/daemon/dist/index.js",
+    "bytes": 1743245,
+    "sha256": "be217a7182a5d8d06633e00eb22bf63b79058eeea5770eac2899261807593f53"
+  },
+  {
+    "path": "apps/daemon/dist/proposal-loader-worker.js",
+    "bytes": 18843,
+    "sha256": "0b69c3ade8101f0fb910ea7e96a7c92235c15d827c732b9d00ba0c414d0cb2ef"
+  },
+  {
+    "path": "apps/daemon/dist/related-record-loader-worker.js",
+    "bytes": 23547,
+    "sha256": "69ec7b83691d41b9b9e1a911443ba6bb7aa8be3ea80ee333bc2c9db354eaa832"
+  },
+  {
+    "path": "apps/daemon/dist/server.js",
+    "bytes": 1741957,
+    "sha256": "7256b40575b2fa518dc152b21ad6727268df11d12b448b73a8511ca4591b5390"
+  },
+  {
+    "path": "apps/mcp/dist/index.js",
+    "bytes": 1532467,
+    "sha256": "e3162ff4b746085a875772c3ac167f6d6909852c3f968714f73df34828b02218"
+  },
+  {
+    "path": "apps/web/dist/assets/index.css",
+    "bytes": 56422,
+    "sha256": "24f1bcc6e198ec194fea1a8d2ef4e2eb1adafdf18266a70153e33081da7b7505"
+  },
+  {
+    "path": "apps/web/dist/assets/index.js",
+    "bytes": 547333,
+    "sha256": "b40ae18a8def3916d580beefd3f7758938ed6389633c168fd236992ec4b7fa59"
+  },
+  {
+    "path": "apps/web/dist/index.html",
+    "bytes": 87521,
+    "sha256": "6192c3c3770328365f81172607da705728f3582beba108904fddf4c6b37213ff"
+  }
+]

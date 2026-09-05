@@ -48,6 +48,12 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         <a id="activity-nav" class="nav-locked" href="#activity-section"
           >Activity · locked</a
         >
+        <a id="recovery-nav" class="nav-locked" href="#recovery"
+          >Recovery · locked</a
+        >
+        <a id="handoff-nav" class="nav-locked" href="#handoff-workspace"
+          >Handoffs · locked</a
+        >
         <a
           id="context-passport-nav"
           class="nav-locked"
@@ -103,6 +109,114 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
           </svg>
           Health is credential-free
         </p>
+      </section>
+
+      <section
+        id="handoff-workspace"
+        hidden
+        class="handoff-workspace"
+        aria-labelledby="handoff-title"
+      >
+        <div class="section-heading">
+          <div>
+            <h2 id="handoff-title">Handoffs</h2>
+            <p id="handoff-status" role="status" aria-live="polite">
+              Unlock an owner session to load handoffs.
+            </p>
+          </div>
+          <button id="handoff-new" type="button" disabled>New draft</button>
+        </div>
+        <div class="handoff-filters">
+          <label
+            >Status
+            <select id="handoff-status-filter">
+              <option value="">All statuses</option>
+              <option value="draft">Draft</option>
+              <option value="approved">Approved</option>
+              <option value="consumed">Consumed</option>
+              <option value="superseded">Superseded</option>
+              <option value="expired">Expired</option>
+            </select></label
+          ><label
+            >Project
+            <input
+              id="handoff-project-filter"
+              maxlength="128"
+              autocomplete="off" /></label
+          ><label
+            >Title
+            <input
+              id="handoff-title-filter"
+              maxlength="256"
+              autocomplete="off" /></label
+          ><button id="handoff-refresh" type="button" disabled>Refresh</button>
+        </div>
+        <div class="review-workspace handoff-split">
+          <section class="review-queue" aria-label="Handoff list">
+            <ul id="handoff-list"></ul>
+            <button id="handoff-more" type="button" disabled>Load more</button>
+          </section>
+          <article
+            id="handoff-detail"
+            class="proposal-detail-panel"
+            tabindex="-1"
+            aria-label="Handoff detail"
+          >
+            <div class="review-pane-heading">
+              <div>
+                <h3 id="handoff-detail-title">Handoff detail</h3>
+                <p id="handoff-detail-meta">
+                  Select a handoff to inspect its stored state.
+                </p>
+              </div>
+              <button id="handoff-back" type="button" hidden>Back</button>
+            </div>
+            <div
+              id="handoff-detail-content"
+              class="proposal-detail-content"
+            ></div>
+            <div class="handoff-actions">
+              <button id="handoff-revise" type="button" disabled>Revise</button
+              ><button id="handoff-preview" type="button" disabled>
+                Check approval</button
+              ><button id="handoff-approve" type="button" disabled>
+                Approve</button
+              ><button id="handoff-check-status" type="button" disabled>
+                Check status</button
+              ><button id="handoff-history" type="button" disabled>
+                History
+              </button>
+            </div>
+            <section
+              id="handoff-history-panel"
+              hidden
+              aria-labelledby="handoff-history-title"
+            >
+              <div class="review-pane-heading">
+                <div>
+                  <h3 id="handoff-history-title">Retained versions</h3>
+                  <p id="handoff-history-meta" role="status"></p>
+                </div>
+                <button id="handoff-history-close" type="button">
+                  Close history
+                </button>
+              </div>
+              <ol id="handoff-history-list"></ol>
+              <button id="handoff-history-more" type="button" disabled>
+                Load more versions
+              </button>
+              <section
+                id="handoff-diff"
+                hidden
+                aria-labelledby="handoff-diff-title"
+              >
+                <h3 id="handoff-diff-title">Version comparison</h3>
+                <p id="handoff-diff-meta"></p>
+                <div id="handoff-diff-content"></div>
+              </section>
+            </section>
+          </article>
+        </div>
       </section>
 
       <section
@@ -2073,6 +2187,171 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
             </div>
           </article>
         </div>
+      </section>
+      <dialog
+        id="handoff-wizard"
+        class="handoff-wizard"
+        aria-labelledby="handoff-wizard-title"
+      >
+        <form id="handoff-wizard-form" novalidate>
+          <header>
+            <h2 id="handoff-wizard-title">Draft handoff</h2>
+            <button id="handoff-wizard-close" type="button">Close</button>
+          </header>
+          <p id="handoff-wizard-status" role="status" aria-live="polite"></p>
+          <nav class="handoff-steps" aria-label="Draft steps">
+            <button id="hw-step-details" type="button" aria-current="step">
+              Details</button
+            ><button id="hw-step-work" type="button">Work</button
+            ><button id="hw-step-references" type="button">References</button
+            ><button id="hw-step-review" type="button">Review</button>
+          </nav>
+          <fieldset id="hw-panel-details" data-step="details">
+            <legend>Details</legend>
+            <label for="hw-project"
+              >Project ID
+              <input
+                id="hw-project"
+                required
+                maxlength="128"
+                aria-describedby="hw-project-help"
+            /></label>
+            <p id="hw-project-help">
+              Use the project ID already used by this handoff.
+            </p>
+            <label for="hw-title"
+              >Title <input id="hw-title" required maxlength="256" /></label
+            ><label for="hw-source"
+              >Source assistant
+              <select id="hw-source">
+                <option value="">No source assistant</option>
+              </select></label
+            ><label for="hw-target"
+              >Target assistant
+              <select id="hw-target">
+                <option value="">No target assistant</option>
+              </select></label
+            >
+            <p id="hw-assistant-choices" role="status"></p>
+            <label for="hw-goal"
+              >Goal <textarea id="hw-goal" required></textarea></label
+            ><label for="hw-state"
+              >Current state <textarea id="hw-state" required></textarea></label
+            ><label for="hw-budget"
+              >Token budget
+              <input
+                id="hw-budget"
+                type="number"
+                min="1"
+                max="20000"
+                required
+                value="1" /></label
+            ><label for="hw-expiry"
+              >Expiry (optional UTC ISO) <input id="hw-expiry"
+            /></label>
+          </fieldset>
+          <fieldset id="hw-panel-work" data-step="work" hidden>
+            <legend>Work</legend>
+            <label for="hw-completed"
+              >Completed work (one entry per line)<textarea
+                id="hw-completed"
+              ></textarea></label
+            ><label for="hw-blockers"
+              >Blockers (one entry per line)<textarea
+                id="hw-blockers"
+              ></textarea></label
+            ><label for="hw-constraints"
+              >Constraints (one entry per line)<textarea
+                id="hw-constraints"
+              ></textarea></label
+            ><label for="hw-failed"
+              >Failed approaches (one entry per line)<textarea
+                id="hw-failed"
+              ></textarea></label
+            ><label for="hw-next"
+              >Next recommended action
+              <textarea id="hw-next" required></textarea>
+            </label>
+            <section class="hw-collection" aria-labelledby="hw-decisions-title">
+              <h3 id="hw-decisions-title">Decisions</h3>
+              <div id="hw-decisions-rows"></div>
+              <button id="hw-add-decision" type="button">Add decision</button>
+            </section>
+            <section class="hw-collection" aria-labelledby="hw-tasks-title">
+              <h3 id="hw-tasks-title">Open tasks</h3>
+              <div id="hw-tasks-rows"></div>
+              <button id="hw-add-task" type="button">Add task</button>
+            </section>
+          </fieldset>
+          <fieldset id="hw-panel-references" data-step="references" hidden>
+            <legend>References</legend>
+            <label for="hw-memory"
+              >Memory IDs (one entry per line)<textarea
+                id="hw-memory"
+              ></textarea>
+            </label>
+            <section class="hw-collection" aria-labelledby="hw-files-title">
+              <h3 id="hw-files-title">Relevant files</h3>
+              <div id="hw-files-rows"></div>
+              <button id="hw-add-file" type="button">Add file</button>
+            </section>
+          </fieldset>
+          <fieldset id="hw-panel-review" data-step="review" hidden>
+            <legend>Review</legend>
+            <p>Review the complete replacement draft before saving.</p>
+            <div id="hw-review" tabindex="0">
+              Complete the fields to review this draft.
+            </div>
+          </fieldset>
+          <footer>
+            <button id="hw-review-button" type="button">Review draft</button
+            ><button id="hw-save" type="submit">Save draft</button>
+          </footer>
+        </form>
+      </dialog>
+      <dialog
+        id="handoff-approval-confirm"
+        class="handoff-wizard"
+        aria-labelledby="handoff-approval-confirm-title"
+      >
+        <form id="handoff-approval-confirm-form" method="dialog">
+          <header>
+            <h2 id="handoff-approval-confirm-title">Confirm approval</h2>
+            <button id="handoff-approval-confirm-close" type="button">
+              Close
+            </button>
+          </header>
+          <p id="handoff-approval-confirm-summary"></p>
+          <p
+            id="handoff-approval-confirm-advisory"
+            role="status"
+            aria-live="polite"
+          ></p>
+          <footer>
+            <button id="handoff-approval-cancel" type="button">Cancel</button
+            ><button id="handoff-approval-submit" type="submit">
+              Approve handoff
+            </button>
+          </footer>
+        </form>
+      </dialog>
+      <section
+        id="recovery"
+        class="review-inbox"
+        aria-labelledby="recovery-title"
+      >
+        <header class="review-heading">
+          <div>
+            <p class="eyebrow">Local files</p>
+            <h2 id="recovery-title">Recovery</h2>
+            <p>
+              Preview portable memory, create a backup, or restore to a new
+              local destination.
+            </p>
+          </div>
+        </header>
+        <p id="recovery-status" role="status" aria-live="polite"></p>
+        <div id="recovery-workspace" hidden></div>
       </section>
     </main>
 

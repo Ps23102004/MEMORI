@@ -7,6 +7,12 @@ related_targets: []
 
 # MEMORI Web F2B Surface Brief
 
+## Current accepted product scope — 2026-09-05
+
+The original Signal Patchbay/Meter Bridge Operate world remains the visual foundation. The current product scope now includes owner proposal decisions; explicit selected comparison; Memory Library CRUD, history, and supersession; Assistant Profiles, Policy Editor, and Context Passport; Activity; Handoffs; and Recovery surfaces backed by the accepted owner contracts. The UI must preserve owner authority boundaries: no assistant auto-approval, no implicit decision, and no browser-side policy authority.
+
+The C2 visual finish is accepted in the final joint checkpoint. The `--surface` correction is verified, review keyboard/scroll focus reaches the recorded desktop and mobile endpoints, and no clipping defect remains. D2 and E browser gates are also accepted in their stated scopes; Policy, Context, and Activity are included in the same final UI evidence packet. F/G security scenarios and benchmark publication remain deferred release work.
+
 ## Scope and mode
 
 - Surface: Home / Vault Status / Review Inbox
@@ -24,7 +30,7 @@ related_targets: []
 - Proposal list truth: content-free summaries, exact order, counts, truncation, and vault revision from the authenticated owner response
 - Proposal detail truth: one full authenticated proposal plus content-free related-memory metadata; no related memory content and no detail prefetch
 - No bearer token rendering, owner credential persistence, mutation, direct arbitrary fetch, chart, model name, or fabricated metric
-- Verify, rebuild, proposal decisions, approved-memory management, assistant access, backup, and restore remain unavailable in this slice
+- Verify and rebuild remain engineering operations rather than product actions. Proposal decisions, selected comparison, approved-memory management, assistant/policy/context workflows, Activity, Handoffs, backup, restore, and recovery are now in scope where their accepted backend/client contracts support them.
 
 ## Direction
 
@@ -102,9 +108,18 @@ related_targets: []
 
 ## Deferred and unresolved
 
-- Owner proposal decisions and every other owner mutation
-- Approved-memory browsing/editing, assistant access, backup, restore, and other product screens
-- Any product state not supported by the current daemon contracts
+## Handoff extension (C2)
+
+- Owner-only Handoffs extends the existing Meter Bridge queue/detail composition.
+- Summaries remain content-free until a selected typed detail read; all rendered
+  values use inert text nodes. Approval eligibility is a server preview, never
+  a browser policy estimate.
+- Session loss, page lifecycle changes, and stale async identities purge the
+  handoff list, selected capsule, cursor, and preview state.
+
+- Assistant auto-approval or any browser-side authority decision
+- Any product state not supported by the current daemon/client contracts
+- Dedicated F/G security scenarios and final benchmark publication
 
 ## Direction contract
 

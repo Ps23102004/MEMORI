@@ -1,0 +1,76 @@
+{
+  "gate": "web-review-e2e",
+  "coverage": true,
+  "viewports": [
+    {
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "width": 1280,
+      "height": 800
+    },
+    {
+      "width": 1024,
+      "height": 768
+    },
+    {
+      "width": 390,
+      "height": 844
+    },
+    {
+      "width": 360,
+      "height": 800
+    }
+  ],
+  "axeViolations": 0,
+  "reviewRoutes": 23,
+  "comparisonReads": 11,
+  "memory": {
+    "memoryListReads": 18,
+    "memoryDetailReads": 19,
+    "memoryHistoryReads": 1,
+    "memoryCreates": 2,
+    "memoryMutations": 5,
+    "memoryMutationStatusReads": 1,
+    "memoryCsrfCeremonies": 25,
+    "unexpected": 0
+  },
+  "lineageEvidence": [
+    {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "axeViolationCount": 0,
+      "routeCounters": {
+        "memoryListReads": 1,
+        "memoryDetailReads": 2,
+        "memoryHistoryReads": 1,
+        "memoryCreates": 0,
+        "memoryMutations": 0,
+        "memoryMutationStatusReads": 0,
+        "memoryCsrfCeremonies": 1,
+        "unexpected": 0
+      }
+    },
+    {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "axeViolationCount": 0,
+      "routeCounters": {
+        "memoryListReads": 1,
+        "memoryDetailReads": 2,
+        "memoryHistoryReads": 1,
+        "memoryCreates": 0,
+        "memoryMutations": 0,
+        "memoryMutationStatusReads": 0,
+        "memoryCsrfCeremonies": 1,
+        "unexpected": 0
+      }
+    }
+  ],
+  "cleanup": "completed"
+}

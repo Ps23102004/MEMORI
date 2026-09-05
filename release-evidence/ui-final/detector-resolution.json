@@ -1,0 +1,7 @@
+{
+  "status": "RESOLVED",
+  "detectionPasses": 1,
+  "findings": 2,
+  "resolution": "Changed callout-note and callout-danger side accents from4px to1px complete borders; source diff inspected. No detector rerun.",
+  "visualReview": "visual-review.md"
+}

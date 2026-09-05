@@ -1,5 +1,15 @@
 # Build State
 
+## Current authoritative joint UI checkpoint — 2026-09-05
+
+Final build state: C2, D2, E, Policy, Context, and Activity UI gates pass in the joint checkpoint. C2 is 25 cells + 36 synthetic cases with cleanup and Axe 0; D2 is 25 + 8; E covers five viewports and two lineage journeys. Source 976/976, a11y 26/26, typecheck, lint, format, built smoke, and deterministic ten-artifact double-build comparison pass. Durable evidence is under `docs/release-evidence/ui-final/`; visual review is adjudicated PASS.
+
+F/G remain pending dedicated security scenarios and benchmark publication. This document does not claim measured traversal, identity-spoof, or leakage floors. Root owns staging/commit; no runtime mutation or vault sync is implied.
+
+## Historical superseded status — 2026-09-05T20:24Z
+
+D2 full shipping run passes 25 real cells + 8 synthetic cases with cleanup. E viewport/supersession run passes with zero Axe and recorded route/read/mutation/CSRF counts. C2’s earlier evidence is superseded by the epoch race; 36-case pagehide/owner-clear regression remains pending. Muse CSS correction and transparent handoff modal proof remain active. Terra’s stale-dialog fixes landed; corrected full suite is running. Last full tests 974/976; lint/typecheck pass; format check has five files outstanding. No build or commit is claimed here.
+
 ## D1 checkpoint update — 2026-09-05
 
 D1 backend is accepted for the local checkpoint: 7/7 daemon integration, 97/97 root verification, full typecheck, coherent build, and real HTTP restore with fresh credentials pass. Root commit/hash is pending. D2 controller plus Muse view/CSS now typecheck/build; C2 full gate remains active, and E Terra fallback plus F/G remain.

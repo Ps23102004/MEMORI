@@ -1,0 +1,22 @@
+{
+  "status": "PASS",
+  "scope": "focused keyboard-scroll diagnostic; no visual iteration",
+  "viewports": [
+    {
+      "gate": "handoff-review-keyboard-scroll",
+      "viewport": 1440,
+      "scrollTop": 856,
+      "clientHeight": 260,
+      "scrollHeight": 1116,
+      "lastField": "ExpiryNone"
+    },
+    {
+      "gate": "handoff-review-keyboard-scroll",
+      "viewport": 390,
+      "scrollTop": 880,
+      "clientHeight": 260,
+      "scrollHeight": 1140,
+      "lastField": "ExpiryNone"
+    }
+  ]
+}

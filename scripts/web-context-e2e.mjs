@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -19,10 +20,15 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+if (args.some((arg) => arg !== "--update-evidence"))
+  throw new Error("unknown argument");
+const updateEvidence = args.includes("--update-evidence");
 const daemonEntry = join(root, "apps/daemon/dist/server.js");
 const mcpEntry = join(root, "apps/mcp/dist/index.js");
 const webDist = join(root, "apps/web/dist");
-const shots = join(root, "docs/screenshots/web-context");
+const canonicalShots = join(root, "docs/screenshots/web-context");
+const shots = join(root, ".tmp", "web-context-e2e");
 const host = "127.0.0.1";
 const assistantId = "context_e2e_assistant";
 const assistantName = "CONTEXT_E2E_ASSISTANT";
@@ -1046,14 +1052,21 @@ async function main() {
       cases: results,
     };
   } finally {
-    await closeServer(web.server);
-    await stop(daemon?.child);
+    const cleanup = await Promise.allSettled([
+      closeServer(web.server),
+      stop(daemon?.child),
+    ]);
     rmSync(vault, { recursive: true, force: true });
+    assert(
+      cleanup.every((result) => result.status === "fulfilled"),
+      "owned process cleanup failed",
+    );
   }
   return evidence;
 }
 try {
   const evidence = await main();
+  if (updateEvidence) cpSync(shots, canonicalShots, { recursive: true });
   console.log(JSON.stringify({ ...evidence, cleanup: "completed" }));
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

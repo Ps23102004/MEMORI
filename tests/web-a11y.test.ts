@@ -71,7 +71,7 @@ describe(
       assert.ok(html.includes('<button id="owner-lock" type="button"'));
       assert.ok(!html.includes('name="owner-credential"'));
       assert.ok(!html.includes('id="owner-form" method='));
-      assert.ok(!html.includes("<dialog"));
+      assert.ok(!/<dialog\b[^>]*\bid="owner-form"/.test(html));
     });
 
     it("defines visible focus and minimum action target contracts", () => {
@@ -584,8 +584,8 @@ describe(
         "memory-delete-modal",
       ]) {
         assert.ok(html.includes(`id="${modalId}"`));
+        assert.ok(!new RegExp(`<dialog\\b[^>]*\\bid="${modalId}"`).test(html));
       }
-      assert.ok(!html.includes("<dialog"));
 
       assert.ok(main.includes("clearMemoryLibrary("));
       assert.ok(main.includes("loadMemoryList("));

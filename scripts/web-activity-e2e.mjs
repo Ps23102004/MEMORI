@@ -3,6 +3,7 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,9 +17,14 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+if (args.some((arg) => arg !== "--update-evidence"))
+  throw new Error("unknown argument");
+const updateEvidence = args.includes("--update-evidence");
 const daemonEntry = join(root, "apps/daemon/dist/server.js");
 const webDist = join(root, "apps/web/dist");
-const shots = join(root, "docs/screenshots/web-activity");
+const canonicalShots = join(root, "docs/screenshots/web-activity");
+const shots = join(root, ".tmp", "web-activity-e2e");
 const host = "127.0.0.1";
 const pageLimit = 25;
 const vaultId = "vault_activity_e2e";
@@ -1441,19 +1447,33 @@ async function main() {
         "docs/screenshots/web-activity/activity-section-1440x900.png",
         "docs/screenshots/web-activity/activity-section-detail-1024x768.png",
         "docs/screenshots/web-activity/activity-desktop-filters.png",
-      ],
+      ].map((file) =>
+        updateEvidence
+          ? file
+          : file.replace(
+              "docs/screenshots/web-activity/",
+              ".tmp/web-activity-e2e/",
+            ),
+      ),
       cases: cells,
     };
   } finally {
-    await closeServer(web.server).catch(() => {});
-    await stop(daemon?.child).catch(() => {});
+    const cleanup = await Promise.allSettled([
+      closeServer(web.server),
+      stop(daemon?.child),
+    ]);
     rmSync(vault, { recursive: true, force: true });
+    assert(
+      cleanup.every((result) => result.status === "fulfilled"),
+      "owned process cleanup failed",
+    );
   }
   return evidence;
 }
 
 try {
   const evidence = await main();
+  if (updateEvidence) cpSync(shots, canonicalShots, { recursive: true });
   console.log(JSON.stringify({ ...evidence, cleanup: "completed" }));
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

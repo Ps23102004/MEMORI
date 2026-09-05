@@ -190,7 +190,7 @@ a:focus-visible,
   position: relative;
   z-index: 10;
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   min-height: 62px;
   padding: 0 4vw;
@@ -215,6 +215,8 @@ a:focus-visible,
 
 .top-rail nav {
   display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
   gap: clamp(18px, 4vw, 52px);
@@ -2281,14 +2283,14 @@ footer p {
 
 .callout-note {
   padding: 12px 16px;
-  border-left: 4px solid var(--signal);
+  border: 1px solid var(--signal);
   background: color-mix(in srgb, var(--signal) 8%, var(--field-raised));
   font-size: 0.85rem;
 }
 
 .callout-danger {
   padding: 12px 16px;
-  border-left: 4px solid var(--danger);
+  border: 1px solid var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, var(--field-raised));
   font-size: 0.85rem;
 }
@@ -2652,4 +2654,329 @@ footer p {
   #assistant-context-preview-copy {
     width: 100%;
   }
+}
+
+/* Handoff extension: Meter Bridge’s existing queue/detail grammar. */
+.handoff-workspace {
+  margin-top: 52px;
+  border-top: 1px solid var(--line);
+  padding-top: 28px;
+}
+.handoff-workspace .section-heading,
+.handoff-filters,
+.handoff-actions {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.handoff-workspace .section-heading h2 {
+  margin: 0;
+}
+.handoff-workspace .section-heading p {
+  color: var(--muted);
+  margin: 6px 0 0;
+}
+.handoff-filters {
+  align-items: end;
+  margin: 18px 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+}
+.handoff-filters label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.handoff-filters input,
+.handoff-filters select {
+  min-height: 38px;
+  min-width: 150px;
+}
+#handoff-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1px;
+}
+#handoff-list button {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 13px 10px;
+  color: var(--ink);
+}
+#handoff-list button:hover {
+  background: var(--field-sunk);
+}
+.handoff-actions {
+  justify-content: start;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+#handoff-detail-content section {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+#handoff-detail-content h4 {
+  margin: 0 0 6px;
+  font-size: 0.82rem;
+}
+#handoff-detail-content pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.handoff-wizard {
+  width: min(760px, calc(100vw - 28px));
+  max-height: calc(100vh - 28px);
+  overflow: auto;
+  color: var(--ink);
+  background: var(--field-raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.handoff-wizard::backdrop {
+  background: color-mix(in srgb, var(--ink) 45%, transparent);
+}
+.handoff-wizard form {
+  display: grid;
+  gap: 14px;
+}
+.handoff-wizard header,
+.handoff-wizard footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.handoff-steps {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.handoff-steps button[aria-current="step"] {
+  background: var(--ink);
+  color: var(--field-raised);
+}
+.handoff-wizard fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  border: 1px solid var(--line);
+  min-width: 0;
+  padding: 12px;
+}
+.handoff-wizard label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.handoff-wizard fieldset > label {
+  min-width: 0;
+  width: 100%;
+}
+.handoff-wizard fieldset > label > input,
+.handoff-wizard fieldset > label > select,
+.handoff-wizard fieldset > label > textarea {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+.handoff-wizard fieldset > p {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+}
+.handoff-wizard textarea {
+  min-height: 74px;
+  resize: vertical;
+}
+.handoff-wizard label[for="hw-goal"],
+.handoff-wizard label[for="hw-state"],
+.handoff-wizard label[for="hw-next"],
+.handoff-wizard fieldset:nth-of-type(2) label {
+  grid-column: 1 / -1;
+}
+.handoff-wizard pre {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px;
+  background: var(--field-sunk);
+  border: 1px solid var(--line);
+}
+.hw-collection {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.hw-collection h3,
+#hw-review h3 {
+  margin: 0;
+  font-size: 0.88rem;
+}
+.hw-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 8px;
+  align-items: end;
+  padding: 8px;
+  background: var(--field-sunk);
+}
+#hw-tasks-rows .hw-row,
+#hw-files-rows .hw-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+}
+#hw-review {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  max-height: 260px;
+  overflow: auto;
+}
+#hw-review section {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+#hw-review p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 4px 0 0;
+}
+#handoff-history-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+#handoff-history-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 24px;
+}
+#handoff-history-list button {
+  width: 100%;
+  text-align: left;
+}
+#handoff-diff {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+#handoff-diff h3,
+#handoff-diff h4 {
+  margin: 0;
+}
+#handoff-diff-content {
+  display: grid;
+  gap: 10px;
+}
+#handoff-diff-content section {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+#handoff-diff-content p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 4px 0 0;
+}
+@media (max-width: 620px) {
+  .handoff-wizard fieldset {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 620px) {
+  .hw-row,
+  #hw-tasks-rows .hw-row,
+  #hw-files-rows .hw-row {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 820px) {
+  .handoff-split {
+    grid-template-columns: 1fr;
+  }
+  .handoff-workspace.handoff-mobile-detail .review-queue {
+    display: none;
+  }
+  .handoff-workspace:not(.handoff-mobile-detail) #handoff-detail {
+    display: none;
+  }
+}
+
+/* Recovery layout generated by local Muse Glimmer; shares the app tokens. */
+#recovery-workspace .recovery-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#recovery-workspace .recovery-field:not([hidden]) {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+#recovery-workspace .recovery-field label {
+  color: var(--muted);
+}
+#recovery-workspace .recovery-field input,
+#recovery-workspace .recovery-field select {
+  width: 100%;
+  min-height: 38px;
+  box-sizing: border-box;
+}
+#recovery-workspace .recovery-field input[type="checkbox"] {
+  width: auto;
+  min-height: auto;
+}
+#recovery-workspace .recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  grid-column: 1/-1;
+}
+#recovery-workspace details {
+  grid-column: 1/-1;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+#recovery-output {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 10px;
+}
+#recovery-output :where(pre, code, p, li, dd, dt) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+@media (max-width: 600px) {
+  #recovery-workspace .recovery-fields {
+    grid-template-columns: 1fr;
+  }
+  #recovery-workspace .recovery-actions {
+    flex-wrap: wrap;
+  }
+}
+#recovery-workspace .recovery-fields > :not(.recovery-field) {
+  grid-column: 1 / -1;
 }

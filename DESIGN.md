@@ -91,13 +91,19 @@ components:
 
 # Design System: MEMORI Signal Patchbay
 
+## Current product scope and finish status — 2026-09-05
+
+Signal Patchbay and the Meter Bridge Operate composition remain the design world. The accepted product now extends that world across owner proposal decisions, explicit selected comparison, Memory Library CRUD/history/supersession, Assistant Profiles and Policy Editor, Context Passport, Activity, Handoffs, and Recovery. These surfaces expose only accepted owner contracts and explicit user actions; no assistant auto-approval or browser-side authority is implied.
+
+D2, E, Policy, Context, and Activity browser evidence are accepted in their stated scopes. C2 is accepted at the joint checkpoint with 25 cells + 36 synthetic cases, cleanup complete, and Axe 0. Final visual adjudication is PASS: the `--surface` correction is verified, keyboard/scroll focus ends at the recorded desktop and mobile endpoints, and no clipping defect remains. Durable final evidence is under `docs/release-evidence/ui-final/`. F/G security scenarios and final benchmark publication remain pending.
+
 ## Overview
 
 **Creative North Star: "Signal Patchbay"**
 
 MEMORI makes local trust inspectable as one physical-feeling route, not a generic dashboard. The shipped **Meter Bridge** composition puts the browser, loopback daemon, and vault on a single instrument whose cobalt signal stops exactly where proof stops. The world is calm, premium, and technical: mineral aluminum field, flat graphite instrument, disciplined dividers and ports, restrained amber warnings, and no cyberpunk theater.
 
-P0-WEB-F1 extends that world with an inline, memory-only owner ceremony. Unlock establishes only a private owner session and reads bounded status; Lock removes the JavaScript bearer reference and aborts work. Product workflows remain unavailable. The internal verify POST proves protected transport but is not a visible product action.
+P0-WEB-F1 established the inline, memory-only owner ceremony. Unlock establishes only a private owner session and reads bounded status; Lock removes the JavaScript bearer reference and aborts work. Later accepted owner contracts extend the same authority boundary to decisions, selected comparison, memory/history/supersession, assistant/policy/context, Activity, Handoffs, and Recovery. The internal verify POST remains proof for protected transport, not a visible product action.
 
 **Key Characteristics:**
 
@@ -179,11 +185,11 @@ The form language is orthogonal: square controls and fields, one-pixel structura
 
 The bridge is the signature component. Its route mapping is exact:
 
-| Evidence state | Illuminated route |
-| --- | --- |
-| Loading or any transport/schema/address/cancellation failure | Browser port only |
-| Valid health response; vault unavailable | Browser → daemon |
-| Valid health response; vault available | Browser → daemon → vault |
+| Evidence state                                               | Illuminated route        |
+| ------------------------------------------------------------ | ------------------------ |
+| Loading or any transport/schema/address/cancellation failure | Browser port only        |
+| Valid health response; vault unavailable                     | Browser → daemon         |
+| Valid health response; vault available                       | Browser → daemon → vault |
 
 Ledger values reset to “Not verified” unless a valid health response supplies them. Unreachable includes the honest combined case “daemon unreachable or this exact Origin not configured.”
 
@@ -225,7 +231,7 @@ For shipped IPv6, the web socket binds `::1` while the browser uses `localhost`;
 
 - **Do** extend Signal Patchbay with divider-led operational surfaces and exact visible proof.
 - **Do** keep `GET /health` credential-free and populate only `ok`, `provider`, `vaultState`, `version`, and `loopback` evidence.
-- **Do** limit F1 owner UI to inline unlock, lock, and bounded status; keep memory/review/product workflows unavailable.
+- **Do** keep every expanded owner workflow explicit, bounded, session-bound, and backed by its accepted contract; never grant assistant auto-approval or browser-side policy authority.
 - **Do** preserve same-textual-host checks, fresh CSRF-before-POST, hard authentication lock, lifecycle locks, bounded bodies, and one-shot ambiguous mutation semantics.
 - **Do** finish each surface with bounded desktop/mobile inspection, a cloud review verdict, updated evidence, and refreshed durable documentation.
 
@@ -237,4 +243,4 @@ For shipped IPv6, the web socket binds `::1` while the browser uses `localhost`;
 - **Don't** claim secure erasure, OS-level containment, or defense against a hostile same-user/OS process. MEMORI is not an OS sandbox.
 - **Don't** use bento grids, rounded card walls, gradients, decorative glass, cyberpunk chrome, cream editorial styling, or the approved comp as a raster background.
 
-P0-WEB-F1 passed both independent cloud reviews (release and security) with no findings. The inherited F0 visual world reached PASS after one correction round. Preserve the finish principle: **unreviewed and undocumented is unfinished**.
+The inherited F0 visual world and earlier F1 review evidence remain historical. The current C2 finish is adjudicated PASS at the joint checkpoint; preserve the finish principle: **unreviewed and undocumented is unfinished**. Historical pending visual claims remain in the checkpoint history below.

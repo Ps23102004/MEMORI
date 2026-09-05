@@ -1,0 +1,185 @@
+{
+  "type": "synthetic-only",
+  "cases": [
+    {
+      "id": "malformed-list",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "oversized-list",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "http-failed-list",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "timeout-list",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "malformed-detail",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "oversized-detail",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "http-failed-detail",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "timeout-detail",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "malformed-preview",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "oversized-preview",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "http-failed-preview",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "wrong-preview-id",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "wrong-preview-version",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "wrong-preview-hash",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "wrong-preview-policy-refs",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "timeout-preview",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "malformed-history",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "oversized-history",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "http-failed-history",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "timeout-history",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "late-after-lock",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "late-after-pagehide",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "bfcache-pageshow-purge",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "late-after-address-change",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "controller-change-purge",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "unknown-mutation-status-404",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "unknown-mutation-status-unavailable",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "outcome-resolution-pagehide",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "outcome-resolution-owner-clear",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "status-committed-wrong-operation",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "status-committed-wrong-id",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "status-committed-wrong-version",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "stale-cursor-vault",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "stale-cursor-revision",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "stale-cursor-filter",
+      "type": "synthetic-intercept",
+      "asserted": true
+    },
+    {
+      "id": "stale-selection",
+      "type": "synthetic-intercept",
+      "asserted": true
+    }
+  ]
+}

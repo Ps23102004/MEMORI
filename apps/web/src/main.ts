@@ -41,6 +41,12 @@ import {
 } from "@memori/api-client/browser-owner";
 
 import { classifyHealthRecord } from "./health-state.js";
+import { initHandoffUi } from "./handoff-ui.js";
+import { initRecoveryUi } from "./recovery-ui.js";
+import {
+  renderMemoryReviewMetadata,
+  createSelectedMemoryComparison,
+} from "./review-enhancements.js";
 
 type HealthViewState =
   | "loading"
@@ -567,6 +573,8 @@ let decisionArmed:
   "approve" | "edit_and_approve" | "reject" | "merge" | undefined;
 let decisionArmTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
 let decisionDetail: BrowserOwnerProposalDetail | undefined;
+let proposalComparisonController:
+  ReturnType<typeof createSelectedMemoryComparison> | undefined;
 
 function resetLedger(): void {
   providerValue.textContent = "Not verified";
@@ -930,6 +938,7 @@ function renderProposalSummaries(
 function renderStringList(
   heading: string,
   values: string[],
+  renderAction?: (value: string) => HTMLElement | undefined,
 ): HTMLElement | undefined {
   if (values.length === 0) return;
   const group = document.createElement("div");
@@ -939,6 +948,8 @@ function renderStringList(
   for (const value of values) {
     const item = document.createElement("li");
     item.textContent = value;
+    const action = renderAction?.(value);
+    if (action !== undefined) item.append(action);
     list.append(item);
   }
   group.append(list);
@@ -1049,14 +1060,69 @@ function renderProposalDetail(detail: BrowserOwnerProposalDetail): void {
     );
   fragment.append(provenance);
 
+  proposalComparisonController?.dispose();
+  proposalComparisonController = undefined;
+
+  const comparisonHost = document.createElement("div");
+  comparisonHost.className = "proposal-comparison-host";
+  comparisonHost.hidden = true;
+
+  const comparisonController = createSelectedMemoryComparison({
+    host: comparisonHost,
+    getSession: () => ownerSession,
+    getContext: () => {
+      const session = ownerSession;
+      const snapshot = reviewListSnapshot;
+      if (
+        session === undefined ||
+        session.closed ||
+        snapshot === undefined ||
+        selectedProposalId !== detail.proposal.id ||
+        snapshot.vaultId !== detail.vaultId ||
+        snapshot.vaultRevision !== detail.vaultRevision
+      ) {
+        return undefined;
+      }
+      return {
+        proposalId: detail.proposal.id,
+        vaultId: detail.vaultId,
+        vaultRevision: detail.vaultRevision,
+        referenceIds: [
+          ...detail.proposal.duplicateCandidateIds,
+          ...detail.proposal.conflictCandidateIds,
+        ],
+      };
+    },
+  });
+  proposalComparisonController = comparisonController;
+
+  function renderCompareButton(id: string): HTMLElement {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "proposal-compare-btn";
+    btn.textContent = `Compare memory ${id}`;
+    btn.addEventListener("click", () => {
+      void comparisonController.show(id, btn);
+    });
+    return btn;
+  }
+
   const reviewSignals = document.createElement("section");
   reviewSignals.className = "proposal-detail-section";
   reviewSignals.append(
     textElement("h4", "proposal-section-title", "Review signals"),
   );
   for (const group of [
-    renderStringList("Duplicate candidates", proposal.duplicateCandidateIds),
-    renderStringList("Conflict candidates", proposal.conflictCandidateIds),
+    renderStringList(
+      "Duplicate candidates",
+      proposal.duplicateCandidateIds,
+      renderCompareButton,
+    ),
+    renderStringList(
+      "Conflict candidates",
+      proposal.conflictCandidateIds,
+      renderCompareButton,
+    ),
     renderStringList("Sensitivity flags", proposal.sensitivityFlags),
   ])
     if (group !== undefined) reviewSignals.append(group);
@@ -1119,6 +1185,7 @@ function renderProposalDetail(detail: BrowserOwnerProposalDetail): void {
       textElement("p", "proposal-empty-note", "No related memories reported."),
     );
   fragment.append(related);
+  fragment.append(comparisonHost);
 
   proposalDetailContent.replaceChildren(fragment);
   proposalDetailMeta.textContent = `Vault revision ${detail.vaultRevision} · full authenticated owner detail`;
@@ -1312,6 +1379,8 @@ function renderProposalDetailState(state: ProposalDetailState): void {
 }
 
 function clearReviewInbox(state: ReviewInboxState = "locked"): void {
+  proposalComparisonController?.dispose();
+  proposalComparisonController = undefined;
   reviewEpoch += 1;
   activeReviewListRequest?.abort();
   activeReviewDetailRequest?.abort();
@@ -1331,6 +1400,8 @@ function discardProposalDetail(
   state: ProposalDetailState = "idle",
   restoreFocus = false,
 ): void {
+  proposalComparisonController?.dispose();
+  proposalComparisonController = undefined;
   const previousButton = selectedProposalButton;
   reviewEpoch += 1;
   activeReviewDetailRequest?.abort();
@@ -1699,7 +1770,7 @@ async function refreshDecisionDetail(
     proposalDecisionStatus.textContent = `${outcomeText} Refresh the queue to load the recorded status.`;
     return;
   }
-  renderDecisionPanel(result.value);
+  renderProposalDetail(result.value);
   const recorded = proposalDecisionStatus.textContent ?? "";
   proposalDecisionStatus.textContent = `${recorded} ${outcomeText}`.trim();
   proposalDetailMeta.textContent = `Vault revision ${result.value.vaultRevision} · full authenticated owner detail`;
@@ -2324,6 +2395,7 @@ function renderMemoryDetail(record: BrowserOwnerMemoryDetailRecord): void {
   }
 
   fragment.appendChild(dl);
+  fragment.appendChild(renderMemoryReviewMetadata(record));
   memoryDetailContent.replaceChildren(fragment);
 }
 
@@ -2370,7 +2442,7 @@ async function loadMemoryHistory(memoryId: string): Promise<void> {
   for (const v of sorted) {
     const li = document.createElement("li");
     li.className = "history-entry";
-    if (selectedMemoryRecord && v.version === selectedMemoryRecord.version) {
+    if (v.isCurrent) {
       li.classList.add("current-version");
     }
 
@@ -2379,7 +2451,7 @@ async function loadMemoryHistory(memoryId: string): Promise<void> {
 
     const ver = document.createElement("span");
     ver.className = "history-version-num";
-    ver.textContent = `v${v.version}${selectedMemoryRecord && v.version === selectedMemoryRecord.version ? " (current)" : ""}`;
+    ver.textContent = `v${v.version} (${v.isCurrent ? "Current version" : "Earlier version"})`;
 
     const date = document.createElement("span");
     date.textContent = v.updatedAt.slice(0, 10);
@@ -2390,7 +2462,16 @@ async function loadMemoryHistory(memoryId: string): Promise<void> {
 
     const meta = document.createElement("div");
     meta.className = "history-entry-meta";
-    meta.textContent = `status: ${v.status} · scope: ${v.scope.kind} · sensitivity: ${v.sensitivity}`;
+    const metaParts = [
+      `status: ${v.status}`,
+      `scope: ${v.scope.kind}`,
+      `sensitivity: ${v.sensitivity}`,
+    ];
+    if (v.supersedes.length > 0)
+      metaParts.push(`supersedes: ${v.supersedes.join(", ")}`);
+    if (v.supersededBy.length > 0)
+      metaParts.push(`superseded by: ${v.supersededBy.join(", ")}`);
+    meta.textContent = metaParts.join(" · ");
     li.appendChild(meta);
 
     fragment.appendChild(li);
@@ -2925,6 +3006,7 @@ function settleOwnerAuthenticationRejection(
   clearActivity("authentication-rejected");
   ownerSession = undefined;
   clearOwnerCloseListener();
+  window.dispatchEvent(new Event("memori-owner-session-cleared"));
   renderOwnerState("authentication-rejected");
   ownerCredential.focus({ preventScroll: true });
   return true;
@@ -2950,6 +3032,7 @@ function lockOwnerSession(state: OwnerSessionState = "locked"): void {
   ownerSession = undefined;
   clearOwnerCloseListener();
   session?.close();
+  window.dispatchEvent(new Event("memori-owner-session-cleared"));
   renderOwnerState(state);
 }
 
@@ -3126,6 +3209,7 @@ async function openOwnerSession(): Promise<void> {
   ownerSession?.close();
   clearOwnerCloseListener();
   ownerSession = undefined;
+  window.dispatchEvent(new Event("memori-owner-session-cleared"));
 
   const request = new AbortController();
   activeOwnerRequest = request;
@@ -3164,10 +3248,12 @@ async function openOwnerSession(): Promise<void> {
     clearActivity("locked");
     ownerSession = undefined;
     ownerSessionCloseUnsubscribe = undefined;
+    window.dispatchEvent(new Event("memori-owner-session-cleared"));
     renderOwnerState("locked");
     if (restoreOwnerFocus) ownerCredential.focus({ preventScroll: true });
   });
   renderOwnerState("unlocked", result.value.status);
+  window.dispatchEvent(new Event("memori-owner-session-opened"));
   if (result.value.status.vault.available) {
     void loadProposalList();
     void loadMemoryList();
@@ -5845,3 +5931,5 @@ activityDetail.addEventListener("keydown", (event) => {
   }
 });
 clearActivity();
+initHandoffUi({ getSession: () => ownerSession });
+initRecoveryUi({ getSession: () => ownerSession });

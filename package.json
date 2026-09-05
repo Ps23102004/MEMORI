@@ -23,7 +23,7 @@
     "test:integration": "node --conditions=source --experimental-strip-types scripts/run-tests.mjs integration",
     "test:security": "node --conditions=source --experimental-strip-types scripts/run-tests.mjs security",
     "test:e2e": "pnpm build && pnpm test:e2e:built",
-    "test:e2e:built": "node scripts/smoke-built.mjs && pnpm test:e2e:web-review:built && pnpm test:e2e:web-policy:built && pnpm test:e2e:web-context:built && pnpm test:e2e:web-activity:built",
+    "test:e2e:built": "node scripts/smoke-built.mjs && pnpm test:e2e:web-review:built && pnpm test:e2e:web-policy:built && pnpm test:e2e:web-context:built && pnpm test:e2e:web-activity:built && pnpm test:e2e:web-handoff:built && pnpm test:e2e:web-recovery:built",
     "test:e2e:web-policy": "pnpm --filter @memori/daemon build && pnpm --filter @memori/web build && pnpm test:e2e:web-policy:built",
     "test:e2e:web-policy:built": "node scripts/web-policy-e2e.mjs",
     "test:e2e:web-review": "pnpm --filter @memori/daemon build && pnpm --filter @memori/web build && pnpm test:e2e:web-review:built",
@@ -35,7 +35,13 @@
     "test:e2e:web-context:built": "node scripts/web-context-e2e.mjs",
     "test:e2e:web-activity": "pnpm --filter @memori/daemon build && pnpm --filter @memori/web build && pnpm test:e2e:web-activity:built",
     "test:e2e:web-activity:built": "node scripts/web-activity-e2e.mjs",
-    "benchmark:update-evidence": "node --conditions=source --experimental-strip-types scripts/benchmark.ts --update-evidence"
+    "benchmark:update-evidence": "node --conditions=source --experimental-strip-types scripts/benchmark.ts --update-evidence",
+    "test:e2e:web-handoff": "pnpm --filter @memori/daemon build && pnpm --filter @memori/web build && pnpm test:e2e:web-handoff:built",
+    "test:e2e:web-handoff:built": "node scripts/web-handoff-e2e.mjs",
+    "test:e2e:web-handoff:update-evidence": "node scripts/web-handoff-e2e.mjs --update-evidence",
+    "test:e2e:web-recovery": "pnpm --filter @memori/daemon build && pnpm --filter @memori/web build && pnpm test:e2e:web-recovery:built",
+    "test:e2e:web-recovery:built": "node scripts/web-recovery-e2e.mjs",
+    "test:e2e:web-recovery:update-evidence": "node scripts/web-recovery-e2e.mjs --update-evidence"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",

@@ -1,5 +1,30 @@
 # MEMORI Acceptance Matrix
 
+## Current authoritative acceptance status — 2026-09-05
+
+| Slice | Current evidence | State |
+| --- | --- | --- |
+| D1 | Accepted checkpoint `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781` | Accepted |
+| C2 | 25 cells + 36 synthetic cases, cleanup complete, Axe 0 | PASS |
+| D2 | 25 cells + 8 synthetic cases, cleanup verified | PASS |
+| E | Five viewports + two desktop/mobile lineage journeys | PASS |
+| Policy / Context / Activity | Final joint UI checkpoint evidence | PASS |
+| Full verification | 976/976, a11y 26/26, typecheck/lint/format, built smoke, double-build comparison | PASS |
+| F/G | Dedicated security scenarios and final benchmark publication | Pending |
+
+The authoritative UI evidence is under `docs/release-evidence/ui-final/`. The three benchmark security floors remain unmeasured until their dedicated metrics are published.
+
+## Historical superseded acceptance status — 2026-09-05T20:24Z
+
+| Slice             | Current evidence                                                                                     | State        |
+| ----------------- | ---------------------------------------------------------------------------------------------------- | ------------ |
+| D1                | Accepted checkpoint `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`                                       | Accepted     |
+| D2                | 25 real + 8 synthetic, cleanup verified, canonical recovery UI evidence                              | PASS         |
+| E                 | Five viewports + two supersession journeys, zero Axe, recorded route/read/mutation/CSRF counts       | PASS         |
+| C2                | Prior 25+34 superseded by epoch race; High guard follow-up passed; 36-case regression not run        | Not accepted |
+| Visual/full suite | Transparent handoff modal pending CSS proof; last full result 974/976; format five files outstanding | Pending      |
+| F/G               | Three benchmark security floors and release hardening                                                | Pending      |
+
 ## D1 checkpoint update — 2026-09-05
 
 | Slice             | Current evidence                                                             | State                                     |

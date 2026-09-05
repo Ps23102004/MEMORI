@@ -1,5 +1,19 @@
 # MEMORI engineering decisions
 
+## Current authoritative joint UI checkpoint — 2026-09-05
+
+D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`. The final joint UI checkpoint accepts C2, D2, and E in their recorded scopes: C2 covers 25 cells plus 36 synthetic cases with cleanup complete and Axe 0; D2 covers 25 cells plus 8 synthetic cases; E covers five viewports and two desktop/mobile lineage journeys with comparison reads 11 and the recorded route/read/mutation/status/CSRF evidence. Policy, Context, and Activity gates also passed in the final run. Shared main/styles integration is accepted for this checkpoint.
+
+Final evidence is under `docs/release-evidence/ui-final/` (`gate-summary.json`, `build-1.json`, `build-2.json`, `build-comparison.json`, `visual-review.md`, `handoff-keyboard-scroll.json`, `detector-findings.json`, and `detector-resolution.json`). Source tests are 976/976, a11y is 26/26, typecheck/lint/format pass, built smoke passes, and the deterministic ten-artifact double-build comparison passes. Visual adjudication is PASS: the surface token correction is verified, review scroll focus ends at 1440px (`856/1116`) and 390px (`880/1140`, client 260), with no clipping defect.
+
+F/G remain open for the dedicated security-scenario report and final benchmark publication. The three security floors are not promoted to measured PASS by this checkpoint; the local traversal test and report generation are still active. Historical superseded statuses below remain preserved for audit continuity. No vault sync claim is made.
+
+## Historical superseded status — 2026-09-05T20:24Z
+
+D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`. D2 full shipping run passes 25 cells + 8 synthetic cases with cleanup verified; canonical evidence is `docs/release-evidence/recovery-ui/browser-gate.json` and log `work/local-d2-browser-eight.log`. E passes five viewports plus two desktop/mobile supersession journeys, zero Axe violations, and the recorded comparison/list/detail/history/create/mutation/status/CSRF counts in `work/local-e-browser-lineage-final.log`; lineage evidence is separately under `docs/screenshots/web-f1c/browser-gate.json`.
+
+C2’s earlier 25+34 PASS is superseded: Gemini High found a post-list `resolveOutcome` epoch race; root’s small guard passed follow-up review, but the added pagehide/owner-clear regression (36 total) has not run. Do not mark C2 complete. Local Muse CSS correction is active; Luna found a transparent handoff modal from undefined `--surface` token and root is awaiting corrected proof. Terra fixed two stale global-dialog assertions; a corrected full suite is running. Last full result remains 974/976; lint/typecheck pass, format check has five outstanding files. Benchmark has three unmeasured security floors; F/G remain. No reset or vault sync.
+
 ## D1 checkpoint update — 2026-09-05
 
 D1 is accepted for the local checkpoint, backend only: `work/local-d1-daemon-integration.log` is 7/7 PASS, root verification is 97/97 exit 0, full typecheck and coherent build pass. Coverage includes real HTTP restore with fresh credentials. The initial AGY V1 review was FAIL, but adjudication re-evaluated the exact guards and withdrew both findings; preserve that history, alongside Ornith’s limited-scope PASS. Commit hash remains pending root.

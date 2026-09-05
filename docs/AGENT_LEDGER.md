@@ -1,5 +1,15 @@
 # MEMORI agent ledger
 
+## Current authoritative joint UI checkpoint — 2026-09-05
+
+Routing remains Astra orchestration, serial PrimeAgent SSD locals, supplementary Gemini, Terra bounded fixes, and Luna runtime/notes. The final joint UI checkpoint accepts C2 (25 + 36, cleanup complete, Axe 0), D2 (25 + 8), E (five viewports and two lineage journeys), Policy, Context, and Activity. Final evidence is `docs/release-evidence/ui-final/`; source 976/976, a11y 26/26, typecheck/lint/format, built smoke, and deterministic ten-artifact double-build checks pass. Visual adjudication PASS includes corrected surface token and keyboard/scroll proof.
+
+F/G remain pending dedicated security scenarios and benchmark publication. Local Qwen traversal testing and a code-only Gemini Low report retry are active; no security-floor PASS or numeric leakage claim is assigned. Historical worker failures and superseded gate states below remain unchanged.
+
+## Historical superseded status — 2026-09-05T20:24Z
+
+D1 accepted. D2 full 25+8 shipping run PASS with cleanup; E full viewport/supersession evidence PASS with zero Axe and recorded route/read/mutation/CSRF counts. C2 25+34 is superseded by the discovered `resolveOutcome` epoch race; High follow-up guard passed, but 36-case pagehide/owner-clear regression is not run. Muse CSS correction active; Luna visual review found transparent handoff modal from missing `--surface`; Terra stale-dialog fixes landed and corrected full suite is running. Local Ornith E audit is informational PARTIAL only; typed relations verified. Last full tests 974/976; lint/typecheck pass; format has five files outstanding. Benchmark/F/G remain.
+
 ## D1 checkpoint update — 2026-09-05
 
 D1 is accepted for local checkpoint/backend scope: daemon integration 7/7, root 97/97, full typecheck/coherent build, and real HTTP restore with fresh credentials pass. AGY’s initial V1 FAIL was withdrawn by adjudication after exact-guard re-evaluation; retain the contradictory review as history. Ornith remains limited-scope PASS. C2 34 synthetic PASS is not full acceptance; D2 controller/view/CSS landed with typecheck/build PASS. Gemini Low gate was rejected; Flash High is under review; Muse helper rejected/not run; Terra fallback active.

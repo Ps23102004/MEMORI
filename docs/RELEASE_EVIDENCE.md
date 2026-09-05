@@ -1,5 +1,17 @@
 # MEMORI release evidence
 
+## Current authoritative joint UI checkpoint — 2026-09-05
+
+The final joint UI checkpoint is accepted for C2, D2, E, Policy, Context, and Activity. C2 passed 25 cells + 36 synthetic cases with cleanup complete and Axe 0; D2 passed 25 + 8; E passed five viewports plus two desktop/mobile lineage journeys. Source tests are 976/976, a11y 26/26, typecheck/lint/format pass, built smoke passes, and the ten-artifact deterministic double-build comparison passes. Evidence is durable under `docs/release-evidence/ui-final/`. Visual adjudication is PASS with corrected `--surface`, verified scroll/focus endpoints, and no clipping defect.
+
+F/G are not release-complete: the dedicated security-scenario report and final benchmark publication remain. The three benchmark security floors remain unmeasured until their defined harness metrics are published. No vault synchronization is claimed.
+
+## Historical superseded release status — 2026-09-05T20:24Z
+
+D2 shipping evidence is current: 25 real cells + 8 synthetic cases PASS with cleanup, `work/local-d2-browser-eight.log`, and canonical `docs/release-evidence/recovery-ui/browser-gate.json`. E evidence passes five viewports plus two supersession journeys with zero Axe; detailed counts are in `work/local-e-browser-lineage-final.log`, with lineage gate evidence under `docs/screenshots/web-f1c/browser-gate.json`.
+
+C2 is not accepted: earlier 25+34 evidence is superseded by the post-list `resolveOutcome` epoch race. The guard passed High follow-up review, but the added 36-case pagehide/owner-clear regression remains unrun. Luna’s visual review found a transparent handoff modal caused by undefined `--surface`; corrected proof is pending. Last full tests remain 974/976; lint/typecheck PASS, five-file format check outstanding. Three benchmark security floors and F/G remain open.
+
 ## D1 checkpoint update — 2026-09-05
 
 D1 local checkpoint acceptance is now supported by daemon integration 7/7, root 97/97 exit 0, full typecheck, coherent build, and real HTTP restore/fresh-credential evidence. This is backend-only and not yet a root commit. AGY V1 review findings were withdrawn by adjudication; the original FAIL remains historical. C2/D2/E/F/G still prevent release.

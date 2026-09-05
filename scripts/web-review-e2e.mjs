@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,15 +19,33 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+if (args.some((arg) => arg !== "--update-evidence"))
+  throw new Error("unknown argument");
+const updateEvidence = args.includes("--update-evidence");
 const daemonEntry = join(repositoryRoot, "apps", "daemon", "dist", "server.js");
 const webDist = join(repositoryRoot, "apps", "web", "dist");
 const ownerTokenPath = (vaultRoot) => join(vaultRoot, "tokens", "owner");
 const proposalDirectory = (vaultRoot) => join(vaultRoot, "proposals");
 const host = "127.0.0.1";
-const SHOTS_DIR = join(repositoryRoot, "docs", "screenshots", "web-f1c");
+const CANONICAL_SHOTS_DIR = join(
+  repositoryRoot,
+  "docs",
+  "screenshots",
+  "web-f1c",
+);
+const SHOTS_DIR = join(repositoryRoot, ".tmp", "web-review-e2e");
 const SEED_MEMORY_TITLE = "SEED_MEMORY_TITLE_MARKER";
 const SEED_MEMORY_CANONICAL =
   "SEED_MEMORY_CANONICAL_MARKER records the seeded synthetic fact verbatim.";
+const SEED_FUTURE_TITLE = "SEED_FUTURE_TITLE_MARKER";
+const SEED_FUTURE_CANONICAL =
+  "SEED_FUTURE_CANONICAL_MARKER records future scheduled review.";
+const E_JOURNEY_DISPOSABLE_TITLE = "E_JOURNEY_DISPOSABLE_TITLE_MARKER";
+const REVIEW_E2E_DISPOSABLE_CANONICAL =
+  "REVIEW_E2E_DISPOSABLE_CANONICAL_MARKER disposable record for journey expiration";
+const SYNTHETIC_MISSING_MEMORY_ID = "mem_missing_ref_synthetic";
+const DECISION_NOTE_MARKER = "DECISION_NOTE_E2E_VERIFICATION";
 const JOURNEY_MEMORY_TITLE = "JOURNEY_CAPTURE_TITLE_MARKER";
 const JOURNEY_MEMORY_CANONICAL =
   "JOURNEY_CAPTURE_CANONICAL_MARKER zebra quantum ledger entry for the journey.";
@@ -35,8 +54,12 @@ const OUTCOME_MEMORY_CANONICAL =
   "OUTCOME_UNKNOWN_CANONICAL_MARKER resolved through mutation status.";
 const MEMORY_ONLY_MARKERS = [
   SEED_MEMORY_CANONICAL,
+  SEED_FUTURE_CANONICAL,
+  REVIEW_E2E_DISPOSABLE_CANONICAL,
   JOURNEY_MEMORY_CANONICAL,
   OUTCOME_MEMORY_CANONICAL,
+  "E_LINEAGE_ORIGINAL_CANONICAL",
+  "E_LINEAGE_REPLACEMENT_CANONICAL",
   "PURGE_DRAFT_MARKER",
   "JOURNEY_STALE_DRAFT_MARKER",
 ];
@@ -364,7 +387,10 @@ function proposal(id, canonicalText, overrides = {}) {
   };
 }
 
-function writeProposalFixtures(vaultRoot) {
+function writeProposalFixtures(
+  vaultRoot,
+  candidateIds = { duplicateCandidateIds: [], conflictCandidateIds: [] },
+) {
   const first = proposal(HOSTILE_PROPOSAL_ID, HOSTILE_CANONICAL, {
     candidate: {
       canonicalText: HOSTILE_CANONICAL,
@@ -374,6 +400,8 @@ function writeProposalFixtures(vaultRoot) {
       sensitivity: "private",
       tags: ["HOSTILE_TAG_MARKER"],
     },
+    duplicateCandidateIds: candidateIds.duplicateCandidateIds ?? [],
+    conflictCandidateIds: candidateIds.conflictCandidateIds ?? [],
   });
   const second = proposal(SECOND_PROPOSAL_ID, "SECOND_CANONICAL_MARKER", {
     rationale: "Second synthetic proposal rationale",
@@ -474,8 +502,8 @@ async function assertPendingDecisionControls(page, label) {
       `${label} hid the ${id} control`,
     );
   assert(
-    !(await page.locator("#decision-merge").isVisible()),
-    `${label} offered merge without duplicate candidates`,
+    await page.locator("#decision-merge").isVisible(),
+    `${label} did not offer merge with duplicate candidates`,
   );
   assert(
     (await page.locator("#proposal-decision-status").textContent())?.includes(
@@ -537,7 +565,7 @@ function memoryRouteCounters(requests) {
   return counters;
 }
 
-async function seedMemoryRecord(daemonUrl, ownerToken) {
+async function seedMemoryRecord(daemonUrl, ownerToken, overrides = {}) {
   const response = await fetch(`${daemonUrl}/v1/owner/memories/create`, {
     method: "POST",
     headers: {
@@ -552,6 +580,7 @@ async function seedMemoryRecord(daemonUrl, ownerToken) {
       scope: { kind: "global" },
       sensitivity: "normal",
       tags: ["seed"],
+      ...overrides,
     }),
   });
   if (!response.ok) {
@@ -634,7 +663,7 @@ async function assertInboxPurged(
   assert(
     (await page
       .locator(
-        ".proposal-canonical-text, .proposal-detail-section, .proposal-related-item",
+        "#review-inbox #proposal-detail-content .proposal-canonical-text, #review-inbox #proposal-detail-content .proposal-detail-section, #review-inbox #proposal-detail-content .proposal-related-item",
       )
       .count()) === 0,
     `${viewportLabel} proposal detail objects survived authority loss`,
@@ -675,6 +704,108 @@ async function assertInboxPurged(
       "Review Inbox · locked",
     `${viewportLabel} navigation did not return to locked state`,
   );
+}
+
+async function assertDelayedComparisonPurge(
+  page,
+  daemonUrl,
+  viewportLabel,
+  listRevisionText,
+) {
+  const compareButton = page
+    .locator("#proposal-detail-content .proposal-compare-btn")
+    .first();
+  const memoryId = await compareButton.evaluate((button) =>
+    button.closest("li")?.firstChild?.textContent?.trim(),
+  );
+  assert(
+    typeof memoryId === "string" && /^[A-Za-z0-9_-]+$/.test(memoryId),
+    `${viewportLabel} comparison memory id was not bounded`,
+  );
+  const memoryUrl = `${daemonUrl}/v1/owner/memories/${memoryId}`;
+  let resolveObserved;
+  let releaseRoute;
+  let finishRoute;
+  let locked = false;
+  let routeHits = 0;
+  const routeMethods = [];
+  let routeError;
+  const routeObserved = new Promise((resolve) => {
+    resolveObserved = resolve;
+  });
+  const routeReleased = new Promise((resolve) => {
+    releaseRoute = resolve;
+  });
+  const routeFinished = new Promise((resolve) => {
+    finishRoute = resolve;
+  });
+  await page.route(memoryUrl, async (route) => {
+    routeHits++;
+    routeMethods.push(route.request().method());
+    try {
+      const response = await route.fetch();
+      resolveObserved();
+      await routeReleased;
+      await route.fulfill({ response });
+    } catch (error) {
+      if (!locked || !String(error).includes("Route is already handled"))
+        routeError = error;
+    } finally {
+      finishRoute();
+    }
+  });
+  try {
+    await compareButton.click();
+    await within(
+      routeObserved,
+      3_000,
+      `${viewportLabel} comparison route interception`,
+    );
+    locked = true;
+    await page.getByRole("button", { name: "Lock", exact: true }).click();
+    releaseRoute();
+    await within(
+      routeFinished,
+      3_000,
+      `${viewportLabel} comparison route release`,
+    );
+    if (routeError) throw routeError;
+    await assertInboxPurged(
+      page,
+      viewportLabel,
+      listRevisionText,
+      "Owner session locked",
+      "Owner session required",
+    );
+    assert(
+      (await page.locator("#proposal-detail-content").textContent()) ===
+        "Select a content-free proposal row after unlocking to inspect its full authenticated detail.",
+      `${viewportLabel} proposal detail survived delayed comparison lock`,
+    );
+    assert(
+      (await page
+        .locator("#proposal-detail-content .proposal-comparison-host")
+        .count()) === 0,
+      `${viewportLabel} comparison host survived delayed comparison lock`,
+    );
+    assert(
+      (await page.locator("#owner-credential").inputValue()) === "",
+      `${viewportLabel} owner credential survived delayed comparison lock`,
+    );
+    assert(
+      routeHits === 1 && routeMethods[0] === "GET",
+      `${viewportLabel} delayed comparison did not make exactly one GET memory read`,
+    );
+    return 1;
+  } finally {
+    releaseRoute();
+    await within(
+      routeFinished,
+      3_000,
+      `${viewportLabel} comparison route cleanup`,
+    );
+    await page.unroute(memoryUrl);
+  }
 }
 
 async function waitForRowCount(page, selector, expected, label) {
@@ -743,8 +874,14 @@ async function runMemoryLightPhase(page, viewport, shots) {
   if (shots?.list !== undefined)
     await page.screenshot({ path: join(SHOTS_DIR, shots.list) });
 
-  const firstRow = page.locator("#memory-list > li .memory-row").first();
-  await firstRow.click();
+  const seededRow = page
+    .locator("#memory-list > li .memory-row")
+    .filter({ hasText: SEED_MEMORY_TITLE });
+  assert(
+    (await seededRow.count()) === 1,
+    `${label} seeded memory row was not found uniquely`,
+  );
+  await seededRow.click();
   await page
     .locator('#memory-detail-panel[data-detail-state="ready"]')
     .waitFor({ state: "visible" });
@@ -754,6 +891,26 @@ async function runMemoryLightPhase(page, viewport, shots) {
     ),
     `${label} memory detail did not disclose a bounded version`,
   );
+  {
+    const gridTextElements = await page
+      .locator("#memory-detail-content .memory-meta-grid")
+      .allTextContents();
+    const gridText = gridTextElements.join(" ");
+    assert(
+      gridText.includes("Review state") &&
+        gridText.includes("Review due") &&
+        gridText.includes("2025-01-01T00:00:00.000Z") &&
+        gridText.includes("Last reviewed") &&
+        gridText.includes("2024-01-01T00:00:00.000Z") &&
+        gridText.includes("Expires at") &&
+        gridText.includes("2030-01-01T00:00:00.000Z") &&
+        gridText.includes("Supersedes") &&
+        gridText.includes("None") &&
+        gridText.includes("Superseded by") &&
+        gridText.includes("None"),
+      `${label} memory detail did not correctly render review due metadata or relations`,
+    );
+  }
   if (viewport.width <= 820) {
     assert(
       !(await page
@@ -771,6 +928,28 @@ async function runMemoryLightPhase(page, viewport, shots) {
     ),
     `${label} memory row focus was not restored`,
   );
+
+  const futureRow = page
+    .locator("#memory-list > li .memory-row")
+    .filter({ hasText: SEED_FUTURE_TITLE });
+  assert(
+    (await futureRow.count()) === 1,
+    `${label} future memory fixture must exist`,
+  );
+  await futureRow.click();
+  await page
+    .locator('#memory-detail-panel[data-detail-state="ready"]')
+    .waitFor({ state: "visible" });
+  const futureGridTextElements = await page
+    .locator("#memory-detail-content .memory-meta-grid")
+    .allTextContents();
+  const futureGridText = futureGridTextElements.join(" ");
+  assert(
+    futureGridText.includes("Review scheduled") &&
+      !futureGridText.includes("Review due"),
+    `${label} future memory claimed review was due`,
+  );
+  await page.getByRole("button", { name: "Back to memory list" }).click();
 
   await page.locator("#library-quick-capture-btn").click();
   assert(
@@ -808,7 +987,7 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
   await waitForRowCount(
     page,
     "#memory-list > li",
-    2,
+    4,
     `${label} journey create list refresh`,
   );
   const journeyRow = page
@@ -838,7 +1017,7 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
   assert(
     (await page
       .locator(".memory-row")
-      .filter({ hasText: SEED_MEMORY_TITLE })
+      .filter({ hasText: E_JOURNEY_DISPOSABLE_TITLE })
       .count()) === 0,
     `${label} FTS matched a record without the query term`,
   );
@@ -846,7 +1025,7 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
   await waitForRowCount(
     page,
     "#memory-list > li",
-    2,
+    4,
     `${label} FTS restore after clear`,
   );
 
@@ -897,14 +1076,21 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
     (await page.locator("#memory-history-list > li").count()) === 2,
     `${label} history entry count`,
   );
+  assert(
+    (await page
+      .locator("#memory-history-list > li")
+      .filter({ hasText: "(Current version)" })
+      .count()) === 1,
+    `${label} history entry missing current version label`,
+  );
   {
     const historyText =
       (await page.locator("#memory-history-list").textContent()) ?? "";
     assert(
-      historyText.includes("v1") &&
-        historyText.includes("v2") &&
+      historyText.includes("v2 (Current version)") &&
+        historyText.includes("v1 (Earlier version)") &&
         !MEMORY_ONLY_MARKERS.some((marker) => historyText.includes(marker)),
-      `${label} history was not metadata-only`,
+      `${label} history was not metadata-only or lacked version status labels`,
     );
   }
   await page.screenshot({
@@ -943,7 +1129,7 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
   await waitForRowCount(
     page,
     "#memory-list > li",
-    2,
+    4,
     `${label} refresh after conflict`,
   );
   const serverRow = page
@@ -969,10 +1155,10 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
   await waitForTextIncludes(page, "#memory-detail-meta", "v4");
 
   // ---- expire a synthetic memory ----
-  const seedRow = page
+  const disposableRow = page
     .locator(".memory-row")
-    .filter({ hasText: SEED_MEMORY_TITLE });
-  await seedRow.click();
+    .filter({ hasText: E_JOURNEY_DISPOSABLE_TITLE });
+  await disposableRow.click();
   await page
     .locator('#memory-detail-panel[data-detail-state="ready"]')
     .waitFor({ state: "visible" });
@@ -980,8 +1166,8 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
   await page.locator("#expire-submit").click();
   await waitForTextIncludes(page, "#memory-detail-meta", "expired");
   assert(
-    ((await seedRow.textContent()) ?? "").includes("expired"),
-    `${label} seed row did not show the expired state`,
+    ((await disposableRow.textContent()) ?? "").includes("expired"),
+    `${label} disposable row did not show the expired state`,
   );
 
   // ---- delete the synthetic memory; removal from list and FTS ----
@@ -991,14 +1177,14 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
   await waitForRowCount(
     page,
     "#memory-list > li",
-    1,
+    3,
     `${label} post-delete list`,
   );
   assert(
-    (await seedRow.count()) === 0,
-    `${label} deleted seed row remained in the active list`,
+    (await disposableRow.count()) === 0,
+    `${label} deleted disposable row remained in the active list`,
   );
-  await page.locator("#memory-search-input").fill("SEED_MEMORY_TITLE");
+  await page.locator("#memory-search-input").fill(E_JOURNEY_DISPOSABLE_TITLE);
   await waitForText(page, "#library-status-title", "No matching memories");
   await page.locator("#memory-search-clear").click();
   await waitForText(page, "#library-status-title", "Memory Library active");
@@ -1116,7 +1302,7 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
   await waitForRowCount(
     page,
     "#memory-list > li",
-    2,
+    4,
     `${label} outcome resolution list`,
   );
   assert(
@@ -1403,19 +1589,111 @@ async function runViewport(
       .locator('#proposal-detail-panel[data-detail-state="ready"]')
       .waitFor({ state: "visible" });
     assert(
-      (await page.locator(".proposal-canonical-text").textContent()) ===
-        HOSTILE_CANONICAL,
+      (await page
+        .locator("#proposal-detail-content .proposal-canonical-text")
+        .textContent()) === HOSTILE_CANONICAL,
       `${viewport.label} canonical detail changed`,
+    );
+
+    assert(
+      (await page.evaluate(() => document.activeElement?.id)) ===
+        "proposal-detail-title",
+      `${viewport.label} detail heading did not receive focus`,
+    );
+
+    // Verify no memory reads occurred automatically before compare
+    const preCompareMemoryRequests = memoryRequests(daemonRequests);
+    const memoryDetailReadsBeforeCompare = memoryRouteCounters(
+      preCompareMemoryRequests,
+    ).memoryDetailReads;
+    assert(
+      memoryDetailReadsBeforeCompare === 0,
+      `${viewport.label} automatically fetched memory details before compare`,
+    );
+
+    // Compare duplicate candidate: verify comparison panel, canonical text, version, no XSS
+    const comparisonHost = page.locator(".proposal-comparison-host");
+    const duplicateBtn = page
+      .locator("#proposal-detail-content .proposal-compare-btn")
+      .first();
+    await duplicateBtn.click();
+    await comparisonHost.waitFor({ state: "visible" });
+    const comparisonMeta = comparisonHost
+      .locator(".memory-canonical-text")
+      .first();
+    const comparisonCanonical = comparisonHost
+      .locator(".memory-canonical-text")
+      .nth(1);
+    await waitForTextIncludes(
+      page,
+      ".proposal-comparison-host",
+      SEED_MEMORY_CANONICAL,
+    );
+    const compMetaText = (await comparisonMeta.textContent()) ?? "";
+    assert(
+      compMetaText.includes("Version:") && compMetaText.includes("ID:"),
+      `${viewport.label} comparison meta omitted id or version`,
+    );
+    assert(
+      (await comparisonHost.locator("img, a").count()) === 0,
+      `${viewport.label} comparison view rendered active elements`,
+    );
+
+    // Close comparison with Escape key after focusing close button, verify emptied/hide and focus return
+    const closeCompareBtn = comparisonHost.getByRole("button", {
+      name: "Close comparison",
+    });
+    await closeCompareBtn.focus();
+    await page.keyboard.press("Escape");
+    assert(
+      (await comparisonHost.getAttribute("hidden")) !== null ||
+        !(await comparisonHost.isVisible()),
+      `${viewport.label} comparison host was not hidden after Escape`,
+    );
+    assert(
+      (await comparisonCanonical.textContent()) === "",
+      `${viewport.label} comparison content was not emptied after closing`,
+    );
+    assert(
+      await page.evaluate(
+        () =>
+          document.activeElement?.classList.contains("proposal-compare-btn") ===
+          true,
+      ),
+      `${viewport.label} focus was not restored to compare button on Escape`,
+    );
+
+    // Compare missing synthetic candidate: verify fixed unavailable status
+    const missingBtn = page
+      .locator("#proposal-detail-content .proposal-compare-btn")
+      .nth(1);
+    await missingBtn.click();
+    await comparisonHost.waitFor({ state: "visible" });
+    await waitForTextIncludes(
+      page,
+      ".proposal-comparison-host [role='status']",
+      "Related memory is unavailable. Recheck the selection.",
+    );
+    await closeCompareBtn.click();
+    assert(
+      (await comparisonHost.getAttribute("hidden")) !== null ||
+        !(await comparisonHost.isVisible()),
+      `${viewport.label} comparison host was not hidden after closing missing reference`,
+    );
+
+    const memoryDetailReadsAfterCompare = memoryRouteCounters(
+      memoryRequests(daemonRequests),
+    ).memoryDetailReads;
+    let comparisonCounter =
+      memoryDetailReadsAfterCompare - memoryDetailReadsBeforeCompare;
+    assert(
+      comparisonCounter === 2,
+      `${viewport.label} did not perform exact two memory detail reads for comparisons`,
     );
     assert(
       (await page.locator("#proposal-detail-content img").count()) === 0 &&
         (await page.locator("#proposal-detail-content a").count()) === 0,
       `${viewport.label} hostile detail created active elements`,
-    );
-    assert(
-      (await page.evaluate(() => document.activeElement?.id)) ===
-        "proposal-detail-title",
-      `${viewport.label} detail heading did not receive focus`,
     );
     if (viewport.width <= 820) {
       assert(
@@ -1450,14 +1728,23 @@ async function runViewport(
     await page
       .locator('#proposal-detail-panel[data-detail-state="ready"]')
       .waitFor({ state: "visible" });
-    await page.getByRole("button", { name: "Lock", exact: true }).click();
-    await assertInboxPurged(
-      page,
-      viewport.label,
-      listRevisionText,
-      "Owner session locked",
-      "Owner session required",
-    );
+    if (viewport.holdDetail === true)
+      comparisonCounter += await assertDelayedComparisonPurge(
+        page,
+        daemonUrl,
+        viewport.label,
+        listRevisionText,
+      );
+    else {
+      await page.getByRole("button", { name: "Lock", exact: true }).click();
+      await assertInboxPurged(
+        page,
+        viewport.label,
+        listRevisionText,
+        "Owner session locked",
+        "Owner session required",
+      );
+    }
 
     if (options.finalViewport === true) {
       await page.locator("#owner-credential").fill(ownerToken);
@@ -1499,6 +1786,7 @@ async function runViewport(
       await page
         .locator("#decision-edit-text")
         .fill("EDITED_CANONICAL_MARKER approved by the owner");
+      await page.locator("#decision-note").fill(DECISION_NOTE_MARKER);
       await page
         .getByRole("button", { name: "Confirm edited approval" })
         .click();
@@ -1517,6 +1805,16 @@ async function runViewport(
           await page.locator("#proposal-decision-panel").textContent()
         )?.includes("EDITED_CANONICAL_MARKER approved by the owner") !== true,
         `${viewport.label} echoed edited memory text into the decision panel`,
+      );
+      const recordedMetadataText = (
+        await page
+          .locator("#proposal-detail-content dl.proposal-metadata")
+          .allTextContents()
+      ).join(" ");
+      assert(
+        recordedMetadataText.includes(DECISION_NOTE_MARKER) &&
+          recordedMetadataText.includes("Decided"),
+        `${viewport.label} recorded decision metadata missing decision note or Decided timestamp`,
       );
       const decisionRequests = proposalRequests(daemonRequests).filter(
         (request) =>
@@ -1643,7 +1941,247 @@ async function runViewport(
     );
     await assertNoHorizontalOverflow(page, `${viewport.label} relocked`);
     await assertNoDecisionControls(page, `${viewport.label} relocked`);
-    return { axeViolationCount, reviewRouteCount, memoryCounters };
+    return {
+      axeViolationCount,
+      reviewRouteCount,
+      memoryCounters,
+      comparisonCounter,
+    };
+  } finally {
+    await context.close();
+  }
+}
+
+async function seedSupersessionFixture(daemonUrl, ownerToken) {
+  const originalId = await seedMemoryRecord(daemonUrl, ownerToken, {
+    title: "E_LINEAGE_ORIGINAL",
+    canonicalText: "E_LINEAGE_ORIGINAL_CANONICAL",
+  });
+  assert(
+    typeof originalId === "string" && originalId.length > 0,
+    "originalId must be a nonempty string",
+  );
+
+  let res;
+  try {
+    res = await fetch(
+      daemonUrl +
+        "/v1/owner/memories/" +
+        encodeURIComponent(originalId) +
+        "/mutation",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer " + ownerToken,
+        },
+        body: JSON.stringify({
+          operation: "supersede",
+          mutationId: "mut_" + randomBytes(12).toString("hex"),
+          expectedVersion: 1,
+          replacement: {
+            title: "E_LINEAGE_REPLACEMENT",
+            canonicalText: "E_LINEAGE_REPLACEMENT_CANONICAL",
+            type: "preference",
+            scope: { kind: "global" },
+            sensitivity: "normal",
+          },
+          supersedeNote: "Explicit lineage browser fixture",
+        }),
+      },
+    );
+  } catch (e) {
+    throw new Error("Supersession fixture failed");
+  }
+  if (res.status !== 200) {
+    throw new Error("Supersession fixture failed");
+  }
+  let parsed;
+  try {
+    parsed = await res.json();
+  } catch (e) {
+    throw new Error("Supersession fixture failed");
+  }
+  assert(
+    parsed.operation === "supersede",
+    "Supersession fixture operation mismatch",
+  );
+  const newId = parsed && parsed.memoryId;
+  assert(
+    typeof newId === "string" && newId.length > 0,
+    "replacement memoryId must be a nonempty string",
+  );
+  assert(newId !== originalId, "replacementId must differ from originalId");
+  return { originalId: originalId, replacementId: newId };
+}
+
+async function runSupersessionJourney(
+  browser,
+  webOrigin,
+  daemonUrl,
+  ownerToken,
+  ids,
+  viewport,
+) {
+  const context = await browser.newContext({
+    viewport: { width: viewport.width, height: viewport.height },
+    serviceWorkers: "block",
+  });
+  const requests = [];
+  let axeViolationCount = 0;
+  try {
+    const page = await context.newPage();
+    const daemonOrigin = new URL(daemonUrl).origin;
+    await page.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === daemonOrigin) {
+        requests.push({
+          method: route.request().method(),
+          pathname: url.pathname,
+        });
+        return route.continue();
+      }
+      if (url.origin === new URL(webOrigin).origin) return route.continue();
+      return route.abort();
+    });
+
+    await page.goto(webOrigin, { waitUntil: "domcontentloaded" });
+    await page.fill("#daemon-address", daemonUrl);
+    await page
+      .getByRole("button", { name: "Retry health check", exact: true })
+      .click();
+    await waitForText(page, "#status-title", "Local route available");
+    await unlockMemoryLibrary(page, ownerToken);
+    await page.click("#memory-nav");
+
+    const filterVal = await page.locator("#memory-status-filter").inputValue();
+    assert(filterVal === "", "Default filter is all statuses");
+
+    const listText = await page.locator("#memory-list").innerText();
+    assert(
+      !listText.includes("E_LINEAGE_ORIGINAL_CANONICAL"),
+      "Original canonical hidden in list",
+    );
+    assert(
+      !listText.includes("E_LINEAGE_REPLACEMENT_CANONICAL"),
+      "Replacement canonical hidden in list",
+    );
+
+    await page
+      .locator(`#memory-list [data-memory-id="${ids.originalId}"]`)
+      .click();
+    await page.waitForSelector(
+      '#memory-detail-panel[data-detail-state="ready"]',
+    );
+    await waitForTextIncludes(page, "#memory-detail-meta", "superseded");
+
+    const origMetaGrid = (
+      await page
+        .locator("#memory-detail-content .memory-meta-grid")
+        .allTextContents()
+    ).join(" ");
+    assert(
+      origMetaGrid.includes("Superseded by") &&
+        origMetaGrid.includes(ids.replacementId),
+      "Original shows superseded relation",
+    );
+
+    await assertNoHorizontalOverflow(page, "original-detail");
+    axeViolationCount += await axeScan(page, "original-detail");
+
+    await page.click("#memory-history-toggle");
+    await waitForTextIncludes(
+      page,
+      "#memory-history-meta",
+      "2 version snapshots",
+    );
+    const histText = await page.locator("#memory-history-panel").innerText();
+    assert(histText.includes(ids.replacementId), "History references versions");
+    assert(
+      (histText.match(/Current version/g) || []).length === 1,
+      "Exactly one Current version label",
+    );
+    assert(
+      histText.includes("Earlier version"),
+      "Includes Earlier version label",
+    );
+    assert(
+      !histText.includes("E_LINEAGE_ORIGINAL_CANONICAL") &&
+        !histText.includes("E_LINEAGE_REPLACEMENT_CANONICAL"),
+      "History excludes canonicals",
+    );
+
+    await page.screenshot({
+      path: join(SHOTS_DIR, `lineage-original-${viewport.width}.png`),
+    });
+    await page.click("#memory-history-toggle");
+    await page
+      .getByRole("button", { name: "Back to memory list", exact: true })
+      .click();
+
+    await page
+      .locator(`#memory-list [data-memory-id="${ids.replacementId}"]`)
+      .click();
+    await page.waitForSelector(
+      '#memory-detail-panel[data-detail-state="ready"]',
+    );
+
+    const repMetaGrid = (
+      await page
+        .locator("#memory-detail-content .memory-meta-grid")
+        .allTextContents()
+    ).join(" ");
+    assert(
+      repMetaGrid.includes("Supersedes") &&
+        repMetaGrid.includes(ids.originalId),
+      "Replacement shows supersedes relation",
+    );
+    await waitForTextIncludes(
+      page,
+      "#memory-detail-content",
+      "E_LINEAGE_REPLACEMENT_CANONICAL",
+    );
+
+    await assertNoHorizontalOverflow(page, "replacement-detail");
+    axeViolationCount += await axeScan(page, "replacement-detail");
+    await page.screenshot({
+      path: join(SHOTS_DIR, `lineage-replacement-${viewport.width}.png`),
+    });
+
+    await page.getByRole("button", { name: "Lock", exact: true }).click();
+    assert(
+      (await page
+        .locator("#memory-detail-content .memory-canonical-text")
+        .count()) === 0,
+      "Canonical text cleared on lock",
+    );
+    assert(
+      (await page.locator("#memory-list .memory-row").count()) === 0,
+      "Memory list emptied on lock",
+    );
+    assert(
+      (await page.locator("#owner-credential").inputValue()) === "",
+      "Owner credential cleared on lock",
+    );
+
+    const routeCounters = memoryRouteCounters(memoryRequests(requests));
+    assert(
+      routeCounters.memoryDetailReads === 2,
+      "memoryDetailReads count exact 2",
+    );
+    assert(
+      routeCounters.memoryHistoryReads === 1,
+      "historyReads count exact 1",
+    );
+    assert(routeCounters.memoryListReads === 1, "listReads count exact 1");
+    assert(routeCounters.memoryCreates === 0, "memoryCreates count exact 0");
+    assert(
+      routeCounters.memoryMutations === 0,
+      "memoryMutations count exact 0",
+    );
+    assert(routeCounters.unexpected === 0, "memoryUnexpected count exact 0");
+
+    return { axeViolationCount, routeCounters };
   } finally {
     await context.close();
   }
@@ -1722,6 +2260,8 @@ const totalMemoryCounters = {
   memoryCsrfCeremonies: 0,
   unexpected: 0,
 };
+let totalComparisonReads = 0;
+const lineageEvidence = [];
 let failure;
 
 try {
@@ -1733,8 +2273,30 @@ try {
   assert(ownerToken.length >= 32, "owner credential fixture is unavailable");
   sensitiveTokens.push(ownerToken);
   currentOwnerTokenValue = ownerToken;
-  writeProposalFixtures(fixtureRoot);
-  await seedMemoryRecord(daemon.url, ownerToken);
+  const seededMemoryId = await seedMemoryRecord(daemon.url, ownerToken, {
+    title: SEED_MEMORY_TITLE,
+    canonicalText: SEED_MEMORY_CANONICAL,
+    validity: {
+      reviewAfter: "2025-01-01T00:00:00.000Z",
+      lastReviewedAt: "2024-01-01T00:00:00.000Z",
+      expiresAt: "2030-01-01T00:00:00.000Z",
+    },
+  });
+  const seededFutureMemoryId = await seedMemoryRecord(daemon.url, ownerToken, {
+    title: SEED_FUTURE_TITLE,
+    canonicalText: SEED_FUTURE_CANONICAL,
+    validity: {
+      reviewAfter: "2099-01-01T00:00:00.000Z",
+    },
+  });
+  const disposableMemoryId = await seedMemoryRecord(daemon.url, ownerToken, {
+    title: E_JOURNEY_DISPOSABLE_TITLE,
+    canonicalText: REVIEW_E2E_DISPOSABLE_CANONICAL,
+  });
+  writeProposalFixtures(fixtureRoot, {
+    duplicateCandidateIds: [seededMemoryId],
+    conflictCandidateIds: [SYNTHETIC_MISSING_MEMORY_ID],
+  });
   mkdirSync(SHOTS_DIR, { recursive: true });
   browser = await chromium.launch({ headless: true });
   for (const [index, viewport] of VIEWPORTS.entries()) {
@@ -1757,8 +2319,28 @@ try {
     );
     totalAxeViolations += result.axeViolationCount;
     totalReviewRoutes += result.reviewRouteCount;
+    totalComparisonReads += result.comparisonCounter;
     for (const [key, value] of Object.entries(result.memoryCounters))
       totalMemoryCounters[key] += value;
+  }
+  const lineageIds = await seedSupersessionFixture(
+    daemon.url,
+    currentOwnerTokenValue,
+  );
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    const result = await runSupersessionJourney(
+      browser,
+      web.origin,
+      daemon.url,
+      currentOwnerTokenValue,
+      lineageIds,
+      viewport,
+    );
+    totalAxeViolations += result.axeViolationCount;
+    lineageEvidence.push({ viewport, ...result });
   }
   await runAppearanceScreenshots(
     browser,
@@ -1818,6 +2400,33 @@ assert(
   memory.unexpected === 0,
   "the run observed an unexpected owner-memory route",
 );
+assert(
+  totalComparisonReads === 11,
+  "comparison reads must match five explicit pairs and one delayed purge check",
+);
+assert(
+  lineageEvidence.length === 2,
+  "desktop and mobile lineage evidence required",
+);
+writeFileSync(
+  join(SHOTS_DIR, "browser-gate.json"),
+  JSON.stringify(
+    {
+      gate: "web-review-e2e",
+      coverage: true,
+      viewports: VIEWPORTS.map(({ width, height }) => ({ width, height })),
+      axeViolations: totalAxeViolations,
+      reviewRoutes: totalReviewRoutes,
+      comparisonReads: totalComparisonReads,
+      memory,
+      lineageEvidence,
+      cleanup: "completed",
+    },
+    null,
+    2,
+  ) + "\n",
+);
+if (updateEvidence) cpSync(SHOTS_DIR, CANONICAL_SHOTS_DIR, { recursive: true });
 process.stdout.write(
-  `web review e2e passed: viewports=${String(VIEWPORTS.length)} axeSeriousCritical=0 axeAll=${String(totalAxeViolations)} reviewRoutes=${String(totalReviewRoutes)} memoryListReads=${String(memory.memoryListReads)} memoryDetailReads=${String(memory.memoryDetailReads)} memoryHistoryReads=${String(memory.memoryHistoryReads)} memoryCreates=${String(memory.memoryCreates)} memoryMutations=${String(memory.memoryMutations)} memoryMutationStatusReads=${String(memory.memoryMutationStatusReads)} memoryCsrfCeremonies=${String(memory.memoryCsrfCeremonies)}\n`,
+  `web review e2e passed: viewports=${String(VIEWPORTS.length)} axeSeriousCritical=0 axeAll=${String(totalAxeViolations)} reviewRoutes=${String(totalReviewRoutes)} comparisonReads=${String(totalComparisonReads)} memoryListReads=${String(memory.memoryListReads)} memoryDetailReads=${String(memory.memoryDetailReads)} memoryHistoryReads=${String(memory.memoryHistoryReads)} memoryCreates=${String(memory.memoryCreates)} memoryMutations=${String(memory.memoryMutations)} memoryMutationStatusReads=${String(memory.memoryMutationStatusReads)} memoryCsrfCeremonies=${String(memory.memoryCsrfCeremonies)}\n`,
 );

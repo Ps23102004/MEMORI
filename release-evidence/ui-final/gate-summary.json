@@ -1,0 +1,93 @@
+{
+  "generatedAt": "2026-09-05T20:39:28.655706+00:00",
+  "sourceHead": "bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781",
+  "workingTreeProductionHashes": [
+    {
+      "path": "apps/web/src/handoff-ui.ts",
+      "sha256": "93c50c95c20f21df9e848c2642e314156ae62215479e92d0cb7aa40f110abc2a"
+    },
+    {
+      "path": "apps/web/src/health-state.ts",
+      "sha256": "e569e34c6afc2b3db48842e98d1db1a89928aa81055253caf92dde08474bc9bc"
+    },
+    {
+      "path": "apps/web/src/main.ts",
+      "sha256": "c15822b59aa899cc5407b4f365cc53d02f1e3b8443af55f5f62c0c98ae37e5e5"
+    },
+    {
+      "path": "apps/web/src/recovery-ui.ts",
+      "sha256": "00a96e1ad7b542142c87914014f9b3b1b59e345092c960a0919cd4848d5c5bd6"
+    },
+    {
+      "path": "apps/web/src/recovery-view.ts",
+      "sha256": "183c1749a2de8f6288ecc67e4bca5e4036c79d9fd6f9e38b66f609568c3dbe9c"
+    },
+    {
+      "path": "apps/web/src/review-enhancements.ts",
+      "sha256": "bbf52f8fca91f1cfdf27a39c68362f2593128d188eb686465430c8fb37d39738"
+    },
+    {
+      "path": "apps/web/src/styles.css",
+      "sha256": "09fa16d4c96c24abdcb44ce42890094c1a9fd5e717245ac5e7d5f686f759624a"
+    },
+    {
+      "path": "apps/web/index.html",
+      "sha256": "6192c3c3770328365f81172607da705728f3582beba108904fddf4c6b37213ff"
+    },
+    {
+      "path": "packages/api-client/src/browser-owner.ts",
+      "sha256": "ae6f5c2e9fa10c5a29d149235c08c1352a6caea8504bf965ceb949705d3ca63c"
+    },
+    {
+      "path": "packages/api-client/src/recovery-input.ts",
+      "sha256": "c7847d3ca28cf0f0251e078a3e872753ebc6741c4de823c04b67071b34cc4614"
+    },
+    {
+      "path": "packages/api-client/src/recovery-response.ts",
+      "sha256": "d5106d73dff8fb10a88e000c13b74958c88f60417a8c94017c8b587b201f7222"
+    }
+  ],
+  "gates": {
+    "handoff": {
+      "status": "PASS",
+      "log": "local-c2-final-36-browser.log",
+      "sha256": "3c7f0691929a034a1c5ff6381cfa96549ad3d4fa25cc88e3cac9b2223e3cdda7"
+    },
+    "recovery": {
+      "status": "PASS",
+      "log": "g-web-recovery.log",
+      "sha256": "0b15e669c3d8fd5981637c75051bca36618c0d1bd17fcdc8bb98ef3f8a829310"
+    },
+    "review": {
+      "status": "PASS",
+      "log": "g-web-review.log",
+      "sha256": "c8aa025150bc558cc7b6f22cc2dd5e492b46c02850a3a87c6a1edd435414b0fd"
+    },
+    "policy": {
+      "status": "PASS",
+      "log": "g-web-policy.log",
+      "sha256": "a3741c1b68396c184a70c304188a029d2677bfe5565d52f289bdf329f5afd14e"
+    },
+    "context": {
+      "status": "PASS",
+      "log": "g-web-context.log",
+      "sha256": "461e43892289844495f60ea592d79993e3da9531d83ade47533f37b3b615d2a8"
+    },
+    "activity": {
+      "status": "PASS",
+      "log": "g-web-activity.log",
+      "sha256": "2303784c558c51dfaba26bb8a68ca615da021ca9b8023a52c6a9c644ae850f77"
+    },
+    "smoke": {
+      "status": "PASS",
+      "log": "g-smoke-built.log",
+      "sha256": "a0269fb05096de718b0258f6310e36188d21a02fc8f5701697117c6b8f191bf5"
+    },
+    "unitIntegrationSecurity": {
+      "status": "PASS",
+      "log": "local-corrected-full-tests.log",
+      "sha256": "b4291a2a8c109160a0f407fdd0637b33357b833f33a79499a0cd65466a6e573e"
+    }
+  },
+  "limits": "Source tests976/976 before final style-only correction; browser gates and smoke use final identical10artifact build. F security scenario evidence remains separate/pending."
+}

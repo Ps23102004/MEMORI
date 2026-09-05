@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -16,13 +17,23 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+if (args.some((arg) => arg !== "--update-evidence"))
+  throw new Error("unknown argument");
+const updateEvidence = args.includes("--update-evidence");
 const daemonEntry = join(repositoryRoot, "apps", "daemon", "dist", "server.js");
 const webDist = join(repositoryRoot, "apps", "web", "dist");
 const ownerTokenPath = (vaultRoot) => join(vaultRoot, "tokens", "owner");
 const assistantTokenPath = (vaultRoot, assistantId) =>
   join(vaultRoot, "tokens", assistantId);
 const host = "127.0.0.1";
-const SHOTS_DIR = join(repositoryRoot, "docs", "screenshots", "web-policy");
+const CANONICAL_SHOTS_DIR = join(
+  repositoryRoot,
+  "docs",
+  "screenshots",
+  "web-policy",
+);
+const SHOTS_DIR = join(repositoryRoot, ".tmp", "web-policy-e2e");
 const SEED_ASSISTANT_ID = "seed-assistant";
 const SEED_ASSISTANT_NAME = "SEED_ASSISTANT_NAME_MARKER";
 const JOURNEY_ASSISTANT_ID = "journey-assistant";
@@ -1362,14 +1373,22 @@ async function main() {
       `web policy e2e passed: viewports=${VIEWPORTS.length} journey=${JOURNEY.label} axeSeriousCritical=0 reviewRoutesIncluded=false assistantListReads=${journey.counters.assistantListReads} assistantDetailReads=${journey.counters.assistantDetailReads} assistantCreates=${journey.counters.assistantCreates} assistantMutations=${journey.counters.assistantMutations} assistantMutationStatusReads=${journey.counters.assistantMutationStatusReads} assistantConfigReads=${journey.counters.assistantConfigReads} assistantConnectionTests=${journey.counters.assistantConnectionTests} assistantSimulations=${journey.counters.assistantSimulations} assistantCsrfCeremonies=${journey.counters.assistantCsrfCeremonies}`,
     );
   } finally {
-    await closeServer(web.server);
-    await stopChild(daemon?.child);
+    const cleanup = await Promise.allSettled([
+      closeServer(web.server),
+      stopChild(daemon?.child),
+    ]);
     rmSync(vaultRoot, { recursive: true, force: true });
+    assert(
+      cleanup.every((result) => result.status === "fulfilled"),
+      "owned process cleanup failed",
+    );
   }
 }
 
 try {
   await main();
+  if (updateEvidence)
+    cpSync(SHOTS_DIR, CANONICAL_SHOTS_DIR, { recursive: true });
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exit(1);

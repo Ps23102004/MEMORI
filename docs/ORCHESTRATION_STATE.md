@@ -1,5 +1,15 @@
 # MEMORI Orchestration State
 
+## Current authoritative joint UI checkpoint — 2026-09-05
+
+Astra orchestrates; PrimeAgent SSD locals run serially; Gemini is supplementary; Terra handles bounded fixes; Luna owns runtime and continuity notes. D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`. C2, D2, E, Policy, Context, and Activity are accepted in the final joint UI checkpoint: C2 25 + 36 with cleanup/Axe 0, D2 25 + 8, E five viewports plus two lineage journeys. Source 976/976, a11y 26/26, typecheck/lint/format, built smoke, and ten-artifact double-build evidence pass. Final visual adjudication is PASS.
+
+F/G remain the active release work: dedicated security scenarios and final benchmark publication. Local Qwen traversal testing and the code-only Gemini Low report retry are active; no bypass or security-floor PASS is claimed. Historical superseded states remain below. No vault sync or push is claimed; root owns staging and commit.
+
+## Historical superseded status — 2026-09-05T20:24Z
+
+D1 accepted. D2 25+8 shipping PASS and E full viewport/supersession PASS are current. C2 is deliberately unaccepted because Gemini High found a post-list `resolveOutcome` race; root’s guard passed follow-up, but the new 36-case pagehide/owner-clear regression is unrun. Muse CSS correction and Luna’s transparent handoff-modal finding (`--surface` undefined) remain active. Terra stale-dialog fixes landed; corrected suite runs. Last full tests 974/976, lint/typecheck pass, five format files outstanding; benchmark/F/G remain. No reset, vault sync, commit, or push.
+
 ## D1 checkpoint update — 2026-09-05
 
 D1 backup V2 + V1 compatibility backend is accepted for the local checkpoint after 7/7 daemon integration, 97/97 root verification, full typecheck/coherent build, and real HTTP restore/fresh credentials; root commit hash is pending. Initial AGY V1 FAIL was withdrawn by adjudication, with history preserved; Ornith remains limited-scope PASS. C2 34 synthetic PASS plus 25-real traversal is active but not full PASS. D2 controller/view/CSS landed; Gemini Low was rejected, Flash High is under review, Muse helper rejected/not run, Terra E fallback active. F/G and P0 remain incomplete.

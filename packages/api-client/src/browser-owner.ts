@@ -26,6 +26,25 @@ import type {
   OwnerHandoffHistoryResult,
   OwnerHandoffVersionSummary,
   OwnerHandoffVersionResult,
+  BackupFileRequest,
+  BackupPublicationResult,
+  BackupStatusResult,
+  IsolatedRestoreCommitRequest,
+  IsolatedRestoreOutcomeRequest,
+  IsolatedRestoreOutcomeResult,
+  IsolatedRestorePlanSummary,
+  IsolatedRestorePreviewRequest,
+  IsolatedRestoreResultMetadata,
+  PortableActionSummary,
+  PortableCommitRequest,
+  PortableExportResult,
+  PortableFileRequest,
+  PortableImportResult,
+  PortableOutcomeStatus,
+  PortableOutcomeStatusValue,
+  PortablePlanSummary,
+  PortableRecoveryResult,
+  PortableStatusRequest,
 } from "@memori/schema/src/wire.ts";
 import type { HandoffCapsuleV1 } from "@memori/schema/src/types.ts";
 import type {
@@ -46,6 +65,31 @@ import {
   type OwnerHandoffApprovalPreviewReferenceCounts,
   type OwnerHandoffApprovalPreviewResult,
 } from "@memori/schema/src/owner-handoff-approval-preview.ts";
+import {
+  recoveryFileRequest,
+  recoveryPortableCommit,
+  recoveryPortableStatus,
+  recoveryRestorePreview,
+  recoveryRestoreCommit,
+  recoveryRestoreOutcome,
+  recoveryEmptyRequest,
+} from "./recovery-input.ts";
+import {
+  parsePortablePlanSummary,
+  parsePortableExportResult,
+  parsePortableImportResult,
+  parsePortableRecoveryResult,
+  parsePortableOutcomeStatus,
+  parseBackupPublicationResult,
+  parseBackupStatusResult,
+  parseIsolatedRestorePlanSummary,
+  parseIsolatedRestoreOutcomeResult,
+  PORTABLE_PLAN_RESPONSE_BYTES,
+  PORTABLE_MUTATION_RESPONSE_BYTES,
+  BACKUP_PUBLICATION_RESPONSE_BYTES,
+  RESTORE_PLAN_RESPONSE_BYTES,
+  RESTORE_OUTCOME_RESPONSE_BYTES,
+} from "./recovery-response.ts";
 
 export const DEFAULT_BROWSER_OWNER_TIMEOUT_MS = 10_000;
 export const DEFAULT_BROWSER_OWNER_IDLE_TIMEOUT_MS = 15 * 60_000;
@@ -123,6 +167,28 @@ export type BrowserOwnerOperationalActivityList =
   OwnerOperationalActivityListResult;
 export type BrowserOwnerOperationalActivityDetail =
   OwnerOperationalActivityDetailResult;
+
+export type {
+  BackupFileRequest,
+  BackupPublicationResult,
+  BackupStatusResult,
+  IsolatedRestoreCommitRequest,
+  IsolatedRestoreOutcomeRequest,
+  IsolatedRestoreOutcomeResult,
+  IsolatedRestorePlanSummary,
+  IsolatedRestorePreviewRequest,
+  IsolatedRestoreResultMetadata,
+  PortableActionSummary,
+  PortableCommitRequest,
+  PortableExportResult,
+  PortableFileRequest,
+  PortableImportResult,
+  PortableOutcomeStatus,
+  PortableOutcomeStatusValue,
+  PortablePlanSummary,
+  PortableRecoveryResult,
+  PortableStatusRequest,
+};
 
 export interface BrowserOwnerStatus {
   vault: { id: string; indexRevision: number; available: boolean };
@@ -943,6 +1009,69 @@ export interface BrowserOwnerSession {
     mutationId: string,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationStatusResult>>;
+  /** Owner preview of portable export plan. Never mutates. */
+  ownerPreviewPortableExport(
+    input: PortableFileRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<PortablePlanSummary>>;
+  /** One-shot commit of portable export. Outcome-sensitive. */
+  ownerCommitPortableExport(
+    input: PortableCommitRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<PortableExportResult>>;
+  /** Owner preview of portable import plan. Never mutates. */
+  ownerPreviewPortableImport(
+    input: PortableFileRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<PortablePlanSummary>>;
+  /** One-shot commit of portable import. Outcome-sensitive. */
+  ownerCommitPortableImport(
+    input: PortableCommitRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<PortableImportResult>>;
+  /** Query outcome status for portable export or import. */
+  ownerPortableStatus(
+    input: PortableStatusRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<PortableOutcomeStatus>>;
+  /** One-shot recovery of interrupted portable transactions. Outcome-sensitive. */
+  ownerRecoverPortableTransactions(
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<PortableRecoveryResult>>;
+  ownerRecoverPortableTransactions(
+    input?: Record<string, never>,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<PortableRecoveryResult>>;
+  /** One-shot backup archive creation. Outcome-sensitive. */
+  ownerCreateBackup(
+    input: BackupFileRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BackupPublicationResult>>;
+  /** Query status of backup publication. */
+  ownerBackupStatus(
+    input: BackupFileRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BackupStatusResult>>;
+  /** Owner preview of isolated restore plan into absent destination. Never mutates. */
+  ownerPreviewIsolatedRestore(
+    input: IsolatedRestorePreviewRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<IsolatedRestorePlanSummary>>;
+  /** One-shot commit of isolated restore. Outcome-sensitive. */
+  ownerCommitIsolatedRestore(
+    input: IsolatedRestoreCommitRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<IsolatedRestoreOutcomeResult>>;
+  /** Query status of isolated restore. */
+  ownerIsolatedRestoreStatus(
+    input: IsolatedRestoreOutcomeRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<IsolatedRestoreOutcomeResult>>;
+  /** One-shot recovery of interrupted isolated restore. Outcome-sensitive. */
+  ownerRecoverIsolatedRestore(
+    input: IsolatedRestoreOutcomeRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<IsolatedRestoreOutcomeResult>>;
   /** Observe automatic idle/authentication locks without receiving authority. */
   onClose(listener: () => void): () => void;
   /** Drops the bearer reference and aborts in-flight work; it does not rotate it. */
@@ -7956,6 +8085,505 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     return this.handoffMutationStatus(mutationIdInput, options);
   }
 
+  async ownerPreviewPortableExport(
+    input: PortableFileRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<PortablePlanSummary>> {
+    let validated: PortableFileRequest;
+    try {
+      validated = recoveryFileRequest(input, ".mem");
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    const csrf = await this.#request(
+      "GET",
+      "/v1/csrf",
+      undefined,
+      CSRF_RESPONSE_BYTES,
+      parseCsrf,
+      options,
+      false,
+    );
+    if (!csrf.ok) return csrf;
+    const result = await this.#request(
+      "POST",
+      "/v1/admin/portable/export/preview",
+      validated,
+      PORTABLE_PLAN_RESPONSE_BYTES,
+      (value: unknown) => parsePortablePlanSummary(value, "export"),
+      options,
+      false,
+      csrf.value,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async ownerCommitPortableExport(
+    input: PortableCommitRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<PortableExportResult>> {
+    let validated: PortableCommitRequest;
+    try {
+      validated = recoveryPortableCommit(input);
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        "/v1/admin/portable/export/commit",
+        validated,
+        PORTABLE_MUTATION_RESPONSE_BYTES,
+        parsePortableExportResult,
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  async ownerPreviewPortableImport(
+    input: PortableFileRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<PortablePlanSummary>> {
+    let validated: PortableFileRequest;
+    try {
+      validated = recoveryFileRequest(input, ".mem");
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    const csrf = await this.#request(
+      "GET",
+      "/v1/csrf",
+      undefined,
+      CSRF_RESPONSE_BYTES,
+      parseCsrf,
+      options,
+      false,
+    );
+    if (!csrf.ok) return csrf;
+    const result = await this.#request(
+      "POST",
+      "/v1/admin/portable/import/preview",
+      validated,
+      PORTABLE_PLAN_RESPONSE_BYTES,
+      (value: unknown) => parsePortablePlanSummary(value, "import"),
+      options,
+      false,
+      csrf.value,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async ownerCommitPortableImport(
+    input: PortableCommitRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<PortableImportResult>> {
+    let validated: PortableCommitRequest;
+    try {
+      validated = recoveryPortableCommit(input);
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        "/v1/admin/portable/import/commit",
+        validated,
+        PORTABLE_MUTATION_RESPONSE_BYTES,
+        parsePortableImportResult,
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  async ownerPortableStatus(
+    input: PortableStatusRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<PortableOutcomeStatus>> {
+    let validated: PortableStatusRequest;
+    try {
+      validated = recoveryPortableStatus(input);
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    const csrf = await this.#request(
+      "GET",
+      "/v1/csrf",
+      undefined,
+      CSRF_RESPONSE_BYTES,
+      parseCsrf,
+      options,
+      false,
+    );
+    if (!csrf.ok) return csrf;
+    const result = await this.#request(
+      "POST",
+      "/v1/admin/portable/status",
+      validated,
+      PORTABLE_MUTATION_RESPONSE_BYTES,
+      parsePortableOutcomeStatus,
+      options,
+      false,
+      csrf.value,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async ownerRecoverPortableTransactions(
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<PortableRecoveryResult>>;
+  async ownerRecoverPortableTransactions(
+    input?: Record<string, never>,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<PortableRecoveryResult>>;
+  async ownerRecoverPortableTransactions(
+    arg1?: Record<string, never> | BrowserOwnerRequestOptions,
+    arg2?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<PortableRecoveryResult>> {
+    let options: BrowserOwnerRequestOptions = {};
+    let req: unknown = {};
+    if (arg2 !== undefined) {
+      options = arg2;
+      req = arg1;
+    } else if (
+      arg1 !== undefined &&
+      ("signal" in arg1 || "timeoutMs" in arg1)
+    ) {
+      options = arg1;
+      req = {};
+    } else if (arg1 !== undefined) {
+      req = arg1;
+    }
+    let validated: Record<string, never>;
+    try {
+      validated = recoveryEmptyRequest(req);
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        "/v1/admin/portable/recover",
+        validated,
+        PORTABLE_MUTATION_RESPONSE_BYTES,
+        parsePortableRecoveryResult,
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  async ownerCreateBackup(
+    input: BackupFileRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BackupPublicationResult>> {
+    let validated: BackupFileRequest;
+    try {
+      validated = recoveryFileRequest(input, ".mbak");
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        "/v1/admin/backup/create",
+        validated,
+        BACKUP_PUBLICATION_RESPONSE_BYTES,
+        (value: unknown) =>
+          parseBackupPublicationResult(value, validated.filename),
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  async ownerBackupStatus(
+    input: BackupFileRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BackupStatusResult>> {
+    let validated: BackupFileRequest;
+    try {
+      validated = recoveryFileRequest(input, ".mbak");
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    const csrf = await this.#request(
+      "GET",
+      "/v1/csrf",
+      undefined,
+      CSRF_RESPONSE_BYTES,
+      parseCsrf,
+      options,
+      false,
+    );
+    if (!csrf.ok) return csrf;
+    const result = await this.#request(
+      "POST",
+      "/v1/admin/backup/status",
+      validated,
+      BACKUP_PUBLICATION_RESPONSE_BYTES,
+      (value: unknown) => parseBackupStatusResult(value, validated.filename),
+      options,
+      false,
+      csrf.value,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async ownerPreviewIsolatedRestore(
+    input: IsolatedRestorePreviewRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<IsolatedRestorePlanSummary>> {
+    let validated: IsolatedRestorePreviewRequest;
+    try {
+      validated = recoveryRestorePreview(input);
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    const csrf = await this.#request(
+      "GET",
+      "/v1/csrf",
+      undefined,
+      CSRF_RESPONSE_BYTES,
+      parseCsrf,
+      options,
+      false,
+    );
+    if (!csrf.ok) return csrf;
+    const result = await this.#request(
+      "POST",
+      "/v1/admin/restore/preview",
+      validated,
+      RESTORE_PLAN_RESPONSE_BYTES,
+      parseIsolatedRestorePlanSummary,
+      options,
+      false,
+      csrf.value,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async ownerCommitIsolatedRestore(
+    input: IsolatedRestoreCommitRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<IsolatedRestoreOutcomeResult>> {
+    let validated: IsolatedRestoreCommitRequest;
+    try {
+      validated = recoveryRestoreCommit(input);
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        "/v1/admin/restore/commit",
+        validated,
+        RESTORE_OUTCOME_RESPONSE_BYTES,
+        (value: unknown) =>
+          parseIsolatedRestoreOutcomeResult(value, validated.backupHash),
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) {
+        if (result.value.status === "committed") {
+          this.close();
+        } else {
+          this.#touch();
+        }
+      }
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  async ownerIsolatedRestoreStatus(
+    input: IsolatedRestoreOutcomeRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<IsolatedRestoreOutcomeResult>> {
+    let validated: IsolatedRestoreOutcomeRequest;
+    try {
+      validated = recoveryRestoreOutcome(input);
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    const csrf = await this.#request(
+      "GET",
+      "/v1/csrf",
+      undefined,
+      CSRF_RESPONSE_BYTES,
+      parseCsrf,
+      options,
+      false,
+    );
+    if (!csrf.ok) return csrf;
+    const result = await this.#request(
+      "POST",
+      "/v1/admin/restore/status",
+      validated,
+      RESTORE_OUTCOME_RESPONSE_BYTES,
+      (value: unknown) =>
+        parseIsolatedRestoreOutcomeResult(value, validated.backupHash),
+      options,
+      false,
+      csrf.value,
+    );
+    if (result.ok) {
+      if (result.value.status === "committed") {
+        this.close();
+      } else {
+        this.#touch();
+      }
+    }
+    return result;
+  }
+
+  async ownerRecoverIsolatedRestore(
+    input: IsolatedRestoreOutcomeRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<IsolatedRestoreOutcomeResult>> {
+    let validated: IsolatedRestoreOutcomeRequest;
+    try {
+      validated = recoveryRestoreOutcome(input);
+    } catch {
+      return failure("invalid_options");
+    }
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        "/v1/admin/restore/recover",
+        validated,
+        RESTORE_OUTCOME_RESPONSE_BYTES,
+        (value: unknown) =>
+          parseIsolatedRestoreOutcomeResult(value, validated.backupHash),
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) {
+        if (result.value.status === "committed") {
+          this.close();
+        } else {
+          this.#touch();
+        }
+      }
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
   #touch(): void {
     if (this.closed) return;
     if (this.#idleTimer !== undefined) globalThis.clearTimeout(this.#idleTimer);
@@ -8010,7 +8638,19 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | `/v1/owner/handoffs/${string}/history?${string}`
       | `/v1/owner/handoffs/${string}/versions/${string}`
       | `/v1/owner/handoffs/${string}/approval-preview`
-      | `/v1/owner/handoff-mutations/${string}`,
+      | `/v1/owner/handoff-mutations/${string}`
+      | "/v1/admin/portable/export/preview"
+      | "/v1/admin/portable/export/commit"
+      | "/v1/admin/portable/import/preview"
+      | "/v1/admin/portable/import/commit"
+      | "/v1/admin/portable/recover"
+      | "/v1/admin/portable/status"
+      | "/v1/admin/backup/create"
+      | "/v1/admin/backup/status"
+      | "/v1/admin/restore/preview"
+      | "/v1/admin/restore/commit"
+      | "/v1/admin/restore/recover"
+      | "/v1/admin/restore/status",
     body: unknown,
     maximumResponseBytes: number,
     parser: ResponseParser<T>,
@@ -8171,7 +8811,12 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
         return failure(knownRejection ? "request_rejected" : "http_error");
       }
 
-      const value = decoded === undefined ? undefined : parser(decoded);
+      let value: T | undefined;
+      try {
+        value = decoded === undefined ? undefined : parser(decoded);
+      } catch {
+        value = undefined;
+      }
       if (value === undefined)
         return outcomeSensitive
           ? failure("outcome_unknown")

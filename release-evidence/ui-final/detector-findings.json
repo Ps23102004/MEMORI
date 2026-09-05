@@ -1,0 +1,22 @@
+[
+  {
+    "antipattern": "side-tab",
+    "name": "Side-tab accent border",
+    "description": "Thick colored border on one side of a card — the most recognizable tell of AI-generated UIs. Use a subtler accent or remove it entirely.",
+    "severity": "warning",
+    "category": "slop",
+    "file": "/Users/parthsingh/Developer/MEMORI/apps/web/src/styles.css",
+    "line": 2286,
+    "snippet": "border-left: 4px solid var(--signal)"
+  },
+  {
+    "antipattern": "side-tab",
+    "name": "Side-tab accent border",
+    "description": "Thick colored border on one side of a card — the most recognizable tell of AI-generated UIs. Use a subtler accent or remove it entirely.",
+    "severity": "warning",
+    "category": "slop",
+    "file": "/Users/parthsingh/Developer/MEMORI/apps/web/src/styles.css",
+    "line": 2293,
+    "snippet": "border-left: 4px solid var(--danger)"
+  }
+]

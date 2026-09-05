@@ -1,5 +1,15 @@
 # MEMORI execution plan
 
+## Current authoritative joint UI checkpoint — 2026-09-05
+
+D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`. C2, D2, E, Policy, Context, and Activity are accepted in the final joint UI checkpoint. C2 is 25 cells + 36 synthetic cases with cleanup and Axe 0; D2 is 25 cells + 8 synthetic cases; E is five viewports plus two desktop/mobile lineage journeys. Source 976/976, a11y 26/26, typecheck, lint, format, built smoke, and the ten-artifact deterministic double build all pass. Final UI evidence is in `docs/release-evidence/ui-final/`.
+
+Remaining plan is F/G: dedicated security-scenario evidence for path traversal, identity spoofing, and raw-memory/token/log leakage, followed by final benchmark publication and release hardening. Do not infer measured security floors from the source-suite result. Root owns staging and commit of the exact checkpoint files; no push or vault sync is claimed.
+
+## Historical superseded status — 2026-09-05T20:24Z
+
+D2 is shipping-gate PASS (25 + 8, cleanup and canonical evidence). E is PASS for the recorded viewport/supersession journeys and counts. C2 must rerun the 36-case regression after the epoch/pagehide/owner-clear fixes; previous 25+34 is superseded. Resolve the transparent handoff modal (`--surface` token), finish Muse CSS correction, then complete corrected full suite, five-file format check, three benchmark security floors, and G release hardening. D1 accepted; P0 remains incomplete.
+
 ## D1 checkpoint update — 2026-09-05
 
 D1 backup V2 + V1 compatibility backend is accepted for the local checkpoint after 7/7 daemon integration, 97/97 root verification, full typecheck, coherent build, and real HTTP restore/fresh-credential evidence; root commit/hash is pending. Next gates are C2 full 25-real + 34-synthetic completion, D2 landed-controller verification, E Terra fallback test, then F/G. P0 remains incomplete.
