@@ -132,6 +132,57 @@ export type PortableImportResult = WirePortableImportResult;
 export type PortableRecoveryResult = WirePortableRecoveryResult;
 export type PortableOutcomeStatus = WirePortableOutcomeStatus;
 
+export type PortableOperationSnapshotExport = Readonly<{
+  kind: "portable_export";
+  id: string;
+  state: "recorded_attempt";
+  planHash: string;
+  outputHash: string;
+  preparedAt: string;
+}>;
+
+export type PortableOperationSnapshotImport =
+  | Readonly<{
+      kind: "portable_import";
+      id: string;
+      transactionId: string;
+      planHash: string;
+      state: "pending";
+      preparedAt: string;
+      admittedAt: string;
+    }>
+  | Readonly<{
+      kind: "portable_import";
+      id: string;
+      transactionId: string;
+      planHash: string;
+      state: "committed" | "cleanup_pending";
+      preparedAt: string;
+      admittedAt: string;
+      committedAt: string;
+    }>
+  | Readonly<{
+      kind: "portable_import";
+      id: string;
+      transactionId: string;
+      planHash: string;
+      state: "compacted_outcome";
+    }>;
+
+export interface PortableOperationSnapshotV1 {
+  schema: "memori-portable-operation-snapshot/1";
+  historicalComplete: false;
+  coverage: {
+    exports: "recent_recorded_attempts";
+    exportLimit: 32;
+    imports: "current_journal_plus_recent_checkpoint";
+    importRecentLimit: 32;
+    importPendingLimit: 1;
+  };
+  exports: PortableOperationSnapshotExport[];
+  imports: PortableOperationSnapshotImport[];
+}
+
 interface PortableImportPriorStage {
   schema: typeof PORTABLE_IMPORT_PRIOR_SCHEMA;
   vaultId: string;
@@ -4374,6 +4425,152 @@ export function portableImportOutcomeStatus(
     if (error instanceof PortableTransactionError)
       fail("recovery_pending", "portable import recovery is pending");
     fail("recovery_pending", "portable import recovery is pending");
+  }
+}
+
+/**
+ * Read the bounded durable portable-operation evidence owned by this module.
+ * Export rows are admission records, not publication proofs; compacted import
+ * rows intentionally omit timestamps because retention no longer binds them.
+ */
+export function readPortableOperationSnapshot(
+  root: string,
+): PortableOperationSnapshotV1 {
+  try {
+    const exports = portableExportOutcomeState(root).rows.map((row) => ({
+      kind: "portable_export" as const,
+      id: hash(
+        canonicalJson({
+          domain: "memori-portable-export-activity-id/1",
+          filenameHash: row.filenameHash,
+          locationHash: row.locationHash,
+          outputHash: row.outputHash,
+          planHash: row.planHash,
+        }),
+      ),
+      state: "recorded_attempt" as const,
+      planHash: row.planHash,
+      outputHash: row.outputHash,
+      preparedAt: row.preparedAt,
+    }));
+    const exportIds = new Set<string>();
+    for (const entry of exports) {
+      if (exportIds.has(entry.id))
+        fail("recovery_pending", "portable operation snapshot is unavailable");
+      exportIds.add(entry.id);
+    }
+
+    const journal = parseImportJournal(root);
+    const imports: PortableOperationSnapshotImport[] = [];
+    const positions = new Map<string, number>();
+    const plans = new Map<string, string>();
+    const remember = (entry: PortableOperationSnapshotImport): void => {
+      const existingPlan = plans.get(entry.transactionId);
+      if (existingPlan !== undefined && existingPlan !== entry.planHash)
+        fail("recovery_pending", "portable operation snapshot is unavailable");
+      const position = positions.get(entry.transactionId);
+      if (position === undefined) {
+        positions.set(entry.transactionId, imports.length);
+        plans.set(entry.transactionId, entry.planHash);
+        imports.push(entry);
+        return;
+      }
+      const previous = imports[position]!;
+      const rank = (value: PortableOperationSnapshotImport): number =>
+        value.state === "compacted_outcome"
+          ? 0
+          : value.state === "pending"
+            ? 1
+            : 2;
+      if (rank(entry) > rank(previous)) imports[position] = entry;
+    };
+    const intents = new Map<string, PortableImportIntent>();
+    for (const row of journal.rows) {
+      if (row.type === "checkpoint") {
+        for (const outcome of row.recentOutcomes ?? [
+          { transactionId: row.transactionId, planHash: row.planHash },
+        ])
+          remember({
+            kind: "portable_import",
+            id: hash(
+              canonicalJson({
+                domain: "memori-portable-import-activity-id/1",
+                transactionId: outcome.transactionId,
+              }),
+            ),
+            transactionId: outcome.transactionId,
+            planHash: outcome.planHash,
+            state: "compacted_outcome",
+          });
+      } else if (row.type === "intent") intents.set(row.transactionId, row);
+      else {
+        const intent = intents.get(row.transactionId);
+        if (intent === undefined)
+          fail(
+            "recovery_pending",
+            "portable operation snapshot is unavailable",
+          );
+        remember({
+          kind: "portable_import",
+          id: hash(
+            canonicalJson({
+              domain: "memori-portable-import-activity-id/1",
+              transactionId: row.transactionId,
+            }),
+          ),
+          transactionId: row.transactionId,
+          planHash: intent.planHash,
+          state: transactionStagePresent(root, row.transactionId)
+            ? "cleanup_pending"
+            : "committed",
+          preparedAt: intent.preparedAt,
+          admittedAt: intent.admittedAt,
+          committedAt: row.committedAt,
+        });
+      }
+    }
+    const completed = imports
+      .filter((entry) => entry.state !== "pending")
+      .slice(-MAX_PORTABLE_RECENT_OUTCOMES);
+    const snapshotImports: PortableOperationSnapshotImport[] = [...completed];
+    if (journal.pending !== undefined) {
+      const intent = journal.pending;
+      snapshotImports.push({
+        kind: "portable_import",
+        id: hash(
+          canonicalJson({
+            domain: "memori-portable-import-activity-id/1",
+            transactionId: intent.transactionId,
+          }),
+        ),
+        transactionId: intent.transactionId,
+        planHash: intent.planHash,
+        state: "pending",
+        preparedAt: intent.preparedAt,
+        admittedAt: intent.admittedAt,
+      });
+    }
+    return deepFreeze(
+      clone({
+        schema: "memori-portable-operation-snapshot/1" as const,
+        historicalComplete: false as const,
+        coverage: {
+          exports: "recent_recorded_attempts" as const,
+          exportLimit: 32 as const,
+          imports: "current_journal_plus_recent_checkpoint" as const,
+          importRecentLimit: 32 as const,
+          importPendingLimit: 1 as const,
+        },
+        exports,
+        imports: snapshotImports,
+      }),
+    );
+  } catch (error) {
+    if (error instanceof PortableTransactionError) throw error;
+    return fail(
+      "recovery_pending",
+      "portable operation snapshot is unavailable",
+    );
   }
 }
 

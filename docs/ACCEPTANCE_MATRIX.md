@@ -26,8 +26,14 @@ modified bytes and stays unstaged until its dedicated slice. No push performed.
 A1 remains accepted at `0be566d`. This checkpoint additionally accepts the B0a
 owner Activity backend/client prerequisite and modern backup compatibility after
 independent Sol PASS, targeted81/81 and root full verify570/570, a11y26/26, all
-browser gates and ten deterministic build artifacts. Activity UI and operational
-snapshot readers are still absent. See EXECUTION_PLAN.md for the next packet.
+browser gates and ten deterministic build artifacts at `d38fa29`. Activity UI
+remains absent. This checkpoint accepts the three strict owning-module operational
+readers and GLM5.2 assistant outcome-before-event correction after independent Sol
+PASS and root604/604 tests, typecheck, existing pattern lint, format, built smoke,
+and ten artifacts identical across two builds. Browser gates were not rerun for
+this backend-only slice; prior browser evidence remains anchored at d38fa29.
+Mutation replay retention must still be fixed before the new operational Activity
+projection. See EXECUTION_PLAN.md for the exact next packet.
 
 Evidence starts from local Phase 5A checkpoint `80331ce`. P0-1 passed two
 independent C2 reviews. P0-2-C2 is implemented from checkpoint `aef244b` and has

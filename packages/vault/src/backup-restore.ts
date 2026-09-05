@@ -211,6 +211,31 @@ export interface IsolatedRestoreStatusV1 {
   result?: IsolatedRestoreResultV1;
 }
 
+export interface IsolatedRestoreSnapshotRowV1 {
+  kind: "isolated_restore";
+  id: string;
+  planHash: string;
+  restorePlanHash: string;
+  fileHash: string;
+  sourceRevision: number;
+  recordCount: number;
+  policyCount: number;
+  tombstoneCount: number;
+  status: IsolatedRestoreStatusValue;
+}
+
+export interface IsolatedRestoreSnapshotV1 {
+  schema: "memori-isolated-restore-snapshot/1";
+  historicalComplete: false;
+  coverage: {
+    plans: "current_prepared_registry";
+    planLimit: 32;
+    statuses: "current_configured_destination_proof";
+  };
+  registry: "absent" | "present";
+  restores: IsolatedRestoreSnapshotRowV1[];
+}
+
 export class BackupRestoreError extends Error {
   readonly code: string;
 
@@ -650,6 +675,37 @@ function openPrivateChild(
   return mkdirExclusive(parent, name);
 }
 
+function assertPrivateChildAbsent(parent: BoundDirectory, name: string): void {
+  const assertAbsent = (): void => {
+    const child = openPrivateChild(parent, name, false);
+    if (child !== undefined) {
+      closeCleanup(child.descriptor);
+      fail("storage_changed", "restore directory changed during access");
+    }
+  };
+  assertAbsent();
+  assertDirectory(parent);
+  assertAbsent();
+  if (fs.readdirSync(parent.path).includes(name))
+    fail("storage_changed", "restore directory changed during access");
+  assertDirectory(parent);
+}
+
+function assertConfiguredRestoreDirectory(
+  binding: RestoreDirectoryBindingV1,
+  expected: RestoreDirectoryIdentityV1,
+): void {
+  let observed: BoundDirectory | undefined = openPrivateDirectory(binding.path);
+  try {
+    assertExpectedDirectory(observed, expected);
+    assertDirectory(observed);
+    closeChecked(observed.descriptor);
+    observed = undefined;
+  } finally {
+    if (observed !== undefined) closeCleanup(observed.descriptor);
+  }
+}
+
 function restorePlanFilename(planHash: string): string {
   return `${planHash}.restore.json`;
 }
@@ -657,25 +713,26 @@ function restorePlanFilename(planHash: string): string {
 function readRegisteredPlan(
   directory: BoundDirectory,
   filename: string,
-): PreparedIsolatedRestoreV1 {
+): { prepared: PreparedIsolatedRestoreV1; identity: FileIdentity } {
   const loaded = readBoundRegular(
     directory,
     filename,
     MAX_RESTORE_PLAN_BYTES,
     1n,
-  ).bytes;
-  const value = decodeFatalJson(loaded);
+  );
+  const value = decodeFatalJson(loaded.bytes);
   const prepared = validatePreparedIsolatedRestore(value);
   if (
     filename !== restorePlanFilename(prepared.planHash) ||
-    !canonicalBytes(prepared).equals(loaded)
+    !canonicalBytes(prepared).equals(loaded.bytes)
   )
     fail("invalid_plan_registry", "restore plan registry is invalid");
-  return prepared;
+  return { prepared, identity: loaded.identity };
 }
 
 function registeredPlans(
   directory: BoundDirectory,
+  identities?: Map<string, FileIdentity>,
 ): Map<string, PreparedIsolatedRestoreV1> {
   assertDirectory(directory);
   const names = fs.readdirSync(directory.path).sort();
@@ -685,13 +742,41 @@ function registeredPlans(
   for (const name of names) {
     if (!/^[0-9a-f]{64}\.restore\.json$/.test(name))
       fail("invalid_plan_registry", "restore plan registry is invalid");
-    const prepared = readRegisteredPlan(directory, name);
+    const loaded = readRegisteredPlan(directory, name);
+    const prepared = loaded.prepared;
     if (plans.has(prepared.planHash))
       fail("invalid_plan_registry", "restore plan registry is invalid");
     plans.set(prepared.planHash, prepared);
+    identities?.set(name, loaded.identity);
   }
   assertDirectory(directory);
   return plans;
+}
+
+function assertRegisteredPlanIdentities(
+  directory: BoundDirectory,
+  identities: ReadonlyMap<string, FileIdentity>,
+): void {
+  assertDirectory(directory);
+  const names = fs.readdirSync(directory.path).sort();
+  if (names.length !== identities.size)
+    fail("storage_changed", "restore registry changed during access");
+  for (const name of names) {
+    const initial = identities.get(name);
+    if (
+      initial === undefined ||
+      !sameFile(
+        initial,
+        assertRegularStats(
+          fs.lstatSync(path.join(directory.path, name), { bigint: true }),
+          MAX_RESTORE_PLAN_BYTES,
+          1n,
+        ),
+      )
+    )
+      fail("storage_changed", "restore registry changed during access");
+  }
+  assertDirectory(directory);
 }
 
 /** Durably retain one content-free approved-plan capability without eviction. */
@@ -798,6 +883,155 @@ export function loadPreparedIsolatedRestore(
       if (registry !== undefined) closeCleanup(registry.descriptor);
       if (transactions !== undefined) closeCleanup(transactions.descriptor);
       if (root !== undefined) closeCleanup(root.descriptor);
+    }
+  });
+}
+
+function freezeRestoreSnapshot<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Reflect.ownKeys(value)) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (descriptor !== undefined && "value" in descriptor)
+        freezeRestoreSnapshot(descriptor.value);
+    }
+  }
+  return value;
+}
+
+function isolatedRestoreSnapshot(
+  registry: "absent" | "present",
+  restores: IsolatedRestoreSnapshotRowV1[],
+): IsolatedRestoreSnapshotV1 {
+  return freezeRestoreSnapshot(
+    structuredClone({
+      schema: "memori-isolated-restore-snapshot/1" as const,
+      historicalComplete: false as const,
+      coverage: {
+        plans: "current_prepared_registry" as const,
+        planLimit: 32 as const,
+        statuses: "current_configured_destination_proof" as const,
+      },
+      registry,
+      restores,
+    }),
+  );
+}
+
+/** Read the current strict prepared-plan registry without repairing storage. */
+export function readIsolatedRestoreSnapshot(
+  rootValue: string,
+  destinationParent: RestoreDirectoryBindingV1,
+): IsolatedRestoreSnapshotV1 {
+  return boundary(() => {
+    const rootPath = validatePath(rootValue, "source");
+    const rawBinding = ownDataRecord(destinationParent);
+    exactOwnKeys(rawBinding, ["dev", "ino", "path"]);
+    const binding = {
+      path: validatePath(rawBinding.path, "destination"),
+      ...identityValue({ dev: rawBinding.dev, ino: rawBinding.ino }),
+    };
+    const expected = identityValue({ dev: binding.dev, ino: binding.ino });
+    let configured: BoundDirectory | undefined;
+    let root: BoundDirectory | undefined;
+    let transactions: BoundDirectory | undefined;
+    let registry: BoundDirectory | undefined;
+    try {
+      configured = openPrivateDirectory(binding.path);
+      assertExpectedDirectory(configured, expected);
+      root = openDirectory(rootPath, false);
+      transactions = openPrivateChild(root, ".transactions", false);
+      if (transactions === undefined) {
+        assertDirectory(configured);
+        assertPrivateChildAbsent(root, ".transactions");
+        assertDirectory(root);
+        assertPrivateChildAbsent(root, ".transactions");
+        closeChecked(root.descriptor);
+        root = undefined;
+        closeChecked(configured.descriptor);
+        configured = undefined;
+        return isolatedRestoreSnapshot("absent", []);
+      }
+      registry = openPrivateChild(transactions, RESTORE_PLAN_REGISTRY, false);
+      if (registry === undefined) {
+        assertDirectory(configured);
+        assertPrivateChildAbsent(transactions, RESTORE_PLAN_REGISTRY);
+        assertDirectory(transactions);
+        assertDirectory(root);
+        assertPrivateChildAbsent(transactions, RESTORE_PLAN_REGISTRY);
+        closeChecked(transactions.descriptor);
+        transactions = undefined;
+        closeChecked(root.descriptor);
+        root = undefined;
+        closeChecked(configured.descriptor);
+        configured = undefined;
+        return isolatedRestoreSnapshot("absent", []);
+      }
+      const initialIdentities = new Map<string, FileIdentity>();
+      const plans = registeredPlans(registry, initialIdentities);
+      assertConfiguredRestoreDirectory(binding, expected);
+      assertRegisteredPlanIdentities(registry, initialIdentities);
+      const rows: IsolatedRestoreSnapshotRowV1[] = [];
+      for (const prepared of plans.values()) {
+        const status = inspectIsolatedRestoreStatus({
+          destinationParent: binding.path,
+          expectedDestinationParent: expected,
+          prepared,
+        }).status;
+        assertRegisteredPlanIdentities(registry, initialIdentities);
+        rows.push({
+          kind: "isolated_restore",
+          id: prepared.planHash,
+          planHash: prepared.planHash,
+          restorePlanHash: prepared.restorePlanHash,
+          fileHash: prepared.fileHash,
+          sourceRevision: prepared.sourceRevision,
+          recordCount: prepared.recordCount,
+          policyCount: prepared.policyCount,
+          tombstoneCount: prepared.tombstoneCount,
+          status,
+        });
+      }
+      // Re-open every strict registry leaf and then all parent bindings after
+      // status probes; a swap or noncanonical change is never summarized.
+      const finalIdentities = new Map<string, FileIdentity>();
+      const finalPlans = registeredPlans(registry, finalIdentities);
+      assertRegisteredPlanIdentities(registry, initialIdentities);
+      if (
+        finalPlans.size !== plans.size ||
+        finalIdentities.size !== initialIdentities.size ||
+        [...finalPlans].some(([id, value]) => {
+          const prior = plans.get(id);
+          return (
+            prior === undefined ||
+            canonicalBytes(value).toString("hex") !==
+              canonicalBytes(prior).toString("hex")
+          );
+        }) ||
+        [...finalIdentities].some(([name, identity]) => {
+          const prior = initialIdentities.get(name);
+          return prior === undefined || !sameFile(prior, identity);
+        })
+      )
+        fail("storage_changed", "restore registry changed during access");
+      assertDirectory(registry);
+      assertDirectory(transactions);
+      assertDirectory(root);
+      assertExpectedDirectory(configured, expected);
+      closeChecked(registry.descriptor);
+      registry = undefined;
+      closeChecked(transactions.descriptor);
+      transactions = undefined;
+      closeChecked(root.descriptor);
+      root = undefined;
+      closeChecked(configured.descriptor);
+      configured = undefined;
+      return isolatedRestoreSnapshot("present", rows);
+    } finally {
+      if (registry !== undefined) closeCleanup(registry.descriptor);
+      if (transactions !== undefined) closeCleanup(transactions.descriptor);
+      if (root !== undefined) closeCleanup(root.descriptor);
+      if (configured !== undefined) closeCleanup(configured.descriptor);
     }
   });
 }

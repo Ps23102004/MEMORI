@@ -105,6 +105,34 @@ function publicationForBytes(
   };
 }
 
+const LOCAL_BACKUP_SNAPSHOT_SCHEMA = "memori-local-backup-snapshot/1";
+const LOCAL_BACKUP_ACTIVITY_ID_DOMAIN = "memori-backup-activity-id/1";
+// The snapshot observes only the current private backup directory listing;
+// it is never a claim of complete backup history (ADR-005).
+const LOCAL_BACKUP_ARTIFACT_LIMIT = 32;
+
+export interface LocalBackupSnapshotArtifactV1 {
+  kind: "backup_artifact";
+  id: string;
+  filenameHash: string;
+  fileHash: string;
+  vaultId: string;
+  sourceRevision: number;
+  byteLength: number;
+}
+
+export interface LocalBackupSnapshotV1 {
+  schema: typeof LOCAL_BACKUP_SNAPSHOT_SCHEMA;
+  historicalComplete: false;
+  coverage: {
+    artifacts: "current_artifacts";
+    artifactLimit: typeof LOCAL_BACKUP_ARTIFACT_LIMIT;
+    aggregateByteLimit: typeof BACKUP_SAFETY.maxAggregateBytes;
+    directory: "present" | "absent";
+  };
+  artifacts: LocalBackupSnapshotArtifactV1[];
+}
+
 export class BackupStorageError extends Error {
   readonly code: string;
 
@@ -1376,9 +1404,50 @@ export function publishBackupFileExclusive(
   );
 }
 
+/**
+ * Capture a published backup artifact's strict stat identity and charge its
+ * size to the snapshot source budget before any content read. The identity
+ * pins the exact inode, size and timestamps that every later bounded read of
+ * this artifact must still observe.
+ */
+function captureBackupArtifactIdentity(
+  directory: BoundDirectory,
+  filename: string,
+  budget: SourceBudget,
+): CapturedFile {
+  assertDirectory(directory);
+  const filePath = path.join(directory.path, filename);
+  const currentUid = process.getuid?.();
+  const stats = fs.lstatSync(filePath, { bigint: true });
+  if (
+    stats.isSymbolicLink() ||
+    !stats.isFile() ||
+    stats.nlink !== 1n ||
+    stats.size < 0n ||
+    stats.size > BigInt(BACKUP_SAFETY.maxFileBytes) ||
+    stats.size > BigInt(Number.MAX_SAFE_INTEGER) ||
+    (POSIX_MODES &&
+      ((stats.mode & 0o7777n) !== BACKUP_FILE_MODE ||
+        (currentUid !== undefined && stats.uid !== BigInt(currentUid))))
+  )
+    fail("invalid_storage", "backup file is invalid");
+  const file: CapturedFile = {
+    path: filePath,
+    identity: fileIdentity(stats),
+  };
+  chargeSource(
+    budget,
+    filename,
+    Number(file.identity.size),
+    BACKUP_SAFETY.maxFileBytes,
+  );
+  return file;
+}
+
 function inspectPublishedBackup(
   directory: BoundDirectory,
   filename: string,
+  expected?: FileIdentity,
 ): BackupPublicationV1 | undefined {
   assertDirectory(directory);
   const filePath = path.join(directory.path, filename);
@@ -1412,6 +1481,10 @@ function inspectPublishedBackup(
   )
     fail("invalid_storage", "backup file is invalid");
   const before = fileIdentity(beforeStats);
+  // A caller that captured this artifact during stat charging may pin its
+  // identity: any swapped or grown file must fail before the read allocates.
+  if (expected !== undefined && !sameFile(before, expected))
+    fail("storage_changed", "backup file changed during access");
   let descriptor: number | undefined;
   try {
     descriptor = fs.openSync(
@@ -1502,6 +1575,168 @@ export function inspectLocalBackup(
       boundRoot = undefined;
       closeChecked(completedRoot.descriptor);
       return result;
+    } finally {
+      if (boundBackups !== undefined) closeCleanup(boundBackups.descriptor);
+      if (boundRoot !== undefined) closeCleanup(boundRoot.descriptor);
+    }
+  });
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Reflect.ownKeys(value)) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (descriptor !== undefined && "value" in descriptor)
+        deepFreeze(descriptor.value);
+    }
+  }
+  return value;
+}
+
+/** Canonical sorted-key JSON encoding for opaque activity identities. */
+function canonicalIdentityJson(value: Record<string, string>): string {
+  return `{${Object.keys(value)
+    .sort(ordinal)
+    .map((key) => `${JSON.stringify(key)}:${JSON.stringify(value[key])}`)
+    .join(",")}}`;
+}
+
+function filenameHashOf(filename: string): string {
+  return createHash("sha256").update(filename, "utf8").digest("hex");
+}
+
+function backupActivityId(filenameHash: string, fileHash: string): string {
+  return createHash("sha256")
+    .update(
+      canonicalIdentityJson({
+        domain: LOCAL_BACKUP_ACTIVITY_ID_DOMAIN,
+        filenameHash,
+        fileHash,
+      }),
+      "utf8",
+    )
+    .digest("hex");
+}
+
+function frozenLocalBackupSnapshot(
+  directory: "present" | "absent",
+  artifacts: LocalBackupSnapshotArtifactV1[],
+): LocalBackupSnapshotV1 {
+  const snapshot: LocalBackupSnapshotV1 = {
+    schema: LOCAL_BACKUP_SNAPSHOT_SCHEMA,
+    historicalComplete: false,
+    coverage: {
+      artifacts: "current_artifacts",
+      artifactLimit: LOCAL_BACKUP_ARTIFACT_LIMIT,
+      aggregateByteLimit: BACKUP_SAFETY.maxAggregateBytes,
+      directory,
+    },
+    artifacts,
+  };
+  return deepFreeze(snapshot);
+}
+
+interface PlannedBackupArtifact {
+  filename: string;
+  file: CapturedFile;
+}
+
+/**
+ * Strict, content-free snapshot of the current local backup artifacts under
+ * the private vault backup area (ADR-005). Current artifacts are a bounded
+ * observation window, never complete backup history. Every artifact size is
+ * stat-charged to the aggregate budget before any content read, and every
+ * captured identity plus the inventory is revalidated at the final checked
+ * close, so a swapped, grown, removed or added artifact fails closed instead
+ * of yielding a partial snapshot.
+ */
+export function readLocalBackupSnapshot(
+  rootValue: string,
+): LocalBackupSnapshotV1 {
+  return boundary(() => {
+    const resolvedRoot = validateSourceRoot(rootValue);
+    const paths = vaultPaths(resolvedRoot);
+    let boundRoot: BoundDirectory | undefined;
+    let boundBackups: BoundDirectory | undefined;
+    try {
+      boundRoot = openDirectory(resolvedRoot);
+      try {
+        boundBackups = openDirectory(paths.backups, true);
+      } catch (error) {
+        if (errorCode(error) !== "ENOENT") throw error;
+        assertDirectory(boundRoot);
+        try {
+          fs.lstatSync(paths.backups, { bigint: true });
+          fail("storage_changed", "backup storage changed during access");
+        } catch (secondError) {
+          if (secondError instanceof BackupStorageError) throw secondError;
+          if (errorCode(secondError) !== "ENOENT") throw secondError;
+        }
+        assertDirectory(boundRoot);
+        const completedRoot = boundRoot;
+        boundRoot = undefined;
+        closeChecked(completedRoot.descriptor);
+        return frozenLocalBackupSnapshot("absent", []);
+      }
+      assertDirectory(boundRoot);
+      const inventory = streamInventory(
+        boundBackups,
+        LOCAL_BACKUP_ARTIFACT_LIMIT,
+      );
+      for (const name of inventory) validateBackupFilename(name);
+      const budget: SourceBudget = {
+        aggregateBytes: 0,
+        componentBytes: new Map(),
+      };
+      const planned: PlannedBackupArtifact[] = [];
+      for (const filename of inventory)
+        planned.push({
+          filename,
+          file: captureBackupArtifactIdentity(boundBackups, filename, budget),
+        });
+      const artifacts: LocalBackupSnapshotArtifactV1[] = [];
+      const identities = new Set<string>();
+      for (const plan of planned) {
+        const publication = inspectPublishedBackup(
+          boundBackups,
+          plan.filename,
+          plan.file.identity,
+        );
+        if (publication === undefined)
+          fail("storage_changed", "backup storage changed during access");
+        const filenameHash = filenameHashOf(plan.filename);
+        const artifact: LocalBackupSnapshotArtifactV1 = {
+          kind: "backup_artifact",
+          id: backupActivityId(filenameHash, publication.fileHash),
+          filenameHash,
+          fileHash: publication.fileHash,
+          vaultId: publication.vaultId,
+          sourceRevision: publication.sourceRevision,
+          byteLength: publication.byteLength,
+        };
+        if (identities.has(artifact.id))
+          fail("invalid_storage", "backup artifact identity is duplicated");
+        identities.add(artifact.id);
+        artifacts.push(artifact);
+      }
+      for (const plan of planned) assertCapturedFile(plan.file);
+      if (
+        !equalNames(
+          inventory,
+          streamInventory(boundBackups, LOCAL_BACKUP_ARTIFACT_LIMIT),
+        )
+      )
+        fail("storage_changed", "backup storage changed during access");
+      assertDirectory(boundBackups);
+      assertDirectory(boundRoot);
+      const completedBackups = boundBackups;
+      boundBackups = undefined;
+      closeChecked(completedBackups.descriptor);
+      const completedRoot = boundRoot;
+      boundRoot = undefined;
+      closeChecked(completedRoot.descriptor);
+      return frozenLocalBackupSnapshot("present", artifacts);
     } finally {
       if (boundBackups !== undefined) closeCleanup(boundBackups.descriptor);
       if (boundRoot !== undefined) closeCleanup(boundRoot.descriptor);

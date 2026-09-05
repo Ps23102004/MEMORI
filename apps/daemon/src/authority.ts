@@ -5946,14 +5946,9 @@ export class Authority {
     this.manifest.indexRevision += 1;
     this.manifest.updatedAt = nowIso;
     await this.persistManifest();
-    await eventLog(this.root).append({
-      event: "owner_assistant_mutation",
-      mutationId: req.mutationId,
-      operation: "create",
-      assistantId: req.assistantId,
-      at: nowIso,
-    });
 
+    // Durable outcome before the audit event: a failed event append must not
+    // leave a published credential without an idempotent replay outcome.
     const record: AssistantMutationRecord = {
       mutationId: req.mutationId,
       requestHash,
@@ -5964,6 +5959,20 @@ export class Authority {
       appliedAt: nowIso,
     };
     await this.recordAssistantMutation(record);
+
+    if (!this.failureHooks?.failAuditEvent) {
+      try {
+        await eventLog(this.root).append({
+          event: "owner_assistant_mutation",
+          mutationId: req.mutationId,
+          operation: "create",
+          assistantId: req.assistantId,
+          at: nowIso,
+        });
+      } catch {
+        // canonical write is committed
+      }
+    }
 
     return {
       kind: "owner_assistant_mutation",
@@ -6128,14 +6137,8 @@ export class Authority {
       );
     }
 
-    await eventLog(this.root).append({
-      event: "owner_assistant_mutation",
-      mutationId: req.mutationId,
-      operation,
-      assistantId,
-      at: nowIso,
-    });
-
+    // Durable outcome before the audit event: a failed event append must not
+    // leave an applied rotation without an idempotent replay outcome.
     const policyVersion = next === undefined ? policy.version : next.version;
     const record: AssistantMutationRecord = {
       mutationId: req.mutationId,
@@ -6149,6 +6152,20 @@ export class Authority {
       ...(effectiveExpiry === undefined ? {} : { expiresAt: effectiveExpiry }),
     };
     await this.recordAssistantMutation(record);
+
+    if (!this.failureHooks?.failAuditEvent) {
+      try {
+        await eventLog(this.root).append({
+          event: "owner_assistant_mutation",
+          mutationId: req.mutationId,
+          operation,
+          assistantId,
+          at: nowIso,
+        });
+      } catch {
+        // canonical write is committed
+      }
+    }
 
     return {
       kind: "owner_assistant_mutation",
