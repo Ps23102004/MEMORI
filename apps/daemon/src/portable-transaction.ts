@@ -14,6 +14,7 @@ import {
 } from "@memori/portable-memory";
 import {
   MAX_MEMORY_RECORD_BYTES,
+  portableImportOperationIdentity,
   assertSensitivityNotLowered,
   validateMemoryRecord,
   validateVaultManifest,
@@ -550,6 +551,35 @@ function hasUnpairedSurrogate(value: string): boolean {
     }
   }
   return false;
+}
+
+function validatePortableFilename(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    Buffer.byteLength(value, "utf8") > 255 ||
+    value !== path.basename(value) ||
+    path.isAbsolute(value) ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    /[:<>"|?*]/.test(value) ||
+    value === "." ||
+    value === ".." ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    hasUnpairedSurrogate(value) ||
+    !value.endsWith(".mem")
+  )
+    fail("invalid_location", "portable location is invalid");
+  const stem = value.slice(0, -4);
+  const deviceStem = stem.split(".")[0]?.toLowerCase() ?? "";
+  if (
+    stem.length === 0 ||
+    /[. ]$/.test(stem) ||
+    ["con", "prn", "aux", "nul", "clock$"].includes(deviceStem) ||
+    /^(?:com|lpt)[1-9]$/.test(deviceStem)
+  )
+    fail("invalid_location", "portable location is invalid");
+  return value;
 }
 
 function clone<T>(value: T): T {
@@ -1105,36 +1135,16 @@ function externalLocation(
   filename: string,
   expectedDirectory?: { dev: number; ino: number },
 ): ExternalLocation {
-  if (typeof directory !== "string" || typeof filename !== "string")
+  if (typeof directory !== "string")
     fail("invalid_location", "portable location is invalid");
   if (
     directory.length === 0 ||
     directory.length > 4096 ||
     directory.includes("\0") ||
-    hasUnpairedSurrogate(directory) ||
-    filename.length === 0 ||
-    Buffer.byteLength(filename, "utf8") > 255 ||
-    filename !== path.basename(filename) ||
-    path.isAbsolute(filename) ||
-    filename.includes("/") ||
-    filename.includes("\\") ||
-    /[:<>"|?*]/.test(filename) ||
-    filename === "." ||
-    filename === ".." ||
-    /[\u0000-\u001f\u007f]/.test(filename) ||
-    hasUnpairedSurrogate(filename) ||
-    !filename.endsWith(".mem")
+    hasUnpairedSurrogate(directory)
   )
     fail("invalid_location", "portable location is invalid");
-  const stem = filename.slice(0, -4);
-  const deviceStem = stem.split(".")[0]?.toLowerCase() ?? "";
-  if (
-    stem.length === 0 ||
-    /[. ]$/.test(stem) ||
-    ["con", "prn", "aux", "nul", "clock$"].includes(deviceStem) ||
-    /^(?:com|lpt)[1-9]$/.test(deviceStem)
-  )
-    fail("invalid_location", "portable location is invalid");
+  validatePortableFilename(filename);
   try {
     const before = fs.lstatSync(directory);
     if (before.isSymbolicLink() || !before.isDirectory())
@@ -4329,28 +4339,46 @@ export function commitPreparedPortableImport(input: {
   }
 }
 
-export function recoverPortableImportTransactions(
+export interface PortableRecoveryObservation {
+  result: PortableRecoveryResult;
+  transition?: Readonly<{ transactionId: string; planHash: string }>;
+}
+
+export function recoverPortableImportTransactionsWithObservation(
   root: string,
   nowIso: string,
-): PortableRecoveryResult {
+): PortableRecoveryObservation {
   try {
     canonicalIso(nowIso);
     const journal = parseImportJournal(root);
     if (journal.pending !== undefined) {
-      const result = rollForwardImport(root, journal.pending, nowIso);
+      const intent = journal.pending;
+      const result = rollForwardImport(root, intent, nowIso);
       return {
-        recovered: true,
-        transactionId: result.transactionId,
-        committed: true,
-        cleanupPending: result.cleanupPending,
+        result: {
+          recovered: true,
+          transactionId: result.transactionId,
+          committed: true,
+          cleanupPending: result.cleanupPending,
+        },
+        ...(result.transactionId === intent.transactionId
+          ? {
+              transition: {
+                transactionId: intent.transactionId,
+                planHash: intent.planHash,
+              },
+            }
+          : {}),
       };
     }
     const clean = cleanupCompletedAndOrphanStages(root, journal);
     if (clean) compactCompletedJournal(root, journal);
     return {
-      recovered: false,
-      committed: journal.completedTransactionIds.size > 0,
-      cleanupPending: !clean,
+      result: {
+        recovered: false,
+        committed: journal.completedTransactionIds.size > 0,
+        cleanupPending: !clean,
+      },
     };
   } catch (error) {
     if (error instanceof PortableTransactionError) throw error;
@@ -4358,10 +4386,79 @@ export function recoverPortableImportTransactions(
   }
 }
 
+export function recoverPortableImportTransactions(
+  root: string,
+  nowIso: string,
+): PortableRecoveryResult {
+  return recoverPortableImportTransactionsWithObservation(root, nowIso).result;
+}
+
 function publicDigest(value: string): string {
   if (!/^[0-9a-f]{64}$/.test(value))
     fail("invalid_input", "portable request is invalid");
   return value;
+}
+
+function portableExportActivityIdFromFilenameHash(input: {
+  filenameHash: string;
+  locationHash: string;
+  outputHash: string;
+  planHash: string;
+}): string {
+  return hash(
+    canonicalJson({
+      domain: "memori-portable-export-activity-id/1",
+      filenameHash: publicDigest(input.filenameHash),
+      locationHash: publicDigest(input.locationHash),
+      outputHash: publicDigest(input.outputHash),
+      planHash: publicDigest(input.planHash),
+    }),
+  );
+}
+
+export function portableExportActivityId(input: {
+  filename: string;
+  locationHash: string;
+  outputHash: string;
+  planHash: string;
+}): string {
+  const fields = exactOwnData(
+    input,
+    ["filename", "locationHash", "outputHash", "planHash"],
+    [],
+    "invalid_input",
+    "portable request is invalid",
+  );
+  return portableExportActivityIdFromFilenameHash({
+    filenameHash: hash(validatePortableFilename(fields.get("filename"))),
+    locationHash: requireString(
+      fields,
+      "locationHash",
+      "invalid_input",
+      "portable request is invalid",
+    ),
+    outputHash: requireString(
+      fields,
+      "outputHash",
+      "invalid_input",
+      "portable request is invalid",
+    ),
+    planHash: requireString(
+      fields,
+      "planHash",
+      "invalid_input",
+      "portable request is invalid",
+    ),
+  });
+}
+
+export function portableImportActivityId(transactionId: string): string {
+  if (
+    typeof transactionId !== "string" ||
+    !/^ptx_[0-9a-f]{32}$/.test(transactionId)
+  )
+    fail("invalid_input", "portable request is invalid");
+  return portableImportOperationIdentity(transactionId);
 }
 
 function transactionStagePresent(root: string, transactionId: string): boolean {
@@ -4439,15 +4536,12 @@ export function readPortableOperationSnapshot(
   try {
     const exports = portableExportOutcomeState(root).rows.map((row) => ({
       kind: "portable_export" as const,
-      id: hash(
-        canonicalJson({
-          domain: "memori-portable-export-activity-id/1",
-          filenameHash: row.filenameHash,
-          locationHash: row.locationHash,
-          outputHash: row.outputHash,
-          planHash: row.planHash,
-        }),
-      ),
+      id: portableExportActivityIdFromFilenameHash({
+        filenameHash: row.filenameHash,
+        locationHash: row.locationHash,
+        outputHash: row.outputHash,
+        planHash: row.planHash,
+      }),
       state: "recorded_attempt" as const,
       planHash: row.planHash,
       outputHash: row.outputHash,
@@ -4492,12 +4586,7 @@ export function readPortableOperationSnapshot(
         ])
           remember({
             kind: "portable_import",
-            id: hash(
-              canonicalJson({
-                domain: "memori-portable-import-activity-id/1",
-                transactionId: outcome.transactionId,
-              }),
-            ),
+            id: portableImportActivityId(outcome.transactionId),
             transactionId: outcome.transactionId,
             planHash: outcome.planHash,
             state: "compacted_outcome",
@@ -4512,12 +4601,7 @@ export function readPortableOperationSnapshot(
           );
         remember({
           kind: "portable_import",
-          id: hash(
-            canonicalJson({
-              domain: "memori-portable-import-activity-id/1",
-              transactionId: row.transactionId,
-            }),
-          ),
+          id: portableImportActivityId(row.transactionId),
           transactionId: row.transactionId,
           planHash: intent.planHash,
           state: transactionStagePresent(root, row.transactionId)
@@ -4537,12 +4621,7 @@ export function readPortableOperationSnapshot(
       const intent = journal.pending;
       snapshotImports.push({
         kind: "portable_import",
-        id: hash(
-          canonicalJson({
-            domain: "memori-portable-import-activity-id/1",
-            transactionId: intent.transactionId,
-          }),
-        ),
+        id: portableImportActivityId(intent.transactionId),
         transactionId: intent.transactionId,
         planHash: intent.planHash,
         state: "pending",

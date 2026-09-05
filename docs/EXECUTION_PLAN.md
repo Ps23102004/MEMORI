@@ -24,103 +24,116 @@ Starting revision: c691cf724d6be6c24cb54347baa22d90613dcdfe; accepted A0 revisio
 
 Acceptance: focused tests, actual diff inspection, independent review, regression verification, accurate durable docs, exact staged files and local checkpoint per accepted slice. No push.
 
-Current accepted source: B0d operational Activity API/client slice on parent cb536da, independentSol41/41 and rootfullverify638/638/a11y26/allbrowsergates/tenartifact doublebuild PASS. Actual route details supersede the initial worker labels in the task table. No push; protected benchmark/quarantine preserved.
+Current accepted checkpoint: 00efbe9 (B0d operational Activity API/client), root verify638/638 and independentSol41/41. This checkpoint accepts B0e readers/proofs/writers: root verify 671/671, accessibility 26/26, independent security 33/33, all existing browser gates and ten identical artifacts across two builds. Next executable product task is B1 Activity UI. No push; benchmark/quarantine protected. The initial task table is historical routing; actual routes and subsequent worker results are recorded in AGENT_LEDGER.
 
-## Exact next task packet — B0e staged observed-event support
+## Current B0e contract and writer task
 
-The first next executable action is a bounded implementation-boundary pass by fresh Codex CLI gpt-5.6-terra, independently reviewed by native gpt-5.6-sol. GLM5.3 next architecture review failed provider429 quota; nativeSol is the explicit review fallback. Root owns docs/config and final acceptance. Terra first freezes exact private/public event DTOs, safe owning-ID helper signatures and file ownership from existing source. Then implement strictreader/schema/client support and tests before enabling any success/recovery writer. Do not overlap the backendwriter lane with reader/client code until those contracts freeze.
+# B0e frozen operational-event contract
 
-# B0e observed operational events — next packet
+## Decision and compatibility boundary
 
-## Source-backed gap
+Use the existing `audit/events.jsonl`; add no log, endpoint, backfill, status-read append, preview append, or recovery engine. The six accepted snapshot kinds remain unchanged. Add a seventh Activity v2-only kind, `operational_event`, for newly observed durable transitions. Valid transition rows are omitted from Activity v1/default and `kind=audit_event` results; v1 audit-event detail by a transition ID is `not_found`. A malformed physical transition row still fails every Activity read closed because validation precedes projection filtering.
 
-The durable operation evidence exists, but successful portable export/import, backup, and isolated restore boundaries do not currently append primary `events.jsonl` rows. Authority already owns every public mutation boundary and imports `eventLog`; `eventLog` is the existing bounded fifth audit log (10,000 entries, 8 MiB) and currently validates only generic JSON objects. Its strict supported event union and `validateBackupAuditEvent` live in `packages/audit/src/receipts.ts`; Activity projection validates that union in `apps/daemon/src/authority.ts`.
+The single physical event count continues to bind both original `audit_event` and new `operational_event` projections. The v2 cursor uses one captured `events.jsonl` prefix and one combined digest; it does not add a source count. The digest binds every validated physical entry in that captured prefix, including identical transition observations that later collapse to one public row.
 
-The exact success boundaries are:
+## Private durable union
 
-- portable export: `Authority.commitPortableExport`, only after `commitPortableExportFile` returns and before returning the result (`authority.ts` portable seam). `recordPortableExportAttempt` occurs before publication and is not a success event.
-- portable import: `Authority.commitPortableImport`, after `commitPreparedPortableImport` returns and manifest/cleanup state is refreshed. A returned `cleanupPending` is a committed transition, not a failed import.
-- portable recovery: `Authority.performPortableRecovery`, after `recoverPortableImportTransactions` returns and Authority updates recovery/cleanup flags. Status methods and snapshot reads are excluded.
-- backup: `Authority.createBackup`, after `createLocalBackup` returns an immutable `BackupPublicationV1`. `backupStatus` is excluded.
-- isolated restore commit: `Authority.commitIsolatedRestore`, after `commitPreparedIsolatedRestore` succeeds, or after its error path proves a non-unknown committed status with `inspectIsolatedRestoreStatus` and returns that outcome.
-- isolated restore recovery: `Authority.recoverIsolatedRestoreDestination`, after `recoverIsolatedRestore` plus strict status inspection returns a proven transition. `unknown`, `not_pending`, preview/registry recording, and `isolatedRestoreStatus` are excluded.
+Add an exported `OwnerOperationalTransitionV1` branch to `BackupAuditEventV1` in `packages/audit/src/receipts.ts`. Every branch has exact keys:
 
-No production change is needed in `portable-transaction.ts`, `backup-storage.ts`, or `backup-restore.ts`; those modules remain durable operation owners. Authority is the event adapter because it has the authenticated operation, result, clock, and vault audit log.
+- export: `{event:"owner_operational_transition",transitionId,operationKind:"portable_export",operationId,state:"published",at,planHash,outputHash}`
+- import: `{event:"owner_operational_transition",transitionId,operationKind:"portable_import",operationId,state:"committed"|"cleanup_pending",at,transactionId,planHash}`
+- backup: `{event:"owner_operational_transition",transitionId,operationKind:"backup_artifact",operationId,state:"published",at,artifactId,fileHash,sourceRevision,byteLength}` with `operationId===artifactId`
+- restore: `{event:"owner_operational_transition",transitionId,operationKind:"isolated_restore",operationId,state:"complete"|"cleanup_pending",at,planHash,restorePlanHash,fileHash,sourceRevision}` with `operationId===planHash`
 
-## Event contract
+`transitionId`, every `operationId`, activity/artifact ID, and every hash is lowercase 64-hex. `transactionId` is exactly `ptx_[0-9a-f]{32}`. `at` is canonical ISO and means first observation time. Revisions are nonnegative safe integers within the owning limit; byte length is positive and no greater than the owning 64 MiB cap. Unknown fields and all paths, filenames, location/destination bindings, tokens, request hashes, content/title, record identities, request bodies, and error text are forbidden.
 
-Extend `BackupAuditEventV1` and `validateBackupAuditEvent` with one exact discriminated family, `event:"owner_operational_transition"`. Required common fields are:
+The audit validator recomputes:
 
-`{event, transitionId, operationKind, operationId, state, at}`
+`transitionId = sha256(canonicalJson({domain:"memori/operational-transition/1",operationKind,operationId,state}))`.
 
-`transitionId` is lowercase SHA-256 over canonical JSON `{domain:"memori/operational-transition/1",operationKind,operationId,state}`. It is stable across identical retry/recovery observations. `operationId` is the accepted owning snapshot activity ID when Authority can derive it from the returned/prepared durable binding; otherwise use the owning durable transaction/plan/publication ID and expose the identical derivation through one owning helper. Do not use a path, filename, destination leaf, or array ordinal. Exact branches add only content-free owning fields:
+The immutable payload for duplicate comparison is the entire validated branch **excluding `at`**. If the transition ID and immutable payload match, retain the first row and its first `at`; a later observation time is not a conflict. The same transition ID with any different immutable field is conflicting evidence and must never append another row.
 
-- `portable_export`: state `published`; `planHash,outputHash`.
-- `portable_import`: state `committed | cleanup_pending`; `transactionId,planHash` when the recovered durable result proves both. A recovery result that cannot bind one transaction emits nothing.
-- `backup_artifact`: state `published`; `artifactId,fileHash,sourceRevision,byteLength`.
-- `isolated_restore`: state `complete | cleanup_pending`; `planHash,restorePlanHash,fileHash,sourceRevision` from the loaded prepared authority.
+Reader semantics permit identical physical duplicates because best-effort writers cannot promise cross-process exactly-once. After validating the complete physical event source, group transition rows by `transitionId`: identical immutable payloads collapse to the first physical row for public projection, preserving its `at` as `observedAt` and its physical ordinal for tie ordering. Original event rows are never semantically deduplicated and retain every physical ordinal. A repeated transition ID with a different immutable payload fails the whole physical source for v1 and v2, even though valid transition rows are omitted from v1.
 
-Hashes are exact lowercase 64-hex; IDs use existing safe identifier contracts; revisions/lengths are bounded owning integers; `at` is canonical ISO. Each branch has exact keys and closed state relationships. No request hash, raw filename/path, location/destination binding, token, content/title, policy body, record IDs, or error text is permitted.
+## Public v2 union
 
-An operation may produce more than one truthful transition over time, such as `cleanup_pending` followed by `complete`; each state has a distinct deterministic transition ID. Identical re-observation of the same transition must not append again.
+Add `operational_event` to `OwnerOperationalActivityKind`. Its closed branches mirror the private union after projection with these changes only: `event` is removed, `id=transitionId`, private `at` becomes public `observedAt`, and `transitionId` is not duplicated. Do not call the field `timestamp`; `observedAt` explicitly distinguishes observation from operation completion. Exact branches are:
 
-## Activity compatibility projection
+- `{kind:"operational_event",id,observedAt,operationKind:"portable_export",operationId,state:"published",planHash,outputHash}`
+- `{kind:"operational_event",id,observedAt,operationKind:"portable_import",operationId,state:"committed"|"cleanup_pending",transactionId,planHash}`
+- `{kind:"operational_event",id,observedAt,operationKind:"backup_artifact",operationId,state:"published",artifactId,fileHash,sourceRevision,byteLength}` with `operationId===artifactId`
+- `{kind:"operational_event",id,observedAt,operationKind:"isolated_restore",operationId,state:"complete"|"cleanup_pending",planHash,restorePlanHash,fileHash,sourceRevision}` with `operationId===planHash`
 
-Do not project `owner_operational_transition` as the existing `audit_event` kind. Activity v1 has an exact closed event union, default v1 requests must remain byte/schema compatible, and audit-event detail is a v1 envelope. Adding the row there would make old strict clients reject a previously valid default response.
+Schema, Node, and browser validators enforce all branch fields, 64-hex owning identities, the visible backup/restore equality relationships, canonical `observedAt`, selectors, list/detail requested identity, source coverage, pair `(kind,id)` uniqueness, UTF-8/response caps, and no unknown fields. Public clients do not cryptographically recompute portable owning IDs. The server has already validated the private import linkage before projection; export linkage depends on omitted private filename/location hashes and is proven at writer construction. Browser code remains synchronous and Node-free. Adding WebCrypto recomputation would make parsing async without establishing trust in the rest of a response from a malicious daemon, so it is neither necessary nor approved.
 
-Add one v2-only operational Activity kind, recommended name `operational_event`. It is projected from the same `events.jsonl` physical source and uses public `id=transitionId`. Its exact row union mirrors the content-free transition branches above, including `kind:"operational_event"`, `operationKind`, `operationId`, `state`, `timestamp` (the event's first observation `at`), and the exact branch-specific hashes/counts. It never exposes the storage event discriminator or private authority fields. List/detail identity remains `(kind,id)`.
+Operational events are dated by `observedAt` for v2 filtering/sorting, after existing retained operation times under the established global comparator. They never supply a completion timestamp for undated backup/restore evidence.
 
-Default Activity v1 list continues to return only the original accepted event types. A v1 `kind=audit_event` request also excludes transition rows. An audit-event detail lookup for a transition ID returns `not_found`. V2 selection (`includeOperational=true` or `kind=operational_event`) may return transition projections, and operational-event detail uses the existing detail route with the v2 detail envelope. No new endpoint and no new log are introduced.
+## Owning identity helpers
 
-The strict physical event reader must recognize and validate both the original event union and the new transition union before either projection filters rows. A malformed transition anywhere in the bounded source fails the requested list closed; v1 must not silently skip malformed new rows. After full validation, the v1 projector omits valid transitions and the v2 projector maps them to `operational_event`.
+IDs are not permissive generic resource IDs:
 
-This additive seventh operational kind does not conflict with the accepted six snapshot kinds: those six remain direct projections of owning snapshots, while `operational_event` is future observed evidence under ADR-005. The Activity v2 cursor still stores one captured physical `events.jsonl` count and one combined digest. Both `audit_event` and `operational_event` projections derive from that same captured prefix; do not add a ninth source count or double-count the log.
+- `portableExportActivityId({filename,locationHash,outputHash,planHash})` lives in `apps/daemon/src/portable-transaction.ts` and reuses the existing `memori-portable-export-activity-id/1` derivation. Snapshot construction calls it.
+- `portableImportActivityId(transactionId)` lives there and reuses `memori-portable-import-activity-id/1`. Snapshot construction calls it.
+- `backupArtifactActivityId({filename,fileHash})` lives in `packages/vault/src/backup-storage.ts`; it computes the existing filename hash internally and reuses `memori-backup-activity-id/1`. Snapshot construction calls it.
+- isolated restore needs no new helper: the accepted snapshot ID is exactly validated `prepared.planHash`.
 
-## Best-effort append and dedupe
+Each helper validates its existing owning input contract and performs no I/O. Authority imports these helpers and never copies a private hash domain.
 
-Add one private Authority helper called only after durable success is proven. It validates/builds the exact event, reads the existing strict event log, and:
+The portable import derivation itself is shared below daemon ownership so the private audit validator can prove `operationId===portableImportActivityId(transactionId)` without copying the domain. Add `portableImportOperationIdentity(transactionId)` to the existing Node-only `packages/schema/src/hashing.ts`, using its `canonicalHash` and the strict `ptx_[0-9a-f]{32}` check. The schema barrel already exports this module. `packages/audit/src/receipts.ts` imports the distinctly named helper. The daemon's exported `portableImportActivityId` delegates to it, preserving its public module surface and snapshot parity. Browser code continues importing `@memori/schema/src/wire.ts` directly and never imports the Node-side hashing module.
 
-1. skips append when the same `transitionId` and canonical payload already exists;
-2. treats the same `transitionId` with different payload as unavailable evidence and skips append;
-3. otherwise appends once.
+This shared placement follows the existing dependency direction (`audit -> schema`, `daemon -> schema/audit`) and introduces no audit-to-daemon or schema-to-daemon edge. Export and backup identity helpers stay in their owning modules because their private inputs are available only at writer construction; restore remains direct `planHash` equality.
 
-All read/validation/append failures are caught after the operation has committed. They never turn a successful commit or recovery into a retryable error and never alter its returned status. The helper must not recursively call status/recovery or another operation. Concurrent duplicate suppression is best effort because the current append log has no authoritative-key uniqueness; serialized Authority mutation/barrier paths prevent duplicates within one instance. Cross-process exact-once is outside this packet and must not be claimed.
+## Portable startup recovery proof
 
-Do not append from preview, list/detail/snapshot, status, failed admission, rollback before durable intent, `unknown`/`not_pending` recovery, or historical startup scanning. There is no backfill and no sixth log.
+Do not add `planHash` or any proof field to public `PortableRecoveryResult`; the existing HTTP/API envelope and object spreads remain exact. Refactor the existing recovery implementation behind a narrow internal export:
 
-## Original decision questions (resolved in ADR007 and below)
+```ts
+interface PortableRecoveryObservation {
+  result: PortableRecoveryResult;
+  transition?: Readonly<{ transactionId: string; planHash: string }>;
+}
+recoverPortableImportTransactionsWithObservation(root, nowIso): PortableRecoveryObservation;
+```
 
-1. **Startup portable recovery:** `recoverPortableTransactionsForStartup` uses the same success function but has no owner request. Recommended: emit only when recovery returns `recovered:true` with a transaction ID; omit “already clean/completed” observations. This records a real transition without backfill.
-2. **Event time:** use the operation boundary clock for newly observed transition events. Do not present it as the artifact's retained commit time. Activity should label/project it as event observation time. For retry dedupe, canonical equality must ignore a newly generated `at` after matching deterministic `transitionId`, or reuse the durable retained time when available. Recommended: dedupe by transition ID first and preserve the first event time.
-3. **Portable export identity helper:** the accepted activity ID hashes filename/location/output/plan bindings inside `portable-transaction.ts`. Recommended: export a narrow pure ID helper and reuse it in snapshot and Authority event creation, avoiding duplicate hash-domain code. If that production ownership expansion is rejected, use planHash as event `operationId` and do not claim parity with snapshot IDs.
+The existing `recoverPortableImportTransactions(root,nowIso)` calls the same core and returns only `.result`. The internal transition is present only when the already parsed `journal.pending` is rolled forward and the returned transaction ID matches that intent; it copies `transactionId` and `planHash` from that validated intent. It performs no optional second read. Historical completed rows, `committed:true` without `recovered:true`, cleanup-only scans, and `recovered:false` produce no transition.
 
-## Ownership and tests
+Authority startup and explicit recovery use the internal envelope, immediately preserve the unchanged public result, update normal recovery state, and then make a best-effort observation. Missing proof emits nothing. Proof/event failure cannot block, change, or reject recovery.
 
-Smallest production ownership:
+## Reader before writer
 
-- `packages/audit/src/receipts.ts`: exact event union and validator branches.
-- `apps/daemon/src/authority.ts`: deterministic transition construction, best-effort dedupe/append, and calls at the six boundaries.
-- optionally `apps/daemon/src/portable-transaction.ts` only for a shared pure activity-ID helper approved by root.
-- before enabling any writer, `packages/schema/src/wire.ts`, `packages/schema/src/validate.ts`, `packages/api-client/src/client.ts`, `packages/api-client/src/browser-owner.ts`, and `packages/api-client/src/contract.ts` must add the exact `operational_event` v2 union, selector/detail overload, coverage relationship, and strict parser branches. This compatibility work freezes before Authority begins appending the new event.
+1. **Private/public readers first:** `packages/audit/src/receipts.ts`; `packages/schema/src/wire.ts` and `validate.ts`; `packages/api-client/src/contract.ts`, `client.ts`, and `browser-owner.ts`. Add strict private validation, public union/validators, v2 selector/detail support, v1 omission behavior, and shared physical event-count coherence. No writer exists in this lane.
+2. **Authority projection:** `apps/daemon/src/authority.ts` and the existing HTTP kind allowlists only. Read and strictly validate the entire bounded physical event source once. V1 maps original events and omits valid transitions. V2 maps both families, exposing `observedAt`. Detail reads the event source only, returns v2 for `operational_event`, and returns v1 `not_found` when the same transition ID is requested as `audit_event`.
+3. **Owning proof helpers:** `apps/daemon/src/portable-transaction.ts` and `packages/vault/src/backup-storage.ts`, plus their existing tests. Add only pure ID helpers and the internal portable recovery observation envelope; retain all public result types.
+4. **Writers last:** `apps/daemon/src/authority.ts`. Enable observation calls only after lanes 1–3 pass.
 
-Focused author tests belong in a new `tests/operational-events.test.ts`, with existing `tests/audit-log.test.ts`, portable transaction, backup storage/restore, daemon HTTP, and owner Activity tests as regression suites. Independent security tests should remain separate.
+On cursor continuation, strictly validate and perform transition-conflict analysis over the complete current bounded event source before slicing to the captured physical count. An identical duplicate appended after capture is valid but excluded by the captured prefix, so the old cursor remains stable. A conflicting duplicate or malformed row appended after capture makes the whole source unavailable/invalid-cursor; it is never hidden merely because it lies beyond the captured count. For a duplicate already inside the captured prefix, the physical row remains digest-bound even though semantic projection emits only the first transition.
 
-Required meaningful cases:
+## Writer protocol
 
-- one real successful export, committed import, backup, restore complete, and cleanup-pending result each append one exact content-free event after durable proof;
-- failed preview/commit, status/snapshot/detail/list reads, unknown recovery, and pre-intent rollback append none;
-- repeated explicit recovery, identical retry, and restart observation do not duplicate the same transition ID;
-- cleanup-pending then complete emits two ordered distinct transitions;
-- injected event read/append failure leaves the committed result unchanged and does not invite operation retry; later identical observation may append the missing event once;
-- malformed/conflicting existing transition evidence cannot leak a path/canary and cannot change committed operation results;
-- validator rejects unknown keys, wrong per-kind state/fields, invalid hash/date/ID/count, secrets/paths, and a transition ID not matching its canonical tuple;
-- Activity projects the new audit event through existing event rows without fabricating an operational snapshot row or changing v1 receipt behavior;
-- default/v1 lists omit a valid transition, v1 audit-event filters omit it, and v1 audit-event detail by transition ID is `not_found`; old Node/browser clients continue accepting those responses;
-- v2 operational-event list/detail return the exact same transition projection, reject wrong kind/ID and branch fields, and preserve one-attempt/no-echo behavior;
-- a malformed transition fails both v1 and v2 list reads closed even though valid transitions are omitted from v1 projection;
-- a mixed cursor with original audit events and operational events uses one captured physical event count, ignores later appends only under existing prefix rules, and never duplicates the source count;
-- event reads/appends respect existing 8 MiB, 10,000-row, no-follow, private-owner, partial-tail, and response caps.
+After durable success/status proof, Authority constructs and validates a candidate, reads and strictly validates the existing event log, finds `transitionId`, compares immutable payload excluding `at`, and either preserves the first observation, suppresses a matching duplicate, suppresses conflicting evidence, or appends once. Every read/validation/append failure is caught inside the helper and cannot change the committed operation result. Same-instance serialization provides best-effort duplicate suppression; cross-process exactly-once and lossless audit persistence are not claimed.
 
-Acceptance is bounded observed-event coverage. It does not promise historical completeness, cross-process exact-once append, lossless best-effort audit writes, Recovery UI, or Activity UI completion.
+Observe export after publication returns; import after commit and Authority state refresh; explicit/startup portable recovery only with the internal transition proof; backup after publication returns; restore commit after success or strict error-path proof of `complete|cleanup_pending`; restore recovery after recovery plus strict status proof of those states. A later cleanup transition may emit `complete` after `cleanup_pending`. Never observe preview, admission failure, status/list/detail/snapshot reads, unknown/not-pending recovery, pre-intent rollback, or historical rows.
 
-Root resolution: choose v2-only operational_event per ADR007, firstobservationtime preserved on dedupe, startup records only actual recovered transactions, narrow shared pure owning-ID helper where necessary (never duplicate privatepath hash derivation in clients). Source investigation must pin exact helper signatures and returned proof fields before implementation; absence of proof means no invented observation. No new log/route/cursorstore, no historicalbackfill, no statusread events, no weaker strictreaders. Existing defaultv1responses remain exact. All strictbackup/schema/Node/browser readers precede writerenablement. Once B0e passes, B1UI still needs fullbrowsergates; this task is not wholePhaseB/P0 completion.
+## Required proof
+
+- Exact valid and hostile matrices for all private/public branches, including transition hash mismatch, non-64-hex operation IDs, invalid calendar times, relationship errors, forbidden fields, and secret/path canaries.
+- Reader-before-writer test: manually seeded valid transition is accepted as v2 `operational_event`, omitted from v1/default/audit-event filter, and v1 audit detail is `not_found`; malformed transition fails both list versions closed.
+- V2 list/detail parity, requested kind/ID binding, `observedAt` sorting/date filtering, pair collisions, one physical event captured count, cursor append stability/rollover/tamper/restart, and response/UTF-8 caps in Node and browser clients.
+- Pure helper parity with every existing snapshot ID; invalid inputs rejected without I/O.
+- Public portable recovery result has the exact old keys before and after internal proof support; no proof leaks through Authority, HTTP, Node, browser, JSON spread, or status.
+- Real export/import/backup/restore successes and cleanup-pending-to-complete transitions; failed/pre-intent/unknown paths emit none.
+- Startup recovered pending import emits one event using validated intent proof; clean startup and historical completed journal emit none. Event read/append failure leaves recovery success unchanged.
+- Identical retry/restart with a different observation clock preserves the first `at` and appends nothing; changed immutable payload under the same ID appends nothing and leaks no detail.
+- Existing audit no-follow/private-owner/8 MiB/10,000-row/partial-tail guarantees and all B0d/v1 regressions remain green.
+
+This contract accepts only bounded observed-event infrastructure. It does not claim historical completeness, cross-process exact-once, lossless audit writes, Recovery UI, Activity UI, or whole Phase B completion.
+
+## Reviewed integration clarifications
+
+The full physical event source uses its existing semantic contract: legacy rows go through the accepted allowlist-project-and-validate `projectEvent`, which omits private/unknown raw metadata; new `owner_operational_transition` rows use exact-key private validation. Unknown legacy event names and malformed allowlisted fields fail closed. Cursor digest binds the complete raw legacy physical prefix, including ignored metadata, and all validated exact transition rows. Full validation still precedes every filter, captured slice and detail selection. Root full regression initially exposed four legacy failures from an overstrict raw-event validator; native Sol confirmed this compatibility correction.
+
+Writer queue preserves synchronous startup recovery. A caught private queue reads, semantically validates the full current physical source, deduplicates/conflict-checks, then appends. Async durable actions await their own caught observation; Activity reads await already scheduled observations without scheduling new ones. Synchronous startup recovery enqueues only immutable proof and immediately returns the unchanged public result. A crash before a queued observation persists remains an explicit best-effort gap. No sync audit API or server startup await is introduced.
+
+## Next product slice
+
+B1 Activity UI: fresh Terra implements only apps/web/index.html, main.ts and styles.css after B0e acceptance. Independent native Sol reviewed Luna’s source map and UI state plan. A separate built-browser gate proves filters, list/detail, pagination, lock/lifecycle purge, hostile metadata, exact route counters and five viewports by five actual appearance modes. C Handoff readiness mapping completed on fresh Luna, with a separate Sol architecture opinion and source-verified root corrections; D Recovery, E remaining Review, F benchmark and G final hardening remain pending.

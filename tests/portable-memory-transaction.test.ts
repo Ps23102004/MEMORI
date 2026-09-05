@@ -22,7 +22,13 @@ import {
   SAFETY,
   type MemBundle,
 } from "@memori/portable-memory";
-import { tombstoneLog, type Tombstone } from "@memori/audit";
+import {
+  eventLog,
+  ownerOperationalTransitionId,
+  tombstoneLog,
+  validateBackupAuditEvent,
+  type Tombstone,
+} from "@memori/audit";
 import {
   MAX_MEMORY_RECORD_BYTES,
   contentHashOf,
@@ -32,6 +38,7 @@ import {
 } from "@memori/schema";
 import { vaultPaths } from "@memori/vault";
 import { isoNow, makeMemory, makePolicy } from "./helpers.ts";
+import { portableExportActivityId } from "../apps/daemon/src/portable-transaction.ts";
 
 const VAULT_ID = "vault_portable_transaction";
 const OWNER = { role: "owner" } as const;
@@ -242,6 +249,10 @@ describe(
         await tombstoneLog(f.vault).append(memoryDelete);
         await tombstoneLog(f.vault).append(handoffDelete);
         const before = tree(f.vault);
+        const eventsPath = eventLog(f.vault).path;
+        const eventsBefore = fs.existsSync(eventsPath)
+          ? fs.readFileSync(eventsPath)
+          : undefined;
 
         const plan = await f.authority.previewPortableExport(OWNER, {
           directory: f.transfer,
@@ -273,6 +284,46 @@ describe(
         const reread = readMemFile(f.transfer, "review Ω.mem");
         assert.eq(reread, plan.review.bundle);
         assert.eq(result.outputHash, plan.outputHash);
+        const eventsAfter = fs.readFileSync(eventsPath);
+        const priorLength = eventsBefore?.length ?? 0;
+        assert.eq(
+          eventsAfter.subarray(0, priorLength),
+          eventsBefore ?? Buffer.alloc(0),
+        );
+        const appendedLines = eventsAfter
+          .subarray(priorLength)
+          .toString("utf8")
+          .split("\n")
+          .filter((line) => line.length > 0);
+        assert.eq(appendedLines.length, 1);
+        const transition = validateBackupAuditEvent(
+          JSON.parse(appendedLines[0]!) as unknown,
+        );
+        assert.eq(transition.event, "owner_operational_transition");
+        if (transition.event === "owner_operational_transition") {
+          const operationId = portableExportActivityId({
+            filename: "review Ω.mem",
+            locationHash: plan.locationHash,
+            outputHash: result.outputHash,
+            planHash: plan.planHash,
+          });
+          if (transition.operationKind !== "portable_export")
+            throw new Error("expected portable export transition");
+          assert.eq(transition.operationId, operationId);
+          assert.eq(
+            transition.transitionId,
+            ownerOperationalTransitionId({
+              operationKind: "portable_export",
+              operationId,
+              state: "published",
+            }),
+          );
+          assert.eq(transition.state, "published");
+          assert.eq(transition.planHash, plan.planHash);
+          assert.eq(transition.outputHash, result.outputHash);
+        }
+        if (eventsBefore === undefined) fs.unlinkSync(eventsPath);
+        else fs.writeFileSync(eventsPath, eventsBefore);
         assert.eq(tree(f.vault), before);
         await assert.rejects(async () => {
           await f.authority.commitPortableExport(OWNER, {

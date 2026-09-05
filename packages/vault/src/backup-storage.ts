@@ -1606,12 +1606,38 @@ function filenameHashOf(filename: string): string {
   return createHash("sha256").update(filename, "utf8").digest("hex");
 }
 
-function backupActivityId(filenameHash: string, fileHash: string): string {
+export function backupArtifactActivityId(input: {
+  filename: string;
+  fileHash: string;
+}): string {
+  if (
+    input === null ||
+    typeof input !== "object" ||
+    Array.isArray(input) ||
+    Object.getPrototypeOf(input) !== Object.prototype ||
+    Reflect.ownKeys(input).length !== 2
+  )
+    fail("invalid_input", "backup artifact identity input is invalid");
+  const filenameProperty = Object.getOwnPropertyDescriptor(input, "filename");
+  const fileHashProperty = Object.getOwnPropertyDescriptor(input, "fileHash");
+  if (
+    filenameProperty === undefined ||
+    !filenameProperty.enumerable ||
+    !("value" in filenameProperty) ||
+    fileHashProperty === undefined ||
+    !fileHashProperty.enumerable ||
+    !("value" in fileHashProperty) ||
+    typeof fileHashProperty.value !== "string" ||
+    !/^[0-9a-f]{64}$/.test(fileHashProperty.value)
+  )
+    fail("invalid_input", "backup artifact identity input is invalid");
+  const filename = validateBackupFilename(filenameProperty.value);
+  const fileHash = fileHashProperty.value;
   return createHash("sha256")
     .update(
       canonicalIdentityJson({
         domain: LOCAL_BACKUP_ACTIVITY_ID_DOMAIN,
-        filenameHash,
+        filenameHash: filenameHashOf(filename),
         fileHash,
       }),
       "utf8",
@@ -1708,7 +1734,10 @@ export function readLocalBackupSnapshot(
         const filenameHash = filenameHashOf(plan.filename);
         const artifact: LocalBackupSnapshotArtifactV1 = {
           kind: "backup_artifact",
-          id: backupActivityId(filenameHash, publication.fileHash),
+          id: backupArtifactActivityId({
+            filename: plan.filename,
+            fileHash: publication.fileHash,
+          }),
           filenameHash,
           fileHash: publication.fileHash,
           vaultId: publication.vaultId,

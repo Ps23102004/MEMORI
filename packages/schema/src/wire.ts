@@ -22,7 +22,8 @@ export type OwnerOperationalActivityKind =
   | "backup_artifact"
   | "isolated_restore"
   | "owner_memory_mutation"
-  | "owner_assistant_mutation";
+  | "owner_assistant_mutation"
+  | "operational_event";
 export type OwnerActivityV2Kind =
   OwnerActivityKind | OwnerOperationalActivityKind;
 
@@ -269,7 +270,55 @@ export type OwnerOperationalActivity =
   | OwnerBackupArtifactActivity
   | OwnerIsolatedRestoreActivity
   | OwnerMemoryMutationActivity
-  | OwnerAssistantMutationActivity;
+  | OwnerAssistantMutationActivity
+  | OwnerOperationalEventActivity;
+
+/** Content-free projection of a durable private operational transition. */
+export type OwnerOperationalEventActivity =
+  | {
+      kind: "operational_event";
+      id: string;
+      observedAt: string;
+      operationKind: "portable_export";
+      operationId: string;
+      state: "published";
+      planHash: string;
+      outputHash: string;
+    }
+  | {
+      kind: "operational_event";
+      id: string;
+      observedAt: string;
+      operationKind: "portable_import";
+      operationId: string;
+      state: "committed" | "cleanup_pending";
+      transactionId: string;
+      planHash: string;
+    }
+  | {
+      kind: "operational_event";
+      id: string;
+      observedAt: string;
+      operationKind: "backup_artifact";
+      operationId: string;
+      state: "published";
+      artifactId: string;
+      fileHash: string;
+      sourceRevision: number;
+      byteLength: number;
+    }
+  | {
+      kind: "operational_event";
+      id: string;
+      observedAt: string;
+      operationKind: "isolated_restore";
+      operationId: string;
+      state: "complete" | "cleanup_pending";
+      planHash: string;
+      restorePlanHash: string;
+      fileHash: string;
+      sourceRevision: number;
+    };
 
 /** Exact, frozen all-source coverage facts for an Activity v2 response. */
 export interface OwnerActivityCoverageV2 {

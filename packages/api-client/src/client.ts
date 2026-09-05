@@ -53,6 +53,7 @@ import {
   type OwnerMemoryMutationOperation,
   type OwnerMemoryMutationStatusValue,
   type OwnerActivityFilters,
+  type OwnerActivityV2Kind,
   type OwnerActivityV1Filters,
   type OwnerOperationalActivityFilters,
   type OwnerActivityDetailKind,
@@ -244,6 +245,25 @@ function validatePositiveInteger(
       `${field} must be a positive integer`,
     );
   return value;
+}
+
+/** The daemon must not silently broaden, narrow, or rewrite an Activity query. */
+function sameActivityFilters(
+  requested: OwnerActivityFilters,
+  normalized: OwnerActivityFilters,
+): boolean {
+  const requestedEntries = Object.entries(requested).filter(
+    ([, value]) => value !== undefined,
+  );
+  const normalizedEntries = Object.entries(normalized);
+  return (
+    requestedEntries.length === normalizedEntries.length &&
+    requestedEntries.every(
+      ([key, value]) =>
+        Object.hasOwn(normalized, key) &&
+        normalized[key as keyof OwnerActivityFilters] === value,
+    )
+  );
 }
 
 function validateTokenText(token: string): string {
@@ -2220,6 +2240,10 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
     filters: OwnerActivityFilters,
     options?: RequestOptions,
   ): Promise<OwnerActivityListResult | OwnerOperationalActivityListResult>;
+  ownerActivityList(
+    filters: OwnerActivityFilters | undefined,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityListResult | OwnerOperationalActivityListResult>;
   async ownerActivityList(
     filters: OwnerActivityFilters = {},
     options?: RequestOptions,
@@ -2252,6 +2276,8 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
       )
         validateOwnerOperationalActivityListResult(result);
       else validateOwnerActivityListResult(result);
+      if (!sameActivityFilters(filters, result.normalizedFilters))
+        throw new Error("invalid activity filters");
     } catch {
       throw new MemoriClientError(
         "invalid_response",
@@ -2273,6 +2299,11 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
     options?: RequestOptions,
   ): Promise<OwnerOperationalActivityDetailResult>;
   ownerActivityDetail(
+    kind: OwnerActivityV2Kind,
+    id: string,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityDetailResult | OwnerOperationalActivityDetailResult>;
+  ownerActivityDetail(
     kind: OwnerActivityDetailKind | OwnerOperationalActivityDetailKind,
     id: string,
     options?: RequestOptions,
@@ -2287,6 +2318,7 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
         "isolated_restore",
         "owner_memory_mutation",
         "owner_assistant_mutation",
+        "operational_event",
       ].includes(kind) ||
       !/^[A-Za-z0-9_-]{1,128}$/.test(id)
     )

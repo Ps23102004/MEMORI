@@ -11,6 +11,7 @@ import type {
   OwnerActivityDetailKind,
   OwnerActivityDetailResult,
   OwnerActivityFilters,
+  OwnerActivityV2Kind,
   OwnerActivityListResult,
   OwnerActivityV1Filters,
   OwnerOperationalActivityDetailKind,
@@ -594,6 +595,14 @@ export interface BrowserOwnerSession {
       BrowserOwnerActivityList | BrowserOwnerOperationalActivityList
     >
   >;
+  activityList(
+    filters: BrowserOwnerActivityFilters | undefined,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<
+    BrowserOwnerResult<
+      BrowserOwnerActivityList | BrowserOwnerOperationalActivityList
+    >
+  >;
   activityDetail(
     kind: OwnerActivityDetailKind,
     id: string,
@@ -604,6 +613,15 @@ export interface BrowserOwnerSession {
     id: string,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerOperationalActivityDetail>>;
+  activityDetail(
+    kind: OwnerActivityV2Kind,
+    id: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<
+    BrowserOwnerResult<
+      BrowserOwnerActivityDetail | BrowserOwnerOperationalActivityDetail
+    >
+  >;
   /** Read-like POST used to prove the protected CSRF transport. */
   verify(
     options?: BrowserOwnerRequestOptions,
@@ -1126,6 +1144,7 @@ function validActivityFilters(value: BrowserOwnerActivityFilters): boolean {
       "isolated_restore",
       "owner_memory_mutation",
       "owner_assistant_mutation",
+      "operational_event",
     ].includes(value.kind)
   )
     return false;
@@ -1141,6 +1160,7 @@ function validActivityFilters(value: BrowserOwnerActivityFilters): boolean {
     "isolated_restore",
     "owner_memory_mutation",
     "owner_assistant_mutation",
+    "operational_event",
   ].includes(value.kind as string);
   if (
     value.mutationOperation !== undefined &&
@@ -1323,11 +1343,28 @@ function selectsV2(value: BrowserOwnerActivityFilters): boolean {
       "isolated_restore",
       "owner_memory_mutation",
       "owner_assistant_mutation",
+      "operational_event",
     ].includes(value.kind as string)
   );
 }
 function hash(value: unknown): boolean {
   return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+function sameActivityFilters(
+  requested: BrowserOwnerActivityFilters,
+  normalized: BrowserOwnerActivityFilters,
+): boolean {
+  const requestedEntries = Object.entries(requested).filter(
+    ([, value]) => value !== undefined,
+  );
+  return (
+    requestedEntries.length === Object.keys(normalized).length &&
+    requestedEntries.every(
+      ([key, value]) =>
+        Object.hasOwn(normalized, key) &&
+        normalized[key as keyof BrowserOwnerActivityFilters] === value,
+    )
+  );
 }
 function canonicalDate(value: unknown): boolean {
   return canonicalIso(value) !== undefined;
@@ -1336,6 +1373,8 @@ function validOperationalActivity(
   value: unknown,
 ): value is Record<string, unknown> {
   if (!isRecord(value)) return false;
+  if (value.kind === "operational_event")
+    return validOperationalEventActivity(value);
   if (value.kind === "portable_export")
     return (
       !!exactRecord(
@@ -1410,6 +1449,7 @@ function validOperationalActivity(
       hash(value.fileHash) &&
       safeId(value.vaultId) &&
       nonnegativeInteger(value.sourceRevision) !== undefined &&
+      (value.sourceRevision as number) <= 2_147_483_647 &&
       positiveSafeInteger(value.byteLength as number) &&
       (value.byteLength as number) <= 67_108_864
     );
@@ -1436,6 +1476,7 @@ function validOperationalActivity(
       hash(value.restorePlanHash) &&
       hash(value.fileHash) &&
       nonnegativeInteger(value.sourceRevision) !== undefined &&
+      (value.sourceRevision as number) <= 2_147_483_647 &&
       [value.recordCount, value.policyCount, value.tombstoneCount].every(
         (entry) => nonnegativeInteger(entry) !== undefined,
       ) &&
@@ -1455,6 +1496,82 @@ function validOperationalActivity(
   if (value.kind === "owner_assistant_mutation")
     return validAssistantMutationActivity(value);
   return false;
+}
+function validOperationalEventActivity(
+  value: Record<string, unknown>,
+): boolean {
+  const common = [
+    "kind",
+    "id",
+    "observedAt",
+    "operationKind",
+    "operationId",
+    "state",
+  ];
+  const operationKind = value.operationKind;
+  const shape =
+    operationKind === "portable_export"
+      ? [...common, "planHash", "outputHash"]
+      : operationKind === "portable_import"
+        ? [...common, "transactionId", "planHash"]
+        : operationKind === "backup_artifact"
+          ? [
+              ...common,
+              "artifactId",
+              "fileHash",
+              "sourceRevision",
+              "byteLength",
+            ]
+          : operationKind === "isolated_restore"
+            ? [
+                ...common,
+                "planHash",
+                "restorePlanHash",
+                "fileHash",
+                "sourceRevision",
+              ]
+            : undefined;
+  if (
+    shape === undefined ||
+    !exactRecord(value, shape, []) ||
+    !hash(value.id) ||
+    !hash(value.operationId) ||
+    !canonicalDate(value.observedAt)
+  )
+    return false;
+  if (operationKind === "portable_export")
+    return (
+      value.state === "published" &&
+      hash(value.planHash) &&
+      hash(value.outputHash)
+    );
+  if (operationKind === "portable_import")
+    return (
+      (value.state === "committed" || value.state === "cleanup_pending") &&
+      typeof value.transactionId === "string" &&
+      /^ptx_[0-9a-f]{32}$/.test(value.transactionId) &&
+      hash(value.planHash)
+    );
+  if (operationKind === "backup_artifact")
+    return (
+      value.state === "published" &&
+      value.operationId === value.artifactId &&
+      hash(value.artifactId) &&
+      hash(value.fileHash) &&
+      nonnegativeInteger(value.sourceRevision) !== undefined &&
+      (value.sourceRevision as number) <= 2_147_483_647 &&
+      positiveSafeInteger(value.byteLength as number) &&
+      (value.byteLength as number) <= 67_108_864
+    );
+  return (
+    (value.state === "complete" || value.state === "cleanup_pending") &&
+    value.operationId === value.planHash &&
+    hash(value.planHash) &&
+    hash(value.restorePlanHash) &&
+    hash(value.fileHash) &&
+    nonnegativeInteger(value.sourceRevision) !== undefined &&
+    (value.sourceRevision as number) <= 2_147_483_647
+  );
 }
 function validMemoryMutationActivity(value: Record<string, unknown>): boolean {
   const common = [
@@ -1640,7 +1757,7 @@ function activityRowsWithinCoverage(
   if (receipts === undefined || auditEvents === undefined) return false;
   const limits = new Map<string, number>([
     ["receipt", receipts],
-    ["audit_event", auditEvents],
+    ["audit_physical", auditEvents],
     ["portable_export", 32],
     ["import_pending", 1],
     ["import_completed", 32],
@@ -1660,11 +1777,13 @@ function activityRowsWithinCoverage(
   for (const row of activities) {
     if (!isRecord(row) || typeof row.kind !== "string") return false;
     const source =
-      row.kind === "portable_import"
-        ? row.state === "pending"
-          ? "import_pending"
-          : "import_completed"
-        : row.kind;
+      row.kind === "audit_event" || row.kind === "operational_event"
+        ? "audit_physical"
+        : row.kind === "portable_import"
+          ? row.state === "pending"
+            ? "import_pending"
+            : "import_completed"
+          : row.kind;
     counts.set(source, (counts.get(source) ?? 0) + 1);
   }
   return [...counts.entries()].every(
@@ -5388,6 +5507,11 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       options,
       false,
     );
+    if (
+      result.ok &&
+      !sameActivityFilters(filters, result.value.normalizedFilters)
+    )
+      return failure("malformed_response");
     if (result.ok) this.#touch();
     return result;
   }
@@ -5402,8 +5526,17 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     id: string,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerOperationalActivityDetail>>;
+  activityDetail(
+    kind: OwnerActivityV2Kind,
+    id: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<
+    BrowserOwnerResult<
+      BrowserOwnerActivityDetail | BrowserOwnerOperationalActivityDetail
+    >
+  >;
   async activityDetail(
-    kind: OwnerActivityDetailKind | OwnerOperationalActivityDetailKind,
+    kind: OwnerActivityV2Kind,
     id: string,
     options: BrowserOwnerRequestOptions = {},
   ): Promise<
@@ -5421,6 +5554,7 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
         "isolated_restore",
         "owner_memory_mutation",
         "owner_assistant_mutation",
+        "operational_event",
       ].includes(kind) ||
       !/^[A-Za-z0-9_-]{1,128}$/.test(id)
     )
@@ -6222,6 +6356,7 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | `/v1/owner/activity/isolated_restore/${string}`
       | `/v1/owner/activity/owner_memory_mutation/${string}`
       | `/v1/owner/activity/owner_assistant_mutation/${string}`
+      | `/v1/owner/activity/operational_event/${string}`
       | `/v1/owner/proposals/${string}`
       | `/v1/owner/proposals/${string}/decision`
       | "/v1/owner/memories"

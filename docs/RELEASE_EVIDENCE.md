@@ -1,6 +1,6 @@
 # MEMORI release evidence
 
-Latest accepted gate: B0d operational Activity API, root638/638 plus26a11y/allbrowsergates, independentSol41/41, tenidenticalartifacts across2builds. See the B0d acceptance section and release-evidence/operational-activity/. P0/MVP remain incomplete. Baseline entries below are historical.
+Latest accepted gate: B0e observed operational events. Root verify 671/671, accessibility 26/26, independent Sol 33/33, all existing browser gates, and ten identical artifacts across two builds. Evidence: release-evidence/operational-events/. P0/MVP remain incomplete; older entries below are historical.
 
 Baseline recorded 2026-09-05T01:40:11.708211+00:00.
 
@@ -129,3 +129,17 @@ GLM5.2 assistant outcome-before-event work is separate and currently unverified.
 - Ten exact artifacts match across two successful builds. Machine manifests/context/verification/screenshot hashes are under release-evidence/operational-activity/. Raw root logs are projectless work/operational-activity-verify.log and operational-activity-build-2.log. Only docs/format changed after the successful source verification.
 - Six operational rows are exact owning projections; source coverage, strict row/status/date/hash/identity matrices, sourcecount/absence coherence and v1/v2 typing are tested in Node/browser. Source-window rollover and current projected inventory/status/configuredbinding changes invalidate; byte-identical same-name inode replacement across calls is not distinguishable and is not claimed. Whole read failures are fixed and nonpartial. No read-side events/cleanup/storage mutation.
 - Benchmark protected bytes unchanged, quarantine untouched, localcheckpointonly/no push. B0eobservedevents/B1UI andremainingphases are pending; P0/MVP NOT COMPLETE.
+
+## B0e accepted observed-event gate
+
+Mission baseline `c691cf724d6be6c24cb54347baa22d90613dcdfe`, branch `main`. This checkpoint accepts observed operational events on top of accepted B0d `00efbe9`. A0, A1 Context UI, F0 benchmark fixtures, legacy Activity, owning operational snapshots and strict mutation replay remain accepted.
+
+Root `pnpm verify` passed **671/671 unique tests**, **26/26 accessibility tests**, typecheck, maintained-source pattern lint, formatting, production smoke and all existing browser gates. Independent Sol consolidated security passed **33/33**. Review and Policy each covered five viewports; Context covered five viewports by five actual appearance modes. All reported zero Axe violations and zero unexpected routes; Context created eight intended assistant receipts and cleaned up. Ten artifact paths, sizes and SHA-256 hashes match across two builds. Evidence: `docs/release-evidence/operational-events/`. Thirteen existing synthetic regression screenshots were regenerated and hashed; root inspected the desktop Context output.
+
+B0e uses the existing event log. New exact private transitions project only as Activity v2 `operational_event`, with `observedAt`. Default v1 omits valid new transitions and preserves legacy private-metadata projection. Full source validation precedes filtering and cursor slicing; all physical rows remain digest-bound. Identical transition observations preserve the first public row/time; conflicts fail reads closed. Owning ID helpers retain existing IDs, with shared private import identity recomputation and strict Node/browser bounds.
+
+Export, import, backup, restore and proven pending recovery observe only durable success. The caught read-before-append queue preserves operation results when audit I/O fails. Synchronous startup recovery freezes its proof and preserves the exact public result; reads await previously scheduled observations but create none. No historical backfill, lossless audit persistence, cross-process exactly-once, full-history or cross-page inode identity is claimed. A crash before queued startup observation can lose that observation.
+
+Substantial implementation came from actual fresh Terra and Sol CLI workers, with independent native/fresh Sol tests. Astra made small integration corrections, reviewed diffs and ran final gates. Luna completed runtime/continuity and Activity/Handoff mapping. Four selected `agy --model gemini-3.8-flash-high` static reviews have completed; no independent backend identity echo or runtime PASS is attributed to them. Earlier actual GLM and prime-agent Qwen work remains credited. Latest GLM5.3 review hit provider quota, with explicit Sol fallback. Latest root RAM pressure was normal; Qwen remains unloaded and no user service/cache was changed.
+
+**P0/MVP NOT COMPLETE.** Next: B1 Activity UI, C Handoff authoring/history/approval, D Recovery UI, E remaining Review history/refresh, F benchmark harness/artifact policy, G final hardening. The protected benchmark SHA remains `487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37` and stays unstaged until its dedicated slice. Quarantine is untouched. Local checkpoint only; no push. Separate private vault target is still unknown, so repo/output notes do not claim vault synchronization.

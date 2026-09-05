@@ -2,6 +2,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { TextDecoder } from "node:util";
 import {
+  canonicalHash,
+  portableImportOperationIdentity,
   validateAccessReceipt,
   type AccessReceiptV1,
   type MemoryRecordV1,
@@ -143,6 +145,60 @@ export type BackupAuditEventV1 =
         | "rotate_credential";
       assistantId: string;
       at: string;
+    }
+  | OwnerOperationalTransitionV1;
+
+export type OwnerOperationalTransitionKind =
+  | "portable_export"
+  | "portable_import"
+  | "backup_artifact"
+  | "isolated_restore";
+
+/** Closed durable transition evidence. It intentionally contains no locations or content. */
+export type OwnerOperationalTransitionV1 =
+  | {
+      event: "owner_operational_transition";
+      transitionId: string;
+      operationKind: "portable_export";
+      operationId: string;
+      state: "published";
+      at: string;
+      planHash: string;
+      outputHash: string;
+    }
+  | {
+      event: "owner_operational_transition";
+      transitionId: string;
+      operationKind: "portable_import";
+      operationId: string;
+      state: "committed" | "cleanup_pending";
+      at: string;
+      transactionId: string;
+      planHash: string;
+    }
+  | {
+      event: "owner_operational_transition";
+      transitionId: string;
+      operationKind: "backup_artifact";
+      operationId: string;
+      state: "published";
+      at: string;
+      artifactId: string;
+      fileHash: string;
+      sourceRevision: number;
+      byteLength: number;
+    }
+  | {
+      event: "owner_operational_transition";
+      transitionId: string;
+      operationKind: "isolated_restore";
+      operationId: string;
+      state: "complete" | "cleanup_pending";
+      at: string;
+      planHash: string;
+      restorePlanHash: string;
+      fileHash: string;
+      sourceRevision: number;
     };
 
 interface LogConfig<T> {
@@ -417,6 +473,188 @@ function eventContentHash(value: unknown): string {
   return value;
 }
 
+function operationalHash(value: unknown): string {
+  if (typeof value !== "string" || !LOWER_HEX_64.test(value))
+    fail("event contains an invalid operational hash");
+  return value;
+}
+
+function operationalState(
+  operationKind: unknown,
+  state: unknown,
+): OwnerOperationalTransitionV1["state"] {
+  if (
+    (operationKind === "portable_export" ||
+      operationKind === "backup_artifact") &&
+    state === "published"
+  )
+    return state;
+  if (
+    operationKind === "portable_import" &&
+    (state === "committed" || state === "cleanup_pending")
+  )
+    return state;
+  if (
+    operationKind === "isolated_restore" &&
+    (state === "complete" || state === "cleanup_pending")
+  )
+    return state;
+  fail("event contains an invalid operational state");
+}
+
+/** Stable identity for a single observed durable operation state. */
+export function ownerOperationalTransitionId(input: {
+  operationKind: OwnerOperationalTransitionKind;
+  operationId: string;
+  state: OwnerOperationalTransitionV1["state"];
+}): string {
+  const operationKind = input.operationKind;
+  if (
+    operationKind !== "portable_export" &&
+    operationKind !== "portable_import" &&
+    operationKind !== "backup_artifact" &&
+    operationKind !== "isolated_restore"
+  )
+    fail("event contains an invalid operational kind");
+  const operationId = operationalHash(input.operationId);
+  const state = operationalState(operationKind, input.state);
+  return canonicalHash({
+    domain: "memori/operational-transition/1",
+    operationKind,
+    operationId,
+    state,
+  });
+}
+
+function operationalTransition(
+  row: Record<string, unknown>,
+): OwnerOperationalTransitionV1 {
+  const operationKind = row.operationKind;
+  if (
+    operationKind !== "portable_export" &&
+    operationKind !== "portable_import" &&
+    operationKind !== "backup_artifact" &&
+    operationKind !== "isolated_restore"
+  )
+    fail("event contains an invalid operational kind");
+  const state = operationalState(operationKind, row.state);
+  const operationId = operationalHash(row.operationId);
+  const transitionId = operationalHash(row.transitionId);
+  if (
+    transitionId !==
+    ownerOperationalTransitionId({ operationKind, operationId, state })
+  )
+    fail("event contains an invalid operational transition id");
+  const common = {
+    event: "owner_operational_transition" as const,
+    transitionId,
+    operationKind,
+    operationId,
+    state,
+    at: canonicalIso(row.at),
+  };
+  if (operationKind === "portable_export") {
+    exactEventKeys(row, [
+      "event",
+      "transitionId",
+      "operationKind",
+      "operationId",
+      "state",
+      "at",
+      "planHash",
+      "outputHash",
+    ]);
+    return {
+      ...common,
+      operationKind,
+      state: "published",
+      planHash: operationalHash(row.planHash),
+      outputHash: operationalHash(row.outputHash),
+    };
+  }
+  if (operationKind === "portable_import") {
+    exactEventKeys(row, [
+      "event",
+      "transitionId",
+      "operationKind",
+      "operationId",
+      "state",
+      "at",
+      "transactionId",
+      "planHash",
+    ]);
+    if (
+      typeof row.transactionId !== "string" ||
+      !/^ptx_[0-9a-f]{32}$/.test(row.transactionId)
+    )
+      fail("event contains an invalid transaction identifier");
+    if (operationId !== portableImportOperationIdentity(row.transactionId))
+      fail("event contains an incoherent import identity");
+    return {
+      ...common,
+      operationKind,
+      state: state as "committed" | "cleanup_pending",
+      transactionId: row.transactionId,
+      planHash: operationalHash(row.planHash),
+    };
+  }
+  if (operationKind === "backup_artifact") {
+    exactEventKeys(row, [
+      "event",
+      "transitionId",
+      "operationKind",
+      "operationId",
+      "state",
+      "at",
+      "artifactId",
+      "fileHash",
+      "sourceRevision",
+      "byteLength",
+    ]);
+    const artifactId = operationalHash(row.artifactId);
+    if (operationId !== artifactId)
+      fail("event contains an incoherent artifact identity");
+    return {
+      ...common,
+      operationKind,
+      state: "published",
+      artifactId,
+      fileHash: operationalHash(row.fileHash),
+      sourceRevision: eventCount(row.sourceRevision),
+      byteLength: (() => {
+        const byteLength = eventCount(row.byteLength);
+        if (byteLength === 0 || byteLength > 67_108_864)
+          fail("event contains an invalid byte length");
+        return byteLength;
+      })(),
+    };
+  }
+  exactEventKeys(row, [
+    "event",
+    "transitionId",
+    "operationKind",
+    "operationId",
+    "state",
+    "at",
+    "planHash",
+    "restorePlanHash",
+    "fileHash",
+    "sourceRevision",
+  ]);
+  const planHash = operationalHash(row.planHash);
+  if (operationId !== planHash)
+    fail("event contains an incoherent restore identity");
+  return {
+    ...common,
+    operationKind: "isolated_restore",
+    state: state as "complete" | "cleanup_pending",
+    planHash,
+    restorePlanHash: operationalHash(row.restorePlanHash),
+    fileHash: operationalHash(row.fileHash),
+    sourceRevision: eventCount(row.sourceRevision),
+  };
+}
+
 function eventPositiveVersion(value: unknown): number {
   const version = eventCount(value);
   if (version === 0) fail("event contains an invalid version");
@@ -441,6 +679,8 @@ function eventDuplicateIds(value: unknown): string[] {
 export function validateBackupAuditEvent(value: unknown): BackupAuditEventV1 {
   const row = plainObject(value);
   const event = row.event;
+  if (event === "owner_operational_transition")
+    return operationalTransition(row);
   if (event === "quarantine") {
     exactEventKeys(row, ["event", "reason", "at", "kind"]);
     if (row.reason !== "invalid_record" || row.kind !== "memory_record")

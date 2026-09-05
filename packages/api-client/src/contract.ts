@@ -46,6 +46,7 @@ import type {
   OwnerAssistantContextPreviewRequest,
   OwnerAssistantContextPreviewResult,
   OwnerActivityFilters,
+  OwnerActivityV2Kind,
   OwnerActivityV1Filters,
   OwnerOperationalActivityFilters,
   OwnerActivityDetailKind,
@@ -137,6 +138,7 @@ export type {
   OwnerAssistantContextPreviewRequest,
   OwnerAssistantContextPreviewResult,
   OwnerActivityFilters,
+  OwnerActivityV2Kind,
   OwnerActivityV1Filters,
   OwnerOperationalActivityFilters,
   OwnerActivityDetailKind,
@@ -229,6 +231,10 @@ export interface DaemonClient {
     filters: OwnerActivityFilters,
     options?: RequestOptions,
   ): Promise<OwnerActivityListResult | OwnerOperationalActivityListResult>;
+  ownerActivityList?(
+    filters: OwnerActivityFilters | undefined,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityListResult | OwnerOperationalActivityListResult>;
   ownerActivityDetail?(
     kind: OwnerActivityDetailKind,
     id: string,
@@ -239,6 +245,11 @@ export interface DaemonClient {
     id: string,
     options?: RequestOptions,
   ): Promise<OwnerOperationalActivityDetailResult>;
+  ownerActivityDetail?(
+    kind: OwnerActivityV2Kind,
+    id: string,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityDetailResult | OwnerOperationalActivityDetailResult>;
   ownerAssistantProfiles(
     options?: RequestOptions,
   ): Promise<OwnerAssistantProfileListResult>;

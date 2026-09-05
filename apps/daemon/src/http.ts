@@ -2025,7 +2025,7 @@ function ownerActivityDetailTarget(
   pathname: string,
 ): { kind: string; id: string } | undefined {
   const match =
-    /^\/v1\/owner\/activity\/(receipt|audit_event|portable_export|portable_import|backup_artifact|isolated_restore|owner_memory_mutation|owner_assistant_mutation)\/([A-Za-z0-9_-]{1,128})$/.exec(
+    /^\/v1\/owner\/activity\/(receipt|audit_event|operational_event|portable_export|portable_import|backup_artifact|isolated_restore|owner_memory_mutation|owner_assistant_mutation)\/([A-Za-z0-9_-]{1,128})$/.exec(
       pathname,
     );
   return match === null ? undefined : { kind: match[1]!, id: match[2]! };
@@ -2423,6 +2423,7 @@ async function handleRequest(
         "isolated_restore",
         "owner_memory_mutation",
         "owner_assistant_mutation",
+        "operational_event",
       ].includes(activityTarget.kind)
     )
       return send(

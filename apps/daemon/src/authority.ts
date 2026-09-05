@@ -57,6 +57,7 @@ import type {
   OwnerActivityDetailResult,
   OwnerOperationalActivityListResult,
   OwnerOperationalActivityDetailResult,
+  OwnerOperationalEventActivity,
 } from "@memori/schema";
 import {
   contentHashOf,
@@ -115,6 +116,7 @@ import {
   isInsideRoot,
   deleteMemory,
   createLocalBackup,
+  backupArtifactActivityId,
   inspectLocalBackup,
   bindRestoreDirectory,
   prepareIsolatedRestore,
@@ -138,10 +140,12 @@ import {
   receiptLog,
   eventLog,
   validateBackupAuditEvent,
+  ownerOperationalTransitionId,
   mutationLog,
   jsonlLog,
   isTombstoned,
   type Tombstone,
+  type OwnerOperationalTransitionV1,
 } from "@memori/audit";
 import { noneProvider } from "@memori/inference";
 import { COPY } from "@memori/brand";
@@ -201,7 +205,9 @@ import {
   portableExportOutcomeStatus,
   portableImportOutcomeStatus,
   recordPortableExportAttempt,
-  recoverPortableImportTransactions,
+  recoverPortableImportTransactionsWithObservation,
+  portableExportActivityId,
+  portableImportActivityId,
   validatePortableCommitInput,
   validatePortableExportInput,
   validatePortableFileInput,
@@ -1104,6 +1110,8 @@ export class Authority {
   private portableReadDrain: (() => void)[] = [];
   /** Invocation-local pagination capability; deliberately invalid across restart. */
   private readonly activityCursorKey = crypto.randomBytes(32);
+  /** Best-effort audit persistence is deliberately outside all portable barriers. */
+  private operationalObservationTail: Promise<void> = Promise.resolve();
 
   constructor(opts: AuthorityOptions) {
     this.root = path.resolve(opts.root);
@@ -1577,11 +1585,30 @@ export class Authority {
       );
     }
     try {
-      const result = recoverPortableImportTransactions(this.root, this.clock());
+      const observation = recoverPortableImportTransactionsWithObservation(
+        this.root,
+        this.clock(),
+      );
+      const result = observation.result;
       this.portableRecoveryPending = false;
       this.portableCleanupPending = result.cleanupPending;
       this.manifest = readVault(this.root) ?? this.manifest;
       this.releasePortableBarrier("recovery", true);
+      if (observation.transition !== undefined) {
+        const proof = Object.freeze({
+          ...observation.transition,
+          state: result.cleanupPending
+            ? ("cleanup_pending" as const)
+            : ("committed" as const),
+        });
+        void this.enqueueOperationalObservation(() =>
+          this.portableImportTransition(
+            proof.transactionId,
+            proof.planHash,
+            proof.state,
+          ),
+        );
+      }
       return result;
     } catch {
       this.portableRecoveryPending = true;
@@ -1594,6 +1621,99 @@ export class Authority {
     }
   }
 
+  private async awaitOperationalObservations(): Promise<void> {
+    await this.operationalObservationTail;
+  }
+
+  /**
+   * Serialize only best-effort audit I/O. Failures are intentionally swallowed:
+   * a durable transition must never be changed by its observation failing.
+   */
+  private enqueueOperationalObservation(
+    build: () => OwnerOperationalTransitionV1,
+  ): Promise<void> {
+    const observed = this.operationalObservationTail.then(async () => {
+      try {
+        const candidate = validateBackupAuditEvent(build());
+        if (candidate.event !== "owner_operational_transition") return;
+        const rows = await eventLog(this.root).readAll();
+        const physical = this.projectPhysicalEvents(rows);
+        const { at: _at, ...candidateImmutable } = candidate;
+        const immutable = canonicalStringify(candidateImmutable);
+        for (const row of physical.validated) {
+          if (row.event !== "owner_operational_transition") continue;
+          const existing = row as OwnerOperationalTransitionV1;
+          if (existing.transitionId !== candidate.transitionId) continue;
+          const { at: _existingAt, ...existingImmutable } = existing;
+          // Matching evidence retains its original observation time; conflicting
+          // evidence is deliberately not amplified with another physical row.
+          if (canonicalStringify(existingImmutable) === immutable) return;
+          return;
+        }
+        await eventLog(this.root).append(candidate);
+      } catch {
+        // Observation is best effort and never changes the durable result.
+      }
+    });
+    this.operationalObservationTail = observed;
+    return observed;
+  }
+
+  private operationalTransitionId(
+    operationKind: OwnerOperationalTransitionV1["operationKind"],
+    operationId: string,
+    state: OwnerOperationalTransitionV1["state"],
+  ): string {
+    return ownerOperationalTransitionId({ operationKind, operationId, state });
+  }
+
+  private portableImportTransition(
+    transactionId: string,
+    planHash: string,
+    state: "committed" | "cleanup_pending",
+  ): OwnerOperationalTransitionV1 {
+    const operationId = portableImportActivityId(transactionId);
+    return {
+      event: "owner_operational_transition",
+      transitionId: this.operationalTransitionId(
+        "portable_import",
+        operationId,
+        state,
+      ),
+      operationKind: "portable_import",
+      operationId,
+      state,
+      at: this.clock(),
+      transactionId,
+      planHash,
+    };
+  }
+
+  private isolatedRestoreTransition(
+    prepared: PreparedIsolatedRestoreV1,
+    state: "complete" | "cleanup_pending",
+  ): OwnerOperationalTransitionV1 {
+    const proof = {
+      planHash: prepared.planHash,
+      restorePlanHash: prepared.restorePlanHash,
+      fileHash: prepared.fileHash,
+      sourceRevision: prepared.sourceRevision,
+    };
+    return {
+      event: "owner_operational_transition",
+      transitionId: this.operationalTransitionId(
+        "isolated_restore",
+        proof.planHash,
+        state,
+      ),
+      operationKind: "isolated_restore",
+      operationId: proof.planHash,
+      state,
+      at: this.clock(),
+      ...proof,
+    };
+  }
+
   recoverPortableTransactionsForStartup(): PortableRecoveryResult {
     return this.performPortableRecovery();
   }
@@ -1604,9 +1724,11 @@ export class Authority {
     this.assertOwner(caller);
     this.acquirePortableBarrier("recovery");
     await this.waitForPortableReads();
-    return this.serializeMemoryMutation(async () =>
-      this.performPortableRecovery(),
-    );
+    return this.serializeMemoryMutation(async () => {
+      const result = this.performPortableRecovery();
+      await this.awaitOperationalObservations();
+      return result;
+    });
   }
 
   portableImportStatus(
@@ -4707,6 +4829,29 @@ export class Authority {
         recordPortableExportAttempt(this.root, current);
       const result = commitPortableExportFile(current);
       this.deletePortablePlan(prepared.authority.planHash);
+      const proof = Object.freeze({
+        filename: current.filename,
+        locationHash: current.plan.locationHash,
+        outputHash: result.outputHash,
+        planHash: current.plan.planHash,
+      });
+      await this.enqueueOperationalObservation(() => {
+        const operationId = portableExportActivityId(proof);
+        return {
+          event: "owner_operational_transition",
+          transitionId: this.operationalTransitionId(
+            "portable_export",
+            operationId,
+            "published",
+          ),
+          operationKind: "portable_export",
+          operationId,
+          state: "published",
+          at: this.clock(),
+          planHash: proof.planHash,
+          outputHash: proof.outputHash,
+        };
+      });
       return result;
     });
   }
@@ -4775,6 +4920,18 @@ export class Authority {
         this.portableRecoveryPending = false;
         this.portableCleanupPending = result.cleanupPending;
         this.releasePortableBarrier("import", true);
+        const proof = Object.freeze({
+          transactionId: result.transactionId,
+          planHash: current.plan.planHash,
+          state: result.cleanupPending ? "cleanup_pending" : "committed",
+        });
+        await this.enqueueOperationalObservation(() =>
+          this.portableImportTransition(
+            proof.transactionId,
+            proof.planHash,
+            proof.state,
+          ),
+        );
         return result;
       } catch (error) {
         if (
@@ -4898,7 +5055,7 @@ export class Authority {
     expectedDirectory: RestoreParentCapability,
   ): Promise<IsolatedRestoreOutcomeResult> {
     this.assertOwner(caller);
-    return this.withAuthorityBarrier("restore", () => {
+    return this.withAuthorityBarrier("restore", async () => {
       let prepared: PreparedIsolatedRestoreV1 | undefined;
       try {
         if (
@@ -4933,6 +5090,10 @@ export class Authority {
           expectedBackupDirectory: prepared.sourceDirectory,
           expectedDestinationParent: restoreIdentity(expectedDirectory),
         });
+        const proof = Object.freeze({ ...prepared });
+        await this.enqueueOperationalObservation(() =>
+          this.isolatedRestoreTransition(proof, "complete"),
+        );
         return publicRestoreOutcome(prepared, "complete");
       } catch (error) {
         if (error instanceof AuthorityError) throw error;
@@ -4942,7 +5103,19 @@ export class Authority {
             prepared,
             expectedDestinationParent: restoreIdentity(expectedDirectory),
           });
-          if (status.status !== "unknown")
+          if (
+            status.status === "complete" ||
+            status.status === "cleanup_pending"
+          ) {
+            const observationState = status.status as
+              "complete" | "cleanup_pending";
+            const proof = Object.freeze({ ...prepared });
+            await this.enqueueOperationalObservation(() =>
+              this.isolatedRestoreTransition(proof, observationState),
+            );
+            return publicRestoreOutcome(prepared, status.status);
+          }
+          if (status.status === "pending")
             return publicRestoreOutcome(prepared, status.status);
           if (
             error.code === "target_exists" ||
@@ -4971,7 +5144,7 @@ export class Authority {
     expectedDirectory: RestoreParentCapability,
   ): Promise<IsolatedRestoreOutcomeResult> {
     this.assertOwner(caller);
-    return this.withAuthorityBarrier("restore", () => {
+    return this.withAuthorityBarrier("restore", async () => {
       let prepared: PreparedIsolatedRestoreV1 | undefined;
       try {
         if (input.destinationParent !== expectedDirectory.path)
@@ -4986,7 +5159,7 @@ export class Authority {
           input.backupHash,
         );
         if (prepared === undefined) return { status: "unknown" };
-        recoverIsolatedRestore({
+        const recovery = recoverIsolatedRestore({
           destinationParent: expectedDirectory.path,
           destinationName: prepared.destinationName,
           expectedVaultId: prepared.vaultId,
@@ -4998,6 +5171,17 @@ export class Authority {
           prepared,
           expectedDestinationParent: restoreIdentity(expectedDirectory),
         });
+        if (
+          recovery.status !== "not_pending" &&
+          (status.status === "complete" || status.status === "cleanup_pending")
+        ) {
+          const observationState = status.status as
+            "complete" | "cleanup_pending";
+          const proof = Object.freeze({ ...prepared });
+          await this.enqueueOperationalObservation(() =>
+            this.isolatedRestoreTransition(proof, observationState),
+          );
+        }
         return publicRestoreOutcome(prepared, status.status);
       } catch (error) {
         if (error instanceof AuthorityError) throw error;
@@ -5076,7 +5260,31 @@ export class Authority {
       await this.waitForPortableReads();
       return await this.serializeMemoryMutation(async () => {
         try {
-          return createLocalBackup(this.root, filename);
+          const result = createLocalBackup(this.root, filename);
+          const proof = Object.freeze({ ...result });
+          await this.enqueueOperationalObservation(() => {
+            const operationId = backupArtifactActivityId({
+              filename: proof.filename,
+              fileHash: proof.fileHash,
+            });
+            return {
+              event: "owner_operational_transition",
+              transitionId: this.operationalTransitionId(
+                "backup_artifact",
+                operationId,
+                "published",
+              ),
+              operationKind: "backup_artifact",
+              operationId,
+              state: "published",
+              at: this.clock(),
+              artifactId: operationId,
+              fileHash: proof.fileHash,
+              sourceRevision: proof.sourceRevision,
+              byteLength: proof.byteLength,
+            };
+          });
+          return result;
         } catch (error) {
           if (error instanceof BackupStorageError)
             throw new AuthorityError(
@@ -5274,6 +5482,7 @@ export class Authority {
       input.kind !== "receipt" &&
       input.kind !== "audit_event" &&
       ![
+        "operational_event",
         "portable_export",
         "portable_import",
         "backup_artifact",
@@ -5659,6 +5868,74 @@ export class Authority {
     return { ...projection, id } as OwnerActivity;
   }
 
+  private projectPhysicalEvents(events: Array<Record<string, unknown>>): {
+    validated: Array<Record<string, unknown>>;
+    legacy: Array<{ activity: OwnerActivity; ordinal: number }>;
+    operational: Array<{
+      activity: OwnerOperationalEventActivity;
+      ordinal: number;
+    }>;
+  } {
+    const validated: Array<Record<string, unknown>> = [];
+    const legacy: Array<{ activity: OwnerActivity; ordinal: number }> = [];
+    const operational: Array<{
+      activity: OwnerOperationalEventActivity;
+      ordinal: number;
+    }> = [];
+    const transitions = new Map<
+      string,
+      { immutable: string; ordinal: number; row: OwnerOperationalTransitionV1 }
+    >();
+    for (const [ordinal, physical] of events.entries()) {
+      if (physical.event !== "owner_operational_transition") {
+        legacy.push({
+          activity: this.projectEvent(physical, ordinal),
+          ordinal,
+        });
+        validated.push(physical);
+        continue;
+      }
+      let row: ReturnType<typeof validateBackupAuditEvent>;
+      try {
+        row = validateBackupAuditEvent(physical);
+      } catch {
+        throw new AuthorityError(
+          "audit_unavailable",
+          "audit event is unavailable",
+        );
+      }
+      validated.push(row as Record<string, unknown>);
+      if (row.event !== "owner_operational_transition")
+        throw new AuthorityError(
+          "audit_unavailable",
+          "audit event is unavailable",
+        );
+      const { at: _at, ...immutableRow } = row;
+      const immutable = canonicalStringify(immutableRow);
+      const prior = transitions.get(row.transitionId);
+      if (prior !== undefined) {
+        if (prior.immutable !== immutable)
+          throw new AuthorityError(
+            "audit_unavailable",
+            "audit event is unavailable",
+          );
+        continue;
+      }
+      transitions.set(row.transitionId, { immutable, ordinal, row });
+      const { event: _event, transitionId, at, ...publicFields } = row;
+      operational.push({
+        activity: {
+          kind: "operational_event",
+          id: transitionId,
+          observedAt: at,
+          ...publicFields,
+        } as OwnerOperationalEventActivity,
+        ordinal,
+      });
+    }
+    return { validated, legacy, operational };
+  }
+
   async ownerOperationalActivityList(
     input: OwnerActivityFilters & { mutationOperation?: string } = {},
     restoreParentDirectory?: { path: string; dev: bigint; ino: bigint },
@@ -5674,6 +5951,7 @@ export class Authority {
         "invalid_request",
         "activity selector is invalid",
       );
+    await this.awaitOperationalObservations();
     return this.withPortableRead(async () => {
       const continuation = filters.cursor !== undefined;
       let receipts: AccessReceiptV1[];
@@ -5693,11 +5971,9 @@ export class Authority {
             : "activity is unavailable",
         );
       }
-      let projectedEvents: OwnerActivity[];
+      let physicalEvents: ReturnType<Authority["projectPhysicalEvents"]>;
       try {
-        projectedEvents = events.map((event, ordinal) =>
-          this.projectEvent(event, ordinal),
-        );
+        physicalEvents = this.projectPhysicalEvents(events);
       } catch {
         throw new AuthorityError(
           continuation ? "invalid_cursor" : "activity_unavailable",
@@ -5907,12 +6183,23 @@ export class Authority {
           source: "receipt",
         });
       }
-      for (const [ordinal, projected] of projectedEvents
-        .slice(0, capturedEvents)
-        .entries()) {
+      for (const { activity: projected, ordinal } of physicalEvents.legacy) {
+        if (ordinal >= capturedEvents) continue;
         captured.push({
           ...projected,
           sortTime: projected.timestamp,
+          ordinal,
+          source: "event",
+        });
+      }
+      for (const {
+        activity: projected,
+        ordinal,
+      } of physicalEvents.operational) {
+        if (ordinal >= capturedEvents) continue;
+        captured.push({
+          ...projected,
+          sortTime: projected.observedAt,
           ordinal,
           source: "event",
         });
@@ -5986,13 +6273,22 @@ export class Authority {
         capturedMemoryMutations,
         capturedAssistantMutations,
       ];
-      const digestRows = captured.map(
-        ({ ordinal, source, sortTime: _sortTime, ...row }) => ({
+      const digestRows: Array<{
+        source: string;
+        ordinal: number;
+        row: Record<string, unknown>;
+      }> = captured
+        .filter((row) => row.source !== "event")
+        .map(({ ordinal, source, sortTime: _sortTime, ...row }) => ({
           source,
           ordinal,
           row,
-        }),
-      );
+        }));
+      physicalEvents.validated
+        .slice(0, capturedEvents)
+        .forEach((row, ordinal) =>
+          digestRows.push({ source: "event", ordinal, row }),
+        );
       const capturedDigest = crypto
         .createHash("sha256")
         .update(
@@ -6044,6 +6340,7 @@ export class Authority {
         [
           "receipt",
           "audit_event",
+          "operational_event",
           "portable_export",
           "portable_import",
           "backup_artifact",
@@ -6135,10 +6432,22 @@ export class Authority {
   async ownerActivityList(
     input: OwnerActivityFilters = {},
   ): Promise<OwnerActivityListResult> {
+    await this.awaitOperationalObservations();
     return this.withPortableRead(async () => {
       const filters = this.activityFilters(input);
       const receipts = await receiptLog(this.root).readAll();
       const events = await eventLog(this.root).readAll();
+      let physicalEvents: ReturnType<Authority["projectPhysicalEvents"]>;
+      try {
+        physicalEvents = this.projectPhysicalEvents(events);
+      } catch {
+        throw new AuthorityError(
+          input.cursor === undefined ? "audit_unavailable" : "invalid_cursor",
+          input.cursor === undefined
+            ? "audit event is unavailable"
+            : "activity cursor is invalid",
+        );
+      }
       const allRows: Array<
         OwnerActivity & { ordinal: number; source: "receipt" | "event" }
       > = receipts.map((r, ordinal) => {
@@ -6175,9 +6484,9 @@ export class Authority {
           source: "receipt",
         };
       });
-      events.forEach((row, ordinal) =>
+      physicalEvents.legacy.forEach(({ activity, ordinal }) =>
         allRows.push({
-          ...this.projectEvent(row, ordinal),
+          ...activity,
           ordinal,
           source: "event",
         }),
@@ -6236,13 +6545,14 @@ export class Authority {
       const capturedDigest = crypto
         .createHash("sha256")
         .update(
-          canonicalStringify(
-            rows.map(({ ordinal, source, ...row }) => ({
-              source,
-              ordinal,
-              row,
-            })),
-          ),
+          canonicalStringify([
+            ...rows
+              .filter((row) => row.source !== "event")
+              .map(({ ordinal, source, ...row }) => ({ source, ordinal, row })),
+            ...physicalEvents.validated
+              .slice(0, capturedEvents)
+              .map((row, ordinal) => ({ source: "event", ordinal, row })),
+          ]),
         )
         .digest("hex");
       if (cursorDigest !== undefined && capturedDigest !== cursorDigest)
@@ -6347,18 +6657,27 @@ export class Authority {
         "isolated_restore",
         "owner_memory_mutation",
         "owner_assistant_mutation",
+        "operational_event",
       ].includes(kind) ||
-      !/^[a-zA-Z0-9_-]{1,128}$/.test(id)
+      (kind === "operational_event"
+        ? !/^[0-9a-f]{64}$/.test(id)
+        : !/^[a-zA-Z0-9_-]{1,128}$/.test(id))
     )
       throw new AuthorityError(
         "invalid_request",
         "activity identity is invalid",
       );
+    await this.awaitOperationalObservations();
     return this.withPortableRead(async () => {
       let activity:
         OwnerOperationalActivityDetailResult["activity"] | undefined;
       try {
-        if (kind === "portable_export")
+        if (kind === "operational_event") {
+          const events = await eventLog(this.root).readAll();
+          activity = this.projectPhysicalEvents(events).operational.find(
+            (row) => row.activity.id === id,
+          )?.activity;
+        } else if (kind === "portable_export")
           activity = readPortableOperationSnapshot(this.root).exports.find(
             (row) => row.id === id,
           ) as unknown as typeof activity;
@@ -6432,6 +6751,7 @@ export class Authority {
         "invalid_request",
         "activity identity is invalid",
       );
+    await this.awaitOperationalObservations();
     return this.withPortableRead(async () => {
       let activity: OwnerActivity | undefined;
       if (kind === "receipt") {
@@ -6484,8 +6804,8 @@ export class Authority {
         }
       } else {
         const rows = await eventLog(this.root).readAll();
-        for (const [ordinal, row] of rows.entries()) {
-          const projected = this.projectEvent(row, ordinal);
+        const projectedRows = this.projectPhysicalEvents(rows).legacy;
+        for (const { activity: projected } of projectedRows) {
           if (projected.id === id) {
             activity = projected;
             break;

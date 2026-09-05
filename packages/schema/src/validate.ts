@@ -338,6 +338,7 @@ const OWNER_OPERATIONAL_ACTIVITY_KINDS = [
   "isolated_restore",
   "owner_memory_mutation",
   "owner_assistant_mutation",
+  "operational_event",
 ] as const;
 const OWNER_ACTIVITY_RECEIPT_OPERATIONS = [
   "search",
@@ -1081,7 +1082,83 @@ function operationalAssistantMutation(row: JsonObject, field: string): void {
 
 function operationalActivity(value: unknown, field: string): void {
   const row = objectAt(value, field);
-  if (row.kind === "portable_export") {
+  if (row.kind === "operational_event") {
+    const common = [
+      "kind",
+      "id",
+      "observedAt",
+      "operationKind",
+      "operationId",
+      "state",
+    ];
+    if (row.operationKind === "portable_export")
+      exactKeys(row, [...common, "planHash", "outputHash"], [], field);
+    else if (row.operationKind === "portable_import")
+      exactKeys(row, [...common, "transactionId", "planHash"], [], field);
+    else if (row.operationKind === "backup_artifact")
+      exactKeys(
+        row,
+        [...common, "artifactId", "fileHash", "sourceRevision", "byteLength"],
+        [],
+        field,
+      );
+    else if (row.operationKind === "isolated_restore")
+      exactKeys(
+        row,
+        [
+          ...common,
+          "planHash",
+          "restorePlanHash",
+          "fileHash",
+          "sourceRevision",
+        ],
+        [],
+        field,
+      );
+    else throw new SchemaError(field, "has invalid operational event kind");
+    lowerHex64(row.id, `${field}.id`);
+    lowerHex64(row.operationId, `${field}.operationId`);
+    canonicalIso(row.observedAt, `${field}.observedAt`);
+    if (row.operationKind === "portable_export") {
+      if (row.state !== "published")
+        throw new SchemaError(field, "has invalid export state");
+      lowerHex64(row.planHash, `${field}.planHash`);
+      lowerHex64(row.outputHash, `${field}.outputHash`);
+    } else if (row.operationKind === "portable_import") {
+      member(row.state, ["committed", "cleanup_pending"], `${field}.state`);
+      if (
+        typeof row.transactionId !== "string" ||
+        !PORTABLE_TRANSACTION_ID.test(row.transactionId)
+      )
+        throw new SchemaError(field, "has invalid transaction identifier");
+      lowerHex64(row.planHash, `${field}.planHash`);
+    } else if (row.operationKind === "backup_artifact") {
+      if (row.state !== "published")
+        throw new SchemaError(field, "has invalid artifact state");
+      lowerHex64(row.artifactId, `${field}.artifactId`);
+      if (row.operationId !== row.artifactId)
+        throw new SchemaError(field, "has incoherent artifact identity");
+      lowerHex64(row.fileHash, `${field}.fileHash`);
+      nonNegativeInteger(
+        row.sourceRevision,
+        `${field}.sourceRevision`,
+        2_147_483_647,
+      );
+      positiveInteger(row.byteLength, `${field}.byteLength`, 67_108_864);
+    } else {
+      member(row.state, ["complete", "cleanup_pending"], `${field}.state`);
+      lowerHex64(row.planHash, `${field}.planHash`);
+      if (row.operationId !== row.planHash)
+        throw new SchemaError(field, "has incoherent restore identity");
+      lowerHex64(row.restorePlanHash, `${field}.restorePlanHash`);
+      lowerHex64(row.fileHash, `${field}.fileHash`);
+      nonNegativeInteger(
+        row.sourceRevision,
+        `${field}.sourceRevision`,
+        2_147_483_647,
+      );
+    }
+  } else if (row.kind === "portable_export") {
     exactKeys(
       row,
       ["kind", "id", "state", "planHash", "outputHash", "preparedAt"],
@@ -1376,11 +1453,13 @@ export function validateOwnerOperationalActivityListResult(
       throw new SchemaError("activityList.activities", "has duplicate ids");
     ids.add(id);
     const source =
-      kind === "portable_import"
-        ? (row as JsonObject).state === "pending"
-          ? "import_pending"
-          : "import_completed"
-        : String(kind);
+      kind === "audit_event" || kind === "operational_event"
+        ? "audit_physical"
+        : kind === "portable_import"
+          ? (row as JsonObject).state === "pending"
+            ? "import_pending"
+            : "import_completed"
+          : String(kind);
     counts.set(source, (counts.get(source) ?? 0) + 1);
   }
   const coverage = root.coverage as JsonObject;
@@ -1390,7 +1469,7 @@ export function validateOwnerOperationalActivityListResult(
   const restoreCoverage = coverage.isolatedRestore as JsonObject;
   const limits: Array<[string, number]> = [
     ["receipt", receiptCoverage.capturedCount as number],
-    ["audit_event", eventCoverage.capturedCount as number],
+    ["audit_physical", eventCoverage.capturedCount as number],
     ["portable_export", 32],
     ["import_pending", 1],
     ["import_completed", 32],

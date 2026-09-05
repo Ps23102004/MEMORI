@@ -12,6 +12,19 @@ export function canonicalHash(value: unknown): string {
   return sha256(canonicalStringify(value));
 }
 
+/** Stable private identity binding a portable import to its transaction. */
+export function portableImportOperationIdentity(transactionId: string): string {
+  if (
+    typeof transactionId !== "string" ||
+    !/^ptx_[0-9a-f]{32}$/.test(transactionId)
+  )
+    throw new Error("invalid portable import transaction identifier");
+  return canonicalHash({
+    domain: "memori-portable-import-activity-id/1",
+    transactionId,
+  });
+}
+
 /** Hash of the complete persisted record DTO except contentHash itself. */
 export function contentHashOf(
   rec: MemoryRecordV1,
