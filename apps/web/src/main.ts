@@ -26,6 +26,14 @@ import {
   type BrowserOwnerMemoryType,
   type BrowserOwnerSensitivity,
   type BrowserOwnerScopeKind,
+  type BrowserOwnerAssistantProfileSummary,
+  type BrowserOwnerAssistantProfileListResult,
+  type BrowserOwnerAssistantProfileDetailResult,
+  type BrowserOwnerAssistantPolicy,
+  type BrowserOwnerAssistantScope,
+  type BrowserOwnerAssistantConfigResult,
+  type BrowserOwnerAssistantConnectionTestResult,
+  type BrowserOwnerAssistantSimulationResult,
 } from "@memori/api-client/browser-owner";
 
 import { classifyHealthRecord } from "./health-state.js";
@@ -213,6 +221,211 @@ const qcType = required<HTMLSelectElement>("#qc-type");
 const qcScope = required<HTMLSelectElement>("#qc-scope");
 const qcScopeIdField = required<HTMLElement>("#qc-scope-id-field");
 const qcScopeId = required<HTMLInputElement>("#qc-scope-id");
+
+const assistantProfiles = required<HTMLElement>("#assistant-profiles");
+const assistantNav = required<HTMLAnchorElement>("#assistant-nav");
+const assistantStatus = required<HTMLElement>("#assistant-status");
+const assistantStatusTitle = required<HTMLElement>("#assistant-status-title");
+const assistantStatusDetail = required<HTMLElement>("#assistant-status-detail");
+const assistantListMeta = required<HTMLElement>("#assistant-list-meta");
+const assistantListRetry = required<HTMLButtonElement>("#assistant-list-retry");
+const assistantList = required<HTMLUListElement>("#assistant-list");
+const assistantRefreshBtn = required<HTMLButtonElement>(
+  "#assistant-refresh-btn",
+);
+const assistantSection = required<HTMLElement>("#assistant-profiles");
+const assistantCreateBtn = required<HTMLButtonElement>("#assistant-create-btn");
+const assistantDetailPanel = required<HTMLElement>("#assistant-detail-panel");
+const assistantDetailTitle = required<HTMLElement>("#assistant-detail-title");
+const assistantDetailMeta = required<HTMLElement>("#assistant-detail-meta");
+const assistantDetailBack = required<HTMLButtonElement>(
+  "#assistant-detail-back",
+);
+const assistantDetailRetry = required<HTMLButtonElement>(
+  "#assistant-detail-retry",
+);
+const assistantActionsBar = required<HTMLElement>("#assistant-actions-bar");
+const assistantPolicyBtn = required<HTMLButtonElement>("#assistant-policy-btn");
+const assistantConfigBtn = required<HTMLButtonElement>("#assistant-config-btn");
+const assistantTestBtn = required<HTMLButtonElement>("#assistant-test-btn");
+const assistantSimulateBtn = required<HTMLButtonElement>(
+  "#assistant-simulate-btn",
+);
+const assistantEnableDisableBtn = required<HTMLButtonElement>(
+  "#assistant-enable-disable-btn",
+);
+const assistantExpiryBtn = required<HTMLButtonElement>("#assistant-expiry-btn");
+const assistantRotateBtn = required<HTMLButtonElement>("#assistant-rotate-btn");
+const assistantDetailContent = required<HTMLElement>(
+  "#assistant-detail-content",
+);
+const assistantDetailPlaceholder = required<HTMLElement>(
+  "#assistant-detail-placeholder",
+);
+const assistantPolicyPanel = required<HTMLElement>("#assistant-policy-panel");
+const assistantPolicyMeta = required<HTMLElement>("#assistant-policy-meta");
+const assistantPolicyView = required<HTMLElement>("#assistant-policy-view");
+const ownerAssistantSession = required<HTMLElement>("#owner-assistant-session");
+const assistantCreateModal = required<HTMLElement>("#assistant-create-modal");
+const assistantCreateClose = required<HTMLButtonElement>(
+  "#assistant-create-close",
+);
+const assistantCreateBackdrop = required<HTMLElement>(
+  "#assistant-create-backdrop",
+);
+const assistantCreateForm = required<HTMLFormElement>("#assistant-create-form");
+const assistantCreateStatus = required<HTMLElement>("#assistant-create-status");
+const asCreateId = required<HTMLInputElement>("#as-create-id");
+const asCreateName = required<HTMLInputElement>("#as-create-name");
+const asCreateSubmit = required<HTMLButtonElement>("#as-create-submit");
+const asCreateCancel = required<HTMLButtonElement>("#as-create-cancel");
+const assistantPolicyModal = required<HTMLElement>("#assistant-policy-modal");
+const assistantPolicyClose = required<HTMLButtonElement>(
+  "#assistant-policy-close",
+);
+const assistantPolicyBackdrop = required<HTMLElement>(
+  "#assistant-policy-backdrop",
+);
+const assistantPolicyForm = required<HTMLFormElement>("#assistant-policy-form");
+const assistantPolicyStatus = required<HTMLElement>("#assistant-policy-status");
+const assistantPolicyNote = required<HTMLElement>(
+  "#assistant-policy-version-line",
+);
+const asPolicyName = required<HTMLInputElement>("#as-policy-name");
+const asPolicyCeiling = required<HTMLSelectElement>("#as-policy-ceiling");
+const asPolicyScopes = required<HTMLFieldSetElement>("#as-policy-scopes");
+const asPolicyTypes = required<HTMLFieldSetElement>("#as-policy-types");
+const asPolicyPurposes = required<HTMLInputElement>("#as-policy-purposes");
+const asPolicyProject = required<HTMLInputElement>("#as-policy-project");
+const asPolicyPreview = required<HTMLInputElement>("#as-policy-preview");
+const asPolicyBudget = required<HTMLInputElement>("#as-policy-budget");
+const asPolicyMaxItems = required<HTMLInputElement>("#as-policy-maxitems");
+const asPolicySubmit = required<HTMLButtonElement>("#as-policy-submit");
+const asPolicyCancel = required<HTMLButtonElement>("#as-policy-cancel");
+const assistantConfigModal = required<HTMLElement>("#assistant-config-modal");
+const assistantConfigClose = required<HTMLButtonElement>(
+  "#assistant-config-close",
+);
+const assistantConfigBackdrop = required<HTMLElement>(
+  "#assistant-config-backdrop",
+);
+const assistantConfigStatus = required<HTMLElement>("#assistant-config-status");
+const assistantConfigView = required<HTMLElement>("#assistant-config-view");
+const assistantConfigDone = required<HTMLButtonElement>(
+  "#assistant-config-done",
+);
+const assistantTestModal = required<HTMLElement>("#assistant-test-modal");
+const assistantTestClose = required<HTMLButtonElement>("#assistant-test-close");
+const assistantTestBackdrop = required<HTMLElement>("#assistant-test-backdrop");
+const assistantTestStatus = required<HTMLElement>("#assistant-test-status");
+const assistantTestView = required<HTMLElement>("#assistant-test-view");
+const assistantTestRun = required<HTMLButtonElement>("#assistant-test-run");
+const assistantTestDone = required<HTMLButtonElement>("#assistant-test-done");
+const assistantSimulateModal = required<HTMLElement>(
+  "#assistant-simulate-modal",
+);
+const assistantSimulateClose = required<HTMLButtonElement>(
+  "#assistant-simulate-close",
+);
+const assistantSimulateBackdrop = required<HTMLElement>(
+  "#assistant-simulate-backdrop",
+);
+const assistantSimulateForm = required<HTMLFormElement>(
+  "#assistant-simulate-form",
+);
+const assistantSimulateStatus = required<HTMLElement>(
+  "#assistant-simulate-status",
+);
+const assistantSimulateView = required<HTMLElement>("#assistant-simulate-view");
+const asSimQuery = required<HTMLInputElement>("#as-sim-query");
+const asSimPurpose = required<HTMLInputElement>("#as-sim-purpose");
+const asSimProject = required<HTMLInputElement>("#as-sim-project");
+const asSimBudget = required<HTMLInputElement>("#as-sim-budget");
+const asSimHandoff = required<HTMLInputElement>("#as-sim-handoff");
+const asSimSubmit = required<HTMLButtonElement>("#as-sim-submit");
+const asSimCancel = required<HTMLButtonElement>("#as-sim-cancel");
+const assistantStateModal = required<HTMLElement>("#assistant-state-modal");
+const assistantStateClose = required<HTMLButtonElement>(
+  "#assistant-state-close",
+);
+const assistantStateBackdrop = required<HTMLElement>(
+  "#assistant-state-backdrop",
+);
+const assistantStateForm = required<HTMLFormElement>("#assistant-state-form");
+const assistantStateTitle = required<HTMLElement>("#assistant-state-title");
+const assistantStateConsequence = required<HTMLElement>(
+  "#assistant-state-consequence",
+);
+const assistantStateStatus = required<HTMLElement>("#assistant-state-status");
+const asStateSubmit = required<HTMLButtonElement>("#as-state-submit");
+const asStateCancel = required<HTMLButtonElement>("#as-state-cancel");
+const assistantExpiryModal = required<HTMLElement>("#assistant-expiry-modal");
+const assistantExpiryClose = required<HTMLButtonElement>(
+  "#assistant-expiry-close",
+);
+const assistantExpiryBackdrop = required<HTMLElement>(
+  "#assistant-expiry-backdrop",
+);
+const assistantExpiryForm = required<HTMLFormElement>("#assistant-expiry-form");
+const assistantExpiryStatus = required<HTMLElement>("#assistant-expiry-status");
+const asExpiryInput = required<HTMLInputElement>("#as-expiry-input");
+const asExpiryClear = required<HTMLInputElement>("#as-expiry-clear");
+const asExpirySubmit = required<HTMLButtonElement>("#as-expiry-submit");
+const asExpiryCancel = required<HTMLButtonElement>("#as-expiry-cancel");
+const assistantRotateModal = required<HTMLElement>("#assistant-rotate-modal");
+const assistantRotateClose = required<HTMLButtonElement>(
+  "#assistant-rotate-close",
+);
+const assistantRotateBackdrop = required<HTMLElement>(
+  "#assistant-rotate-backdrop",
+);
+const assistantRotateForm = required<HTMLFormElement>("#assistant-rotate-form");
+const assistantRotateStatus = required<HTMLElement>("#assistant-rotate-status");
+const asRotateSubmit = required<HTMLButtonElement>("#as-rotate-submit");
+const asRotateCancel = required<HTMLButtonElement>("#as-rotate-cancel");
+
+type AssistantLibraryState =
+  | "locked"
+  | "authentication-rejected"
+  | "vault-unavailable"
+  | "loading"
+  | "ready"
+  | "empty"
+  | "unreachable"
+  | "timeout"
+  | "too-large"
+  | "malformed";
+
+let assistantEpoch = 0;
+let assistantListSnapshot: BrowserOwnerAssistantProfileListResult | undefined;
+let loadedAssistantProfiles: BrowserOwnerAssistantProfileSummary[] = [];
+let selectedAssistantId: string | undefined;
+let selectedAssistantDetail:
+  BrowserOwnerAssistantProfileDetailResult["policy"] | undefined;
+let selectedAssistantButton: HTMLButtonElement | undefined;
+let activeAssistantListRequest: AbortController | undefined;
+let activeAssistantDetailRequest: AbortController | undefined;
+let activeAssistantActionRequest: AbortController | undefined;
+let pendingAssistantStateAction: "enable" | "disable" | undefined;
+const ASSISTANT_SCOPE_KINDS: BrowserOwnerAssistantScope["kind"][] = [
+  "global",
+  "workspace",
+  "project",
+  "person",
+  "organization",
+  "topic",
+];
+const ASSISTANT_CONNECTION_LABELS: Record<string, string> = {
+  success: "Connection test passed",
+  daemon_unreachable: "Connection test did not pass: daemon unreachable",
+  credential_invalid: "Connection test did not pass: credential invalid",
+  identity_mismatch: "Connection test did not pass: identity mismatch",
+  disabled: "Connection test did not pass: profile disabled",
+  expired: "Connection test did not pass: profile expired",
+  mcp_start_failed: "Connection test did not pass: MCP child failed to start",
+  protocol_failed: "Connection test did not pass: MCP protocol failure",
+  timeout: "Connection test did not pass: the child timed out",
+};
 const qcSensitivity = required<HTMLSelectElement>("#qc-sensitivity");
 const qcTags = required<HTMLInputElement>("#qc-tags");
 const qcSubmit = required<HTMLButtonElement>("#qc-submit");
@@ -513,6 +726,8 @@ function renderOwnerState(
   memoryStatusFilter.disabled = !unlocked;
   memorySensitivityFilter.disabled = !unlocked;
   libraryRefreshBtn.disabled = !unlocked;
+  assistantCreateBtn.disabled = !unlocked;
+  assistantRefreshBtn.disabled = !unlocked;
 
   if (unlocked) {
     memoryNav.classList.remove("nav-locked");
@@ -521,6 +736,14 @@ function renderOwnerState(
     memoryNav.classList.add("nav-locked");
     memoryNav.textContent = "Memory Library · locked";
   }
+  if (unlocked) {
+    assistantNav.classList.remove("nav-locked");
+    assistantNav.textContent = "Assistant Profiles";
+  } else {
+    assistantNav.classList.add("nav-locked");
+    assistantNav.textContent = "Assistant Profiles · locked";
+  }
+  ownerAssistantSession.textContent = copy.workflow;
 }
 
 function readableToken(value: string): string {
@@ -2641,6 +2864,7 @@ function settleOwnerAuthenticationRejection(
     return false;
   clearReviewInbox("authentication-rejected");
   clearMemoryLibrary("authentication-rejected");
+  clearAssistantProfiles("authentication-rejected");
   ownerSession = undefined;
   clearOwnerCloseListener();
   renderOwnerState("authentication-rejected");
@@ -2657,6 +2881,9 @@ function lockOwnerSession(state: OwnerSessionState = "locked"): void {
     state === "authentication-rejected" ? "authentication-rejected" : "locked",
   );
   clearMemoryLibrary(
+    state === "authentication-rejected" ? "authentication-rejected" : "locked",
+  );
+  clearAssistantProfiles(
     state === "authentication-rejected" ? "authentication-rejected" : "locked",
   );
   ownerSession = undefined;
@@ -2866,20 +3093,25 @@ async function openOwnerSession(): Promise<void> {
     const restoreOwnerFocus =
       ownerForm.contains(document.activeElement) ||
       reviewInbox.contains(document.activeElement) ||
-      memoryLibrary.contains(document.activeElement);
+      memoryLibrary.contains(document.activeElement) ||
+      assistantProfiles.contains(document.activeElement);
     clearReviewInbox("locked");
     clearMemoryLibrary("locked");
+    clearAssistantProfiles("locked");
     ownerSession = undefined;
     ownerSessionCloseUnsubscribe = undefined;
     renderOwnerState("locked");
     if (restoreOwnerFocus) ownerCredential.focus({ preventScroll: true });
   });
   renderOwnerState("unlocked", result.value.status);
-  if (result.value.status.vault.available) void loadProposalList();
-  if (result.value.status.vault.available) void loadMemoryList();
-  else {
+  if (result.value.status.vault.available) {
+    void loadProposalList();
+    void loadMemoryList();
+    void loadAssistantList();
+  } else {
     clearReviewInbox("vault-unavailable");
     clearMemoryLibrary("vault-unavailable");
+    clearAssistantProfiles("vault-unavailable");
   }
   ownerLock.focus({ preventScroll: true });
 }
@@ -3014,3 +3246,1388 @@ if (
 }
 renderOwnerState("locked");
 void checkHealth();
+
+// ---- Assistant Profiles (P0-POLICY-UI-B) --------------------------------
+
+function assistantStateCopy(state: AssistantLibraryState): {
+  title: string;
+  detail: string;
+} {
+  switch (state) {
+    case "vault-unavailable":
+      return {
+        title: "Vault unavailable",
+        detail: "The vault is not available for assistant administration.",
+      };
+    case "authentication-rejected":
+      return {
+        title: "Assistant profiles locked",
+        detail: "The owner credential was not accepted. Profiles are purged.",
+      };
+    case "locked":
+      return {
+        title: "Owner session required",
+        detail:
+          "Unlock the private owner session above to administer assistant profiles and policy versions.",
+      };
+    case "loading":
+      return {
+        title: "Loading assistant profiles",
+        detail: "Fetching content-free profile summaries.",
+      };
+    case "empty":
+      return {
+        title: "No assistant profiles",
+        detail: "Create the first assistant profile to begin.",
+      };
+    case "unreachable":
+      return {
+        title: "No assistant response",
+        detail:
+          "The daemon may be unreachable or this origin may not be configured.",
+      };
+    case "timeout":
+      return {
+        title: "Assistant profiles timed out",
+        detail: "The request exceeded its bounded deadline.",
+      };
+    case "too-large":
+      return {
+        title: "Assistant response too large",
+        detail: "The response exceeded the safe size limit.",
+      };
+    case "malformed":
+      return {
+        title: "Assistant response malformed",
+        detail: "The response did not conform to the strict profile schema.",
+      };
+    case "ready":
+      return {
+        title: "Assistant Profiles active",
+        detail:
+          "Select a profile to inspect its policy state and administration controls.",
+      };
+  }
+}
+
+function assistantFailureState(
+  code: BrowserOwnerErrorCode,
+): AssistantLibraryState {
+  if (code === "timeout") return "timeout";
+  if (code === "aborted" || code === "session_closed") return "loading";
+  if (code === "response_too_large") return "too-large";
+  if (code === "malformed_response") return "malformed";
+  if (code === "unreachable_or_origin_not_configured") return "unreachable";
+  return "malformed";
+}
+
+function renderAssistantState(state: AssistantLibraryState): void {
+  const copy = assistantStateCopy(state);
+  assistantProfiles.dataset.assistantState = state;
+  assistantStatus.dataset.libraryState = state;
+  assistantStatusTitle.textContent = copy.title;
+  assistantStatusDetail.textContent = copy.detail;
+  assistantStatus.setAttribute("aria-busy", String(state === "loading"));
+  assistantListRetry.hidden = !(
+    state === "unreachable" ||
+    state === "timeout" ||
+    state === "too-large" ||
+    state === "malformed"
+  );
+  if (
+    state === "locked" ||
+    state === "vault-unavailable" ||
+    state === "authentication-rejected"
+  ) {
+    assistantListMeta.textContent = "No owner data loaded";
+  } else if (state === "loading") {
+    assistantListMeta.textContent = "Loading…";
+  } else if (state === "empty") {
+    assistantListMeta.textContent = "0 assistant profiles";
+  }
+}
+
+function renderAssistantDetailState(state: AssistantDetailState): void {
+  assistantDetailPanel.dataset.detailState = state;
+  assistantSection.dataset.detailOpen = String(state !== "idle");
+  assistantDetailPanel.setAttribute("aria-busy", String(state === "loading"));
+  if (state === "idle") {
+    assistantDetailTitle.textContent = "Assistant detail";
+    assistantDetailMeta.textContent = "No assistant selected";
+    assistantActionsBar.hidden = true;
+    assistantPolicyPanel.hidden = true;
+    assistantDetailContent.replaceChildren(assistantDetailPlaceholder);
+  } else if (state === "loading") {
+    assistantDetailTitle.textContent = "Loading assistant detail…";
+    assistantDetailMeta.textContent =
+      "Fetching the current policy version and profile state";
+    assistantActionsBar.hidden = true;
+    assistantPolicyPanel.hidden = true;
+    const p = document.createElement("p");
+    p.className = "review-placeholder";
+    p.textContent = "Loading authenticated assistant profile…";
+    assistantDetailContent.replaceChildren(p);
+  } else if (state !== "ready") {
+    assistantDetailTitle.textContent = "Detail unavailable";
+    assistantDetailMeta.textContent = "Failed to load assistant detail";
+    assistantActionsBar.hidden = true;
+    assistantPolicyPanel.hidden = true;
+    const p = document.createElement("p");
+    p.className = "review-placeholder";
+    p.textContent = `Could not load assistant detail: ${state}`;
+    assistantDetailContent.replaceChildren(p);
+  }
+  const retryable =
+    state === "request-rejected" ||
+    state === "unreachable" ||
+    state === "timeout" ||
+    state === "too-large" ||
+    state === "malformed";
+  assistantDetailRetry.hidden =
+    !retryable ||
+    selectedAssistantId === undefined ||
+    ownerSession === undefined;
+  assistantDetailBack.hidden = state === "idle";
+}
+
+type AssistantDetailState =
+  | "idle"
+  | "loading"
+  | "ready"
+  | "request-rejected"
+  | "unreachable"
+  | "timeout"
+  | "too-large"
+  | "malformed";
+
+function clearAssistantProfiles(state: AssistantLibraryState = "locked"): void {
+  assistantEpoch += 1;
+  activeAssistantListRequest?.abort();
+  activeAssistantDetailRequest?.abort();
+  activeAssistantActionRequest?.abort();
+  activeAssistantListRequest = undefined;
+  activeAssistantDetailRequest = undefined;
+  activeAssistantActionRequest = undefined;
+  assistantListSnapshot = undefined;
+  loadedAssistantProfiles = [];
+  selectedAssistantId = undefined;
+  selectedAssistantDetail = undefined;
+  selectedAssistantButton = undefined;
+  pendingAssistantStateAction = undefined;
+  assistantList.replaceChildren();
+  assistantCreateForm.reset();
+  assistantCreateStatus.textContent = "";
+  assistantCreateStatus.removeAttribute("data-type");
+  assistantPolicyForm.reset();
+  assistantPolicyStatus.textContent = "";
+  assistantPolicyStatus.removeAttribute("data-type");
+  assistantExpiryForm.reset();
+  assistantExpiryStatus.textContent = "";
+  assistantExpiryStatus.removeAttribute("data-type");
+  assistantRotateForm.reset();
+  assistantRotateStatus.textContent = "";
+  assistantRotateStatus.removeAttribute("data-type");
+  assistantStateForm.reset();
+  assistantStateStatus.textContent = "";
+  assistantStateStatus.removeAttribute("data-type");
+  renderAssistantDetailState("idle");
+  renderAssistantState(state);
+}
+
+function renderAssistantRow(
+  summary: BrowserOwnerAssistantProfileSummary,
+): HTMLLIElement {
+  const li = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "memory-row assistant-row";
+  button.dataset.assistantId = summary.assistantId;
+  if (summary.assistantId === selectedAssistantId) {
+    button.setAttribute("aria-current", "true");
+    selectedAssistantButton = button;
+  }
+
+  const header = document.createElement("div");
+  header.className = "memory-row-header";
+  const title = document.createElement("span");
+  title.className = "memory-row-title";
+  title.textContent = summary.displayName;
+  header.appendChild(title);
+
+  const badges = document.createElement("span");
+  badges.className = "memory-row-badges";
+  const enabledBadge = document.createElement("span");
+  enabledBadge.className = summary.enabled
+    ? "badge badge-assistant-enabled"
+    : "badge badge-assistant-disabled";
+  enabledBadge.textContent = summary.enabled ? "enabled" : "disabled";
+  badges.appendChild(enabledBadge);
+  if (summary.expired) {
+    const expiredBadge = document.createElement("span");
+    expiredBadge.className = "badge badge-status-expired";
+    expiredBadge.textContent = "expired";
+    badges.appendChild(expiredBadge);
+  }
+  header.appendChild(badges);
+  button.appendChild(header);
+
+  const meta = document.createElement("div");
+  meta.className = "memory-row-meta";
+  const policySpan = document.createElement("span");
+  policySpan.textContent = `policy v${summary.policyVersion}`;
+  meta.appendChild(policySpan);
+  const idSpan = document.createElement("span");
+  idSpan.className = "memory-row-version";
+  idSpan.textContent = summary.assistantId;
+  meta.appendChild(idSpan);
+  button.appendChild(meta);
+
+  const detail = document.createElement("div");
+  detail.className = "assistant-row-detail";
+  detail.textContent =
+    `ceiling: ${summary.sensitivityCeiling} · scopes: ${summary.allowedScopeCount} · ` +
+    `types: ${summary.allowedMemoryTypeCount} · purposes: ${summary.allowedPurposeCount} · ` +
+    `budget: ${summary.tokenBudget} tokens · max ${summary.maxItems} items` +
+    (summary.requirePreview ? " · preview required" : "");
+  button.appendChild(detail);
+
+  button.addEventListener("click", () => {
+    selectAssistant(summary, button);
+  });
+  li.appendChild(button);
+  return li;
+}
+
+function renderAssistantList(): void {
+  const filtered = loadedAssistantProfiles;
+  if (loadedAssistantProfiles.length === 0) {
+    renderAssistantState("empty");
+    assistantListMeta.textContent = "0 assistant profiles";
+    return;
+  }
+  renderAssistantState("ready");
+  assistantListMeta.textContent =
+    `${filtered.length} assistant profile${filtered.length === 1 ? "" : "s"}` +
+    (assistantListSnapshot?.truncated ? " (truncated)" : "");
+  const fragment = document.createDocumentFragment();
+  for (const summary of filtered) {
+    fragment.appendChild(renderAssistantRow(summary));
+  }
+  assistantList.appendChild(fragment);
+}
+
+async function loadAssistantList(keepAssistantId?: string): Promise<void> {
+  const session = ownerSession;
+  if (session === undefined || session.closed) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  const epoch = assistantEpoch + 1;
+  assistantEpoch = epoch;
+  activeAssistantListRequest?.abort();
+  activeAssistantDetailRequest?.abort();
+  activeAssistantDetailRequest = undefined;
+  const request = new AbortController();
+  activeAssistantListRequest = request;
+  if (keepAssistantId !== undefined) {
+    // Preserve an explicit selection across the refresh so the follow-up
+    // detail read is not discarded as stale.
+    selectedAssistantId = keepAssistantId;
+    selectedAssistantButton = undefined;
+    selectedAssistantDetail = undefined;
+  } else {
+    selectedAssistantId = undefined;
+    selectedAssistantButton = undefined;
+    selectedAssistantDetail = undefined;
+  }
+  assistantList.replaceChildren();
+  renderAssistantDetailState("idle");
+  renderAssistantState("loading");
+
+  const result = await session.assistantProfiles({
+    signal: request.signal,
+  });
+  if (
+    activeAssistantListRequest !== request ||
+    assistantEpoch !== epoch ||
+    ownerSession !== session ||
+    session.closed
+  ) {
+    return;
+  }
+  activeAssistantListRequest = undefined;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    renderAssistantState(assistantFailureState(result.error.code));
+    return;
+  }
+  assistantListSnapshot = result.value;
+  loadedAssistantProfiles = [...result.value.profiles];
+  renderAssistantList();
+}
+
+function selectAssistant(
+  summary: BrowserOwnerAssistantProfileSummary,
+  button: HTMLButtonElement,
+): void {
+  if (selectedAssistantButton !== undefined) {
+    selectedAssistantButton.removeAttribute("aria-current");
+  }
+  selectedAssistantButton = button;
+  button.setAttribute("aria-current", "true");
+  selectedAssistantId = summary.assistantId;
+  selectedAssistantDetail = undefined;
+  assistantDetailTitle.focus({ preventScroll: true });
+  void loadAssistantDetail(summary.assistantId);
+}
+
+async function loadAssistantDetail(assistantId: string): Promise<void> {
+  const session = ownerSession;
+  if (session === undefined || session.closed) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  const epoch = assistantEpoch;
+  const snapshot = assistantListSnapshot;
+  activeAssistantDetailRequest?.abort();
+  const request = new AbortController();
+  activeAssistantDetailRequest = request;
+  renderAssistantDetailState("loading");
+
+  const result = await session.assistantProfile(assistantId, {
+    signal: request.signal,
+  });
+  if (
+    activeAssistantDetailRequest !== request ||
+    assistantEpoch !== epoch ||
+    ownerSession !== session ||
+    session.closed
+  ) {
+    return;
+  }
+  activeAssistantDetailRequest = undefined;
+  if (selectedAssistantId !== assistantId) return;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    if (assistantFailureState(result.error.code) === "malformed") {
+      renderAssistantDetailState("request-rejected");
+      return;
+    }
+    renderAssistantDetailState(
+      assistantFailureState(result.error.code) as AssistantDetailState,
+    );
+    return;
+  }
+  const detail = result.value;
+  if (
+    snapshot !== undefined &&
+    (detail.vaultId !== snapshot.vaultId ||
+      detail.vaultRevision !== snapshot.vaultRevision)
+  ) {
+    renderAssistantDetailState("request-rejected");
+    assistantDetailMeta.textContent =
+      "Vault changed after the list loaded. Refresh the profile list.";
+    return;
+  }
+  selectedAssistantDetail = detail.policy;
+  renderAssistantDetail(detail);
+}
+
+function policyListText(values: string[]): string {
+  return values.length === 0 ? "none" : values.join(", ");
+}
+
+function renderAssistantPolicyView(policy: BrowserOwnerAssistantPolicy): void {
+  assistantPolicyMeta.textContent = `Policy ${policy.policyId} · v${policy.version} · propose-only writes`;
+  assistantPolicyView.replaceChildren();
+
+  const rows: Array<[string, string]> = [
+    ["Display name", policy.displayName],
+    ["Enabled", policy.enabled ? "yes" : "no"],
+    ["Default decision", policy.defaultDecision],
+    ["Write mode", policy.writeMode],
+    ["Sensitivity ceiling", policy.sensitivityCeiling],
+    [
+      "Allowed scopes",
+      policy.allowedScopes.length === 0
+        ? "none (deny all)"
+        : policy.allowedScopes
+            .map((scope) =>
+              scope.id === undefined ? scope.kind : `${scope.kind}:${scope.id}`,
+            )
+            .join(", "),
+    ],
+    [
+      "Denied scopes",
+      policyListText(
+        policy.deniedScopes.map((scope) =>
+          scope.id === undefined ? scope.kind : `${scope.kind}:${scope.id}`,
+        ),
+      ),
+    ],
+    ["Allowed memory types", policyListText(policy.allowedMemoryTypes)],
+    ["Denied memory types", policyListText(policy.deniedMemoryTypes)],
+    ["Allowed purposes", policyListText(policy.allowedPurposes)],
+    ["Denied purposes", policyListText(policy.deniedPurposes)],
+    ["Default project", policy.defaultProjectId ?? "none"],
+    ["Max items", String(policy.maxItems)],
+    ["Token budget", String(policy.tokenBudget)],
+    ["Preview required", policy.requirePreview ? "yes" : "no"],
+    ["Expires at", policy.expiresAt ?? "never"],
+  ];
+  const grid = document.createElement("div");
+  grid.className = "assistant-policy-grid";
+  for (const [label, value] of rows) {
+    const dt = document.createElement("div");
+    dt.className = "assistant-policy-label";
+    dt.textContent = label;
+    const dd = document.createElement("div");
+    dd.className = "assistant-policy-value";
+    dd.textContent = value;
+    grid.appendChild(dt);
+    grid.appendChild(dd);
+  }
+  assistantPolicyView.appendChild(grid);
+}
+
+function renderAssistantDetail(
+  detail: BrowserOwnerAssistantProfileDetailResult,
+): void {
+  renderAssistantDetailState("ready");
+  assistantDetailContent.replaceChildren();
+  const policy = detail.policy;
+  assistantDetailTitle.textContent = policy.displayName;
+  assistantDetailMeta.textContent =
+    `${detail.assistantId} · ${policy.enabled ? "enabled" : "disabled"}` +
+    (detail.expired ? " · expired" : "") +
+    ` · policy v${policy.version}`;
+  assistantActionsBar.hidden = false;
+  assistantEnableDisableBtn.textContent = policy.enabled
+    ? "Disable assistant"
+    : "Enable assistant";
+  assistantConfigBtn.disabled = !detail.configurationAvailable;
+  renderAssistantPolicyView(policy);
+  assistantPolicyPanel.hidden = false;
+}
+
+function positiveSafeInteger(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+function splitList(value: string): string[] {
+  return value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+function checkedValues(container: HTMLFieldSetElement): string[] {
+  return Array.from(
+    container.querySelectorAll<HTMLInputElement>(
+      "input[type=checkbox]:checked",
+    ),
+  ).map((input) => input.value);
+}
+
+function setCheckedValues(
+  container: HTMLFieldSetElement,
+  values: readonly string[],
+): void {
+  for (const input of container.querySelectorAll<HTMLInputElement>(
+    "input[type=checkbox]",
+  )) {
+    input.checked = values.includes(input.value);
+  }
+}
+
+async function resolveAssistantOutcome(
+  mutationId: string,
+): Promise<"committed" | "pending" | "failed"> {
+  const session = ownerSession;
+  if (session === undefined || session.closed) return "failed";
+  const result = await session.assistantMutationStatus(mutationId);
+  if (!result.ok) return "failed";
+  if (result.value.status === "committed") return "committed";
+  if (result.value.status === "pending") return "pending";
+  return "failed";
+}
+
+function setModalBusy(
+  submit: HTMLButtonElement,
+  status: HTMLElement,
+  busy: boolean,
+): void {
+  submit.disabled = busy;
+  if (busy) {
+    status.textContent = "Working…";
+    status.removeAttribute("data-type");
+  }
+}
+
+function reportModalError(
+  status: HTMLElement,
+  error: BrowserOwnerErrorCode | undefined,
+  message: string,
+): void {
+  status.dataset.type = "error";
+  status.textContent =
+    error === "outcome_unknown"
+      ? "The mutation outcome could not be confirmed; resolving through the durable mutation status."
+      : message;
+}
+
+async function submitAssistantCreate(event: Event): Promise<void> {
+  event.preventDefault();
+  const session = ownerSession;
+  if (session === undefined || session.closed) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  const assistantId = asCreateId.value.trim();
+  const displayName = asCreateName.value.trim();
+  if (!assistantId || !displayName) {
+    assistantCreateStatus.textContent =
+      "An assistant identifier and display name are required.";
+    assistantCreateStatus.dataset.type = "error";
+    return;
+  }
+  const mutationId = generateMutationId();
+  setModalBusy(asCreateSubmit, assistantCreateStatus, true);
+  // Conservative deny-all defaults, sent explicitly: disabled, no scopes,
+  // no memory types, no purposes, normal ceiling, small budgets, preview on.
+  const result = await session.createAssistantProfile({
+    mutationId,
+    assistantId,
+    displayName,
+    enabled: false,
+    sensitivityCeiling: "normal",
+    allowedScopes: [],
+    allowedMemoryTypes: [],
+    allowedPurposes: [],
+    tokenBudget: 800,
+    maxItems: 8,
+    requirePreview: true,
+  });
+  asCreateSubmit.disabled = false;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    if (result.error.code === "outcome_unknown") {
+      const outcome = await resolveAssistantOutcome(mutationId);
+      if (outcome === "committed") {
+        closeActiveModal();
+        await loadAssistantList();
+        return;
+      }
+    }
+    reportModalError(
+      assistantCreateStatus,
+      result.error.code,
+      `Creation failed: ${result.error.message || result.error.code}`,
+    );
+    return;
+  }
+  if (result.value.status === "committed") {
+    closeActiveModal();
+    await loadAssistantList(assistantId);
+    if (selectedAssistantId === assistantId) {
+      await loadAssistantDetail(assistantId);
+    }
+    return;
+  }
+  assistantCreateStatus.dataset.type = "error";
+  assistantCreateStatus.textContent = `Creation did not commit: ${result.value.status}`;
+}
+
+function openAssistantPolicyEditor(): void {
+  const policy = selectedAssistantDetail;
+  if (policy === undefined) return;
+  assistantPolicyStatus.textContent = "";
+  assistantPolicyStatus.removeAttribute("data-type");
+  assistantPolicyNote.textContent = `Editing policy v${policy.version}; saving submits against this version.`;
+  asPolicyName.value = policy.displayName;
+  asPolicyCeiling.value = policy.sensitivityCeiling;
+  setCheckedValues(
+    asPolicyScopes,
+    policy.allowedScopes.map((scope) => scope.kind),
+  );
+  setCheckedValues(asPolicyTypes, policy.allowedMemoryTypes);
+  asPolicyPurposes.value = policy.allowedPurposes.join(", ");
+  asPolicyProject.value = policy.defaultProjectId ?? "";
+  asPolicyPreview.checked = policy.requirePreview;
+  asPolicyBudget.value = String(policy.tokenBudget);
+  asPolicyMaxItems.value = String(policy.maxItems);
+  openModal(assistantPolicyModal, asPolicyName);
+}
+
+async function submitAssistantPolicy(event: Event): Promise<void> {
+  event.preventDefault();
+  const session = ownerSession;
+  const policy = selectedAssistantDetail;
+  const assistantId = selectedAssistantId;
+  if (
+    session === undefined ||
+    session.closed ||
+    policy === undefined ||
+    assistantId === undefined
+  ) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  const displayName = asPolicyName.value.trim();
+  const tokenBudget = Number(asPolicyBudget.value);
+  const maxItems = Number(asPolicyMaxItems.value);
+  if (
+    !displayName ||
+    !positiveSafeInteger(tokenBudget) ||
+    !positiveSafeInteger(maxItems)
+  ) {
+    assistantPolicyStatus.textContent =
+      "A display name, a positive token budget, and a positive item cap are required.";
+    assistantPolicyStatus.dataset.type = "error";
+    return;
+  }
+  const scopes: BrowserOwnerAssistantScope[] = checkedValues(
+    asPolicyScopes,
+  ).map((kind) => ({ kind: kind as BrowserOwnerAssistantScope["kind"] }));
+  const projectInput = asPolicyProject.value.trim();
+  const mutationId = generateMutationId();
+  setModalBusy(asPolicySubmit, assistantPolicyStatus, true);
+  const result = await session.mutateAssistantProfile(assistantId, {
+    operation: "update",
+    mutationId,
+    expectedPolicyVersion: policy.version,
+    patch: {
+      displayName,
+      sensitivityCeiling:
+        asPolicyCeiling.value as BrowserOwnerAssistantProfileDetailResult["policy"]["sensitivityCeiling"],
+      allowedScopes: scopes,
+      allowedMemoryTypes: checkedValues(
+        asPolicyTypes,
+      ) as BrowserOwnerMemoryType[],
+      allowedPurposes: splitList(asPolicyPurposes.value),
+      defaultProjectId: projectInput.length > 0 ? projectInput : null,
+      requirePreview: asPolicyPreview.checked,
+      tokenBudget,
+      maxItems,
+    },
+  });
+  asPolicySubmit.disabled = false;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    if (result.error.code === "outcome_unknown") {
+      const outcome = await resolveAssistantOutcome(mutationId);
+      if (outcome === "committed") {
+        closeActiveModal();
+        await loadAssistantList(assistantId);
+        await loadAssistantDetail(assistantId);
+        return;
+      }
+      assistantPolicyStatus.dataset.type = "error";
+      assistantPolicyStatus.textContent =
+        "The mutation is still pending; reopen the editor and retry once the daemon confirms.";
+      return;
+    }
+    if (result.error.code === "request_rejected") {
+      assistantPolicyStatus.dataset.type = "conflict";
+      assistantPolicyStatus.textContent =
+        "Conflict: The policy changed concurrently. Your edits are preserved; reload the profile and reapply.";
+      return;
+    }
+    assistantPolicyStatus.dataset.type = "error";
+    assistantPolicyStatus.textContent = `Update failed: ${result.error.message || result.error.code}`;
+    return;
+  }
+  if (result.value.status === "committed") {
+    closeActiveModal();
+    await loadAssistantList(assistantId);
+    await loadAssistantDetail(assistantId);
+    return;
+  }
+  assistantPolicyStatus.dataset.type = "error";
+  assistantPolicyStatus.textContent = `Update did not commit: ${result.value.status}`;
+}
+
+function openAssistantStateModal(action: "enable" | "disable"): void {
+  const policy = selectedAssistantDetail;
+  if (policy === undefined) return;
+  pendingAssistantStateAction = action;
+  assistantStateTitle.textContent =
+    action === "enable" ? "Enable Assistant" : "Disable Assistant";
+  assistantStateConsequence.textContent =
+    action === "enable"
+      ? "An enabled assistant can use the four read/propose MCP operations inside its policy. Propose writes stay propose-only."
+      : "A disabled assistant fails closed across all four MCP operations immediately. The policy is retained.";
+  assistantStateStatus.textContent = "";
+  assistantStateStatus.removeAttribute("data-type");
+  asStateSubmit.textContent =
+    action === "enable" ? "Confirm enable" : "Confirm disable";
+  openModal(assistantStateModal, asStateSubmit);
+}
+
+async function submitAssistantState(event: Event): Promise<void> {
+  event.preventDefault();
+  const session = ownerSession;
+  const policy = selectedAssistantDetail;
+  const assistantId = selectedAssistantId;
+  const action = pendingAssistantStateAction;
+  if (
+    session === undefined ||
+    session.closed ||
+    policy === undefined ||
+    assistantId === undefined ||
+    action === undefined
+  ) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  const mutationId = generateMutationId();
+  setModalBusy(asStateSubmit, assistantStateStatus, true);
+  const result = await session.mutateAssistantProfile(assistantId, {
+    operation: action,
+    mutationId,
+    expectedPolicyVersion: policy.version,
+  });
+  asStateSubmit.disabled = false;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    if (result.error.code === "outcome_unknown") {
+      const outcome = await resolveAssistantOutcome(mutationId);
+      if (outcome === "committed") {
+        closeActiveModal();
+        await loadAssistantList(assistantId);
+        await loadAssistantDetail(assistantId);
+        return;
+      }
+      assistantStateStatus.dataset.type = "error";
+      assistantStateStatus.textContent =
+        "The mutation is still pending; retry once the daemon confirms.";
+      return;
+    }
+    if (result.error.code === "request_rejected") {
+      assistantStateStatus.dataset.type = "conflict";
+      assistantStateStatus.textContent =
+        "Conflict: The policy changed concurrently. Close this dialog, reopen it, and retry.";
+      return;
+    }
+    assistantStateStatus.dataset.type = "error";
+    assistantStateStatus.textContent = `The ${action} mutation failed: ${result.error.message || result.error.code}`;
+    return;
+  }
+  if (result.value.status === "committed") {
+    closeActiveModal();
+    await loadAssistantList(assistantId);
+    await loadAssistantDetail(assistantId);
+    return;
+  }
+  assistantStateStatus.dataset.type = "error";
+  assistantStateStatus.textContent = `The mutation did not commit: ${result.value.status}`;
+}
+
+function openAssistantExpiryModal(): void {
+  const policy = selectedAssistantDetail;
+  if (policy === undefined) return;
+  assistantExpiryStatus.textContent = "";
+  assistantExpiryStatus.removeAttribute("data-type");
+  asExpiryClear.checked = false;
+  asExpiryInput.value = policy.expiresAt
+    ? toLocalInputValue(policy.expiresAt)
+    : "";
+  openModal(assistantExpiryModal, asExpiryInput);
+}
+
+function toLocalInputValue(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return (
+    `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}` +
+    `T${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
+  );
+}
+
+async function submitAssistantExpiry(event: Event): Promise<void> {
+  event.preventDefault();
+  const session = ownerSession;
+  const policy = selectedAssistantDetail;
+  const assistantId = selectedAssistantId;
+  if (
+    session === undefined ||
+    session.closed ||
+    policy === undefined ||
+    assistantId === undefined
+  ) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  const clear = asExpiryClear.checked;
+  let expiresAt: string | null = null;
+  if (!clear) {
+    const raw = asExpiryInput.value;
+    if (!raw) {
+      assistantExpiryStatus.textContent =
+        "Pick a time or choose to clear the expiry.";
+      assistantExpiryStatus.dataset.type = "error";
+      return;
+    }
+    expiresAt = new Date(raw).toISOString();
+  }
+  const mutationId = generateMutationId();
+  setModalBusy(asExpirySubmit, assistantExpiryStatus, true);
+  const result = await session.mutateAssistantProfile(assistantId, {
+    operation: "set_expiry",
+    mutationId,
+    expectedPolicyVersion: policy.version,
+    expiresAt,
+  });
+  asExpirySubmit.disabled = false;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    if (result.error.code === "outcome_unknown") {
+      const outcome = await resolveAssistantOutcome(mutationId);
+      if (outcome === "committed") {
+        closeActiveModal();
+        await loadAssistantList(assistantId);
+        await loadAssistantDetail(assistantId);
+        return;
+      }
+      assistantExpiryStatus.dataset.type = "error";
+      assistantExpiryStatus.textContent =
+        "The mutation is still pending; retry once the daemon confirms.";
+      return;
+    }
+    if (result.error.code === "request_rejected") {
+      assistantExpiryStatus.dataset.type = "conflict";
+      assistantExpiryStatus.textContent =
+        "Conflict: The policy changed concurrently. Close this dialog and retry.";
+      return;
+    }
+    assistantExpiryStatus.dataset.type = "error";
+    assistantExpiryStatus.textContent = `Expiry update failed: ${result.error.message || result.error.code}`;
+    return;
+  }
+  if (result.value.status === "committed") {
+    closeActiveModal();
+    await loadAssistantList(assistantId);
+    await loadAssistantDetail(assistantId);
+    return;
+  }
+  assistantExpiryStatus.dataset.type = "error";
+  assistantExpiryStatus.textContent = `Expiry update did not commit: ${result.value.status}`;
+}
+
+function openAssistantRotateModal(): void {
+  assistantRotateStatus.textContent = "";
+  assistantRotateStatus.removeAttribute("data-type");
+  openModal(assistantRotateModal, asRotateSubmit);
+}
+
+async function submitAssistantRotate(event: Event): Promise<void> {
+  event.preventDefault();
+  const session = ownerSession;
+  const policy = selectedAssistantDetail;
+  const assistantId = selectedAssistantId;
+  if (
+    session === undefined ||
+    session.closed ||
+    policy === undefined ||
+    assistantId === undefined
+  ) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  const mutationId = generateMutationId();
+  setModalBusy(asRotateSubmit, assistantRotateStatus, true);
+  const result = await session.mutateAssistantProfile(assistantId, {
+    operation: "rotate_credential",
+    mutationId,
+    expectedPolicyVersion: policy.version,
+  });
+  asRotateSubmit.disabled = false;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    if (result.error.code === "outcome_unknown") {
+      const outcome = await resolveAssistantOutcome(mutationId);
+      if (outcome === "committed") {
+        assistantRotateStatus.dataset.type = "ok";
+        assistantRotateStatus.textContent =
+          "Credential rotated after recovery. The policy version is unchanged; copy the configuration again.";
+        await loadAssistantList(assistantId);
+        await loadAssistantDetail(assistantId);
+        return;
+      }
+      assistantRotateStatus.dataset.type = "error";
+      assistantRotateStatus.textContent =
+        "The rotation is still pending; retry once the daemon confirms.";
+      return;
+    }
+    if (result.error.code === "request_rejected") {
+      assistantRotateStatus.dataset.type = "conflict";
+      assistantRotateStatus.textContent =
+        "Conflict: The policy changed concurrently. Close this dialog and retry.";
+      return;
+    }
+    assistantRotateStatus.dataset.type = "error";
+    assistantRotateStatus.textContent = `Rotation failed: ${result.error.message || result.error.code}`;
+    return;
+  }
+  if (result.value.status === "committed") {
+    assistantRotateStatus.dataset.type = "ok";
+    assistantRotateStatus.textContent =
+      result.value.credentialRotated === true
+        ? "Credential rotated. The policy version is unchanged; copy the configuration again."
+        : "Rotation acknowledged.";
+    await loadAssistantList(assistantId);
+    await loadAssistantDetail(assistantId);
+    return;
+  }
+  assistantRotateStatus.dataset.type = "error";
+  assistantRotateStatus.textContent = `Rotation did not commit: ${result.value.status}`;
+}
+
+async function openAssistantConfig(): Promise<void> {
+  const assistantId = selectedAssistantId;
+  const session = ownerSession;
+  if (session === undefined || session.closed || assistantId === undefined) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  assistantConfigStatus.textContent = "";
+  assistantConfigStatus.removeAttribute("data-type");
+  assistantConfigView.replaceChildren();
+  const loading = document.createElement("p");
+  loading.className = "review-placeholder";
+  loading.textContent = "Loading daemon configuration…";
+  assistantConfigView.appendChild(loading);
+  openModal(assistantConfigModal);
+
+  const result = await session.assistantConfig(assistantId);
+  if (ownerSession !== session || session.closed) return;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    assistantConfigView.replaceChildren();
+    const p = document.createElement("p");
+    p.className = "review-placeholder";
+    p.textContent = `Could not load configuration: ${result.error.message || result.error.code}`;
+    assistantConfigView.appendChild(p);
+    return;
+  }
+  renderAssistantConfig(result.value);
+}
+
+function descriptorBlock(
+  heading: string,
+  descriptor: {
+    command: string;
+    args: string[];
+    env: Record<string, string>;
+  },
+  copyText: string,
+  statusTarget: HTMLElement,
+): HTMLElement {
+  const section = document.createElement("section");
+  section.className = "assistant-config-block";
+  const h = document.createElement("h4");
+  h.textContent = heading;
+  section.appendChild(h);
+
+  const rows = document.createElement("div");
+  rows.className = "assistant-config-rows";
+  const command = document.createElement("div");
+  command.className = "assistant-config-line";
+  command.textContent = `${descriptor.command} ${descriptor.args.join(" ")}`;
+  rows.appendChild(command);
+  for (const [key, value] of Object.entries(descriptor.env)) {
+    const line = document.createElement("div");
+    line.className = "assistant-config-line assistant-config-env";
+    line.textContent = `${key}=${value}`;
+    rows.appendChild(line);
+  }
+  section.appendChild(rows);
+
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "assistant-copy-btn";
+  copy.textContent = `Copy ${heading} JSON`;
+  copy.addEventListener("click", () => {
+    void navigator.clipboard.writeText(copyText).then(
+      () => {
+        statusTarget.dataset.type = "ok";
+        statusTarget.textContent = `${heading} configuration copied to the clipboard.`;
+      },
+      () => {
+        statusTarget.dataset.type = "error";
+        statusTarget.textContent = "The clipboard refused the copy.";
+      },
+    );
+  });
+  section.appendChild(copy);
+  return section;
+}
+
+function renderAssistantConfig(
+  config: BrowserOwnerAssistantConfigResult,
+): void {
+  assistantConfigView.replaceChildren();
+  const tokenLine = document.createElement("p");
+  tokenLine.className = "assistant-config-tokenfile";
+  const tokenLabel = document.createElement("span");
+  tokenLabel.textContent = "Credential file path: ";
+  tokenLine.appendChild(tokenLabel);
+  const tokenPath = document.createElement("code");
+  tokenPath.textContent = config.tokenFile;
+  tokenLine.appendChild(tokenPath);
+  assistantConfigView.appendChild(tokenLine);
+
+  const genericNote = document.createElement("p");
+  genericNote.className = "form-hint";
+  genericNote.textContent =
+    "The token file path is the only credential surface here; the raw token is never returned or displayed.";
+  assistantConfigView.appendChild(genericNote);
+
+  assistantConfigView.appendChild(
+    descriptorBlock(
+      "Generic",
+      config.generic,
+      JSON.stringify(config.generic, null, 2),
+      assistantConfigStatus,
+    ),
+  );
+  assistantConfigView.appendChild(
+    descriptorBlock(
+      "Qwen",
+      config.qwen.mcpServers.memori,
+      JSON.stringify(config.qwen, null, 2),
+      assistantConfigStatus,
+    ),
+  );
+}
+
+async function runAssistantConnectionTest(): Promise<void> {
+  const assistantId = selectedAssistantId;
+  const session = ownerSession;
+  if (session === undefined || session.closed || assistantId === undefined) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  assistantTestStatus.textContent = "";
+  assistantTestStatus.removeAttribute("data-type");
+  assistantTestView.replaceChildren();
+  const loading = document.createElement("p");
+  loading.className = "review-placeholder";
+  loading.textContent = "Running connection test…";
+  assistantTestView.appendChild(loading);
+  assistantTestRun.disabled = true;
+
+  const result = await session.testAssistantConnection(assistantId);
+  assistantTestRun.disabled = false;
+  if (ownerSession !== session || session.closed) return;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    assistantTestView.replaceChildren();
+    const p = document.createElement("p");
+    p.className = "review-placeholder";
+    p.textContent = `Connection test could not run: ${result.error.message || result.error.code}`;
+    assistantTestView.appendChild(p);
+    return;
+  }
+  renderAssistantConnectionTest(result.value);
+}
+
+const CONNECTION_CHECK_LABELS: Array<
+  [keyof BrowserOwnerAssistantConnectionTestResult["checks"], string]
+> = [
+  ["daemonReachable", "Daemon reachable"],
+  ["profilePresent", "Profile present"],
+  ["profileEnabled", "Profile enabled"],
+  ["profileUnexpired", "Profile unexpired"],
+  ["credentialReadable", "Credential readable"],
+  ["credentialAccepted", "Credential accepted"],
+  ["identityMatched", "Identity matched"],
+  ["mcpStarted", "MCP child started"],
+  ["initializeOk", "Initialize handshake"],
+  ["toolSurfaceOk", "Tool surface"],
+  ["cleanShutdown", "Clean shutdown"],
+];
+
+function renderAssistantConnectionTest(
+  result: BrowserOwnerAssistantConnectionTestResult,
+): void {
+  assistantTestView.replaceChildren();
+  const headline = document.createElement("p");
+  headline.className = "assistant-test-headline";
+  headline.dataset.classification = result.classification;
+  headline.textContent =
+    ASSISTANT_CONNECTION_LABELS[result.classification] ?? result.classification;
+  assistantTestView.appendChild(headline);
+
+  const grid = document.createElement("div");
+  grid.className = "assistant-test-checks";
+  for (const [key, label] of CONNECTION_CHECK_LABELS) {
+    const item = document.createElement("span");
+    item.className = result.checks[key]
+      ? "assistant-test-check pass"
+      : "assistant-test-check fail";
+    item.textContent = `${result.checks[key] ? "yes" : "no"} — ${label}`;
+    grid.appendChild(item);
+  }
+  assistantTestView.appendChild(grid);
+
+  const meta = document.createElement("p");
+  meta.className = "assistant-test-meta";
+  meta.textContent =
+    `classification: ${result.classification} · duration: ${result.durationMs} ms` +
+    (result.observedToolCount === undefined
+      ? ""
+      : ` · tools observed: ${result.observedToolCount}`);
+  assistantTestView.appendChild(meta);
+}
+
+async function submitAssistantSimulation(event: Event): Promise<void> {
+  event.preventDefault();
+  const assistantId = selectedAssistantId;
+  const session = ownerSession;
+  if (session === undefined || session.closed || assistantId === undefined) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  const budgetRaw = asSimBudget.value.trim();
+  const budget = budgetRaw.length > 0 ? Number(budgetRaw) : undefined;
+  if (budget !== undefined && !positiveSafeInteger(budget)) {
+    assistantSimulateStatus.textContent =
+      "The token budget override must be a positive whole number.";
+    assistantSimulateStatus.dataset.type = "error";
+    return;
+  }
+  const mutationlessRequest = {
+    query: asSimQuery.value.trim() || undefined,
+    purpose: asSimPurpose.value.trim() || undefined,
+    projectId: asSimProject.value.trim() || undefined,
+    tokenBudget: budget,
+    includeActiveHandoff: asSimHandoff.checked || undefined,
+  };
+  asSimSubmit.disabled = true;
+  assistantSimulateStatus.textContent = "Running simulation…";
+  assistantSimulateStatus.removeAttribute("data-type");
+  const result = await session.simulateAssistantKnowledge(
+    assistantId,
+    mutationlessRequest,
+  );
+  asSimSubmit.disabled = false;
+  if (ownerSession !== session || session.closed) return;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    assistantSimulateStatus.dataset.type = "error";
+    assistantSimulateStatus.textContent = `Simulation failed: ${result.error.message || result.error.code}`;
+    return;
+  }
+  renderAssistantSimulation(result.value);
+  assistantSimulateStatus.dataset.type = "ok";
+  assistantSimulateStatus.textContent = "Simulation complete.";
+}
+
+function renderAssistantSimulation(
+  result: BrowserOwnerAssistantSimulationResult,
+): void {
+  assistantSimulateView.replaceChildren();
+  const summary = document.createElement("div");
+  summary.className = "assistant-sim-summary";
+  const rows: Array<[string, string]> = [
+    ["Selected", `${result.selectedCount} of max ${result.maxItems}`],
+    [
+      "Estimated tokens",
+      `${result.estimatedTokens} of ${result.effectiveTokenBudget}`,
+    ],
+    ["Truncated", result.truncated ? "yes" : "no"],
+    [
+      "Omitted reasons",
+      Object.entries(result.omittedReasonCounts)
+        .map(([reason, count]) => `${reason}=${count}`)
+        .join(", ") || "none",
+    ],
+    ["Effective query", result.effectiveQuery ?? "(none)"],
+    ["Effective purpose", result.effectivePurpose ?? "(none)"],
+    ["Effective project", result.effectiveProjectId ?? "(none)"],
+    ["Payload hash", result.payloadHash],
+  ];
+  for (const [label, value] of rows) {
+    const line = document.createElement("div");
+    line.className = "assistant-sim-line";
+    const strong = document.createElement("span");
+    strong.className = "assistant-policy-label";
+    strong.textContent = label;
+    line.appendChild(strong);
+    const valueNode = document.createElement("span");
+    valueNode.textContent = value;
+    line.appendChild(valueNode);
+    summary.appendChild(line);
+  }
+  assistantSimulateView.appendChild(summary);
+
+  const list = document.createElement("ul");
+  list.className = "assistant-sim-list";
+  list.setAttribute("aria-label", "Content-free simulation selections");
+  for (const item of result.selected) {
+    const li = document.createElement("li");
+    li.className = "assistant-sim-item";
+    li.textContent = `${item.title} · ${item.type} · ${item.sensitivity} · v${item.version}`;
+    list.appendChild(li);
+  }
+  if (result.selected.length === 0) {
+    const li = document.createElement("li");
+    li.className = "assistant-sim-item";
+    li.textContent = "No memories selected by the effective policy.";
+    list.appendChild(li);
+  }
+  assistantSimulateView.appendChild(list);
+}
+
+function wireAssistantControls(): void {
+  wireModal(
+    assistantCreateModal,
+    assistantCreateClose,
+    assistantCreateBackdrop,
+  );
+  wireModal(
+    assistantPolicyModal,
+    assistantPolicyClose,
+    assistantPolicyBackdrop,
+  );
+  wireModal(
+    assistantConfigModal,
+    assistantConfigClose,
+    assistantConfigBackdrop,
+  );
+  wireModal(assistantTestModal, assistantTestClose, assistantTestBackdrop);
+  wireModal(
+    assistantSimulateModal,
+    assistantSimulateClose,
+    assistantSimulateBackdrop,
+  );
+  wireModal(assistantStateModal, assistantStateClose, assistantStateBackdrop);
+  wireModal(
+    assistantExpiryModal,
+    assistantExpiryClose,
+    assistantExpiryBackdrop,
+  );
+  wireModal(
+    assistantRotateModal,
+    assistantRotateClose,
+    assistantRotateBackdrop,
+  );
+  assistantCreateBtn.addEventListener("click", () => {
+    assistantCreateStatus.textContent = "";
+    assistantCreateStatus.removeAttribute("data-type");
+    openModal(assistantCreateModal, asCreateId);
+  });
+  asCreateCancel.addEventListener("click", closeActiveModal);
+  assistantCreateForm.addEventListener("submit", (event) => {
+    void submitAssistantCreate(event);
+  });
+  assistantListRetry.addEventListener("click", () => {
+    void loadAssistantList();
+  });
+  assistantRefreshBtn.addEventListener("click", () => {
+    void loadAssistantList();
+  });
+  assistantPolicyBtn.addEventListener("click", openAssistantPolicyEditor);
+  assistantPolicyForm.addEventListener("submit", (event) => {
+    void submitAssistantPolicy(event);
+  });
+  asPolicyCancel.addEventListener("click", closeActiveModal);
+  assistantConfigBtn.addEventListener("click", () => {
+    void openAssistantConfig();
+  });
+  assistantConfigDone.addEventListener("click", closeActiveModal);
+  assistantTestBtn.addEventListener("click", () => {
+    openModal(assistantTestModal);
+    void runAssistantConnectionTest();
+  });
+  assistantTestRun.addEventListener("click", () => {
+    void runAssistantConnectionTest();
+  });
+  assistantTestDone.addEventListener("click", closeActiveModal);
+  assistantSimulateBtn.addEventListener("click", () => {
+    assistantSimulateStatus.textContent = "";
+    assistantSimulateStatus.removeAttribute("data-type");
+    openModal(assistantSimulateModal, asSimQuery);
+  });
+  assistantSimulateForm.addEventListener("submit", (event) => {
+    void submitAssistantSimulation(event);
+  });
+  asSimCancel.addEventListener("click", closeActiveModal);
+  assistantEnableDisableBtn.addEventListener("click", () => {
+    const policy = selectedAssistantDetail;
+    if (policy === undefined) return;
+    openAssistantStateModal(policy.enabled ? "disable" : "enable");
+  });
+  asStateCancel.addEventListener("click", closeActiveModal);
+  assistantStateForm.addEventListener("submit", (event) => {
+    void submitAssistantState(event);
+  });
+  assistantExpiryBtn.addEventListener("click", openAssistantExpiryModal);
+  assistantExpiryForm.addEventListener("submit", (event) => {
+    void submitAssistantExpiry(event);
+  });
+  asExpiryCancel.addEventListener("click", closeActiveModal);
+  assistantRotateBtn.addEventListener("click", openAssistantRotateModal);
+  assistantRotateForm.addEventListener("submit", (event) => {
+    void submitAssistantRotate(event);
+  });
+  asRotateCancel.addEventListener("click", closeActiveModal);
+  assistantDetailBack.addEventListener("click", () => {
+    discardAssistantDetail();
+  });
+  assistantDetailRetry.addEventListener("click", () => {
+    if (selectedAssistantId !== undefined) {
+      void loadAssistantDetail(selectedAssistantId);
+    }
+  });
+}
+
+function discardAssistantDetail(): void {
+  const row = selectedAssistantButton;
+  if (row !== undefined) {
+    row.removeAttribute("aria-current");
+  }
+  selectedAssistantId = undefined;
+  selectedAssistantDetail = undefined;
+  selectedAssistantButton = undefined;
+  renderAssistantDetailState("idle");
+  if (row !== undefined) {
+    row.focus({ preventScroll: true });
+  } else {
+    assistantDetailTitle.focus({ preventScroll: true });
+  }
+}
+
+wireAssistantControls();

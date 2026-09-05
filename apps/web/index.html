@@ -42,6 +42,9 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         <a id="memory-nav" class="nav-locked" href="#memory-library"
           >Memory Library · locked</a
         >
+        <a id="assistant-nav" class="nav-locked" href="#assistant-profiles"
+          >Assistants · locked</a
+        >
         <button
           id="quick-capture-open"
           class="quick-capture-nav-btn"
@@ -1005,6 +1008,750 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                   Permanently Delete
                 </button>
                 <button id="delete-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="assistant-profiles"
+        class="assistant-profiles"
+        aria-labelledby="assistant-title"
+        data-assistant-state="locked"
+      >
+        <header class="library-heading">
+          <div>
+            <h2 id="assistant-title">Assistant Profiles</h2>
+            <p>
+              Content-free policy administration for local assistants. Selecting
+              a profile reveals its policy state, structured Policy Editor,
+              daemon configuration, connection test, and retrieval simulator.
+            </p>
+          </div>
+          <div class="library-top-actions">
+            <button id="assistant-refresh-btn" type="button" disabled>
+              Refresh
+            </button>
+            <button
+              id="assistant-create-btn"
+              class="quick-capture-btn"
+              type="button"
+              disabled
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+              >
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              <span>New Assistant</span>
+            </button>
+          </div>
+        </header>
+
+        <div
+          id="assistant-status"
+          class="library-status"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          <span class="library-status-shape" aria-hidden="true"></span>
+          <div>
+            <h3 id="assistant-status-title">Owner session required</h3>
+            <p id="assistant-status-detail">
+              Unlock the private owner session above to administer assistant
+              profiles and policy versions.
+            </p>
+          </div>
+        </div>
+
+        <div class="library-workspace">
+          <section
+            class="library-queue"
+            aria-labelledby="assistant-queue-title"
+            aria-busy="false"
+          >
+            <div class="review-pane-heading">
+              <div>
+                <h3 id="assistant-queue-title">Assistant profiles</h3>
+                <p id="assistant-list-meta">No owner data loaded</p>
+              </div>
+              <button id="assistant-list-retry" type="button" hidden>
+                Refresh list
+              </button>
+            </div>
+            <ul
+              id="assistant-list"
+              aria-label="Owner assistant profile summaries"
+            ></ul>
+          </section>
+
+          <article
+            id="assistant-detail-panel"
+            class="memory-detail-panel"
+            aria-labelledby="assistant-detail-title"
+            aria-busy="false"
+            data-detail-state="idle"
+            tabindex="-1"
+          >
+            <div class="review-pane-heading">
+              <div>
+                <h3 id="assistant-detail-title" tabindex="-1">
+                  Assistant detail
+                </h3>
+                <p id="assistant-detail-meta">No assistant selected</p>
+              </div>
+              <div class="review-detail-actions">
+                <button id="assistant-detail-back" type="button" hidden>
+                  Back to profile list
+                </button>
+                <button id="assistant-detail-retry" type="button" hidden>
+                  Retry detail
+                </button>
+              </div>
+            </div>
+
+            <div id="assistant-actions-bar" class="memory-actions-bar" hidden>
+              <button id="assistant-policy-btn" type="button">
+                Policy Editor
+              </button>
+              <button id="assistant-config-btn" type="button">
+                View Config
+              </button>
+              <button id="assistant-test-btn" type="button">
+                Connection test
+              </button>
+              <button id="assistant-simulate-btn" type="button">
+                Simulate retrieval
+              </button>
+              <button id="assistant-enable-disable-btn" type="button">
+                Disable assistant
+              </button>
+              <button id="assistant-expiry-btn" type="button">
+                Set expiry
+              </button>
+              <button id="assistant-rotate-btn" type="button">
+                Rotate credential
+              </button>
+            </div>
+
+            <div id="assistant-detail-content" class="memory-detail-content">
+              <p id="assistant-detail-placeholder" class="review-placeholder">
+                Select a content-free assistant profile after unlocking to
+                inspect its policy state and administration controls.
+              </p>
+            </div>
+
+            <section
+              id="assistant-policy-panel"
+              class="memory-history-panel"
+              hidden
+              aria-labelledby="assistant-policy-title"
+            >
+              <div class="history-pane-heading">
+                <h4 id="assistant-policy-title">Active policy</h4>
+                <p id="assistant-policy-meta">Content-free policy snapshot</p>
+              </div>
+              <div
+                id="assistant-policy-view"
+                class="assistant-policy-view"
+              ></div>
+            </section>
+          </article>
+        </div>
+
+        <p class="library-session-line">
+          Owner session <span id="owner-assistant-session">Locked</span>
+        </p>
+
+        <div
+          id="assistant-create-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assistant-create-title"
+        >
+          <div class="modal-backdrop" id="assistant-create-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="assistant-create-title">New Assistant Profile</h3>
+              <button
+                id="assistant-create-close"
+                type="button"
+                aria-label="Close assistant creation"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="assistant-create-form" novalidate>
+              <p class="form-hint">
+                New assistants start disabled with a conservative deny-all
+                policy: no scopes, no memory types, no purposes, a normal
+                sensitivity ceiling, small budgets, and preview required.
+              </p>
+              <p
+                id="assistant-create-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+
+              <label for="as-create-id"
+                >Assistant ID <span class="req">*</span></label
+              >
+              <input
+                id="as-create-id"
+                type="text"
+                maxlength="64"
+                required
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="e.g. research-copilot"
+              />
+
+              <label for="as-create-name"
+                >Display Name <span class="req">*</span></label
+              >
+              <input
+                id="as-create-name"
+                type="text"
+                maxlength="256"
+                required
+                placeholder="Human-readable name"
+              />
+
+              <div class="modal-actions">
+                <button id="as-create-submit" type="submit" class="btn-signal">
+                  Create profile
+                </button>
+                <button id="as-create-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div
+          id="assistant-policy-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assistant-policy-editor-title"
+        >
+          <div class="modal-backdrop" id="assistant-policy-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="assistant-policy-editor-title">Policy Editor</h3>
+              <button
+                id="assistant-policy-close"
+                type="button"
+                aria-label="Close Policy Editor"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="assistant-policy-form" novalidate>
+              <p class="form-hint">
+                Updates are versioned: the editor submits against the policy
+                version it loaded and rejects if the policy changed meanwhile.
+                Everything not explicitly allowed stays denied.
+              </p>
+              <p
+                id="assistant-policy-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+
+              <p id="assistant-policy-version-line" class="form-hint"></p>
+
+              <label for="as-policy-name">Display Name</label>
+              <input
+                id="as-policy-name"
+                type="text"
+                maxlength="256"
+                autocomplete="off"
+              />
+
+              <label for="as-policy-ceiling">Sensitivity ceiling</label>
+              <select id="as-policy-ceiling">
+                <option value="normal">Normal</option>
+                <option value="personal">Personal</option>
+                <option value="private">Private</option>
+                <option value="highly_sensitive">Highly Sensitive</option>
+              </select>
+
+              <fieldset class="policy-fieldset">
+                <legend>Allowed scopes (empty allows nothing)</legend>
+                <div id="as-policy-scopes" class="policy-check-grid">
+                  <label class="check-control"
+                    ><input type="checkbox" value="global" /><span
+                      >Global</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="workspace" /><span
+                      >Workspace</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="project" /><span
+                      >Project</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="person" /><span
+                      >Person</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="organization" /><span
+                      >Organization</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="topic" /><span
+                      >Topic</span
+                    ></label
+                  >
+                </div>
+              </fieldset>
+
+              <fieldset class="policy-fieldset">
+                <legend>Allowed memory types</legend>
+                <div id="as-policy-types" class="policy-check-grid">
+                  <label class="check-control"
+                    ><input type="checkbox" value="identity" /><span
+                      >Identity</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="preference" /><span
+                      >Preference</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="boundary" /><span
+                      >Boundary</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="project" /><span
+                      >Project</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="decision" /><span
+                      >Decision</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="procedure" /><span
+                      >Procedure</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="commitment" /><span
+                      >Commitment</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="relationship" /><span
+                      >Relationship</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="correction" /><span
+                      >Correction</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="temporary" /><span
+                      >Temporary</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="handoff" /><span
+                      >Handoff</span
+                    ></label
+                  >
+                  <label class="check-control"
+                    ><input type="checkbox" value="reference" /><span
+                      >Reference</span
+                    ></label
+                  >
+                </div>
+              </fieldset>
+
+              <label for="as-policy-purposes"
+                >Allowed purposes (comma-separated)</label
+              >
+              <input
+                id="as-policy-purposes"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="e.g. research, planning"
+              />
+
+              <div class="form-grid-2">
+                <div>
+                  <label for="as-policy-project">Default project id</label>
+                  <input
+                    id="as-policy-project"
+                    type="text"
+                    maxlength="128"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+                <div>
+                  <label for="as-policy-preview">Preview required</label>
+                  <label class="check-control">
+                    <input id="as-policy-preview" type="checkbox" checked />
+                    <span>Require preview before propose</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div>
+                  <label for="as-policy-budget">Token budget (1–20000)</label>
+                  <input
+                    id="as-policy-budget"
+                    type="number"
+                    min="1"
+                    max="20000"
+                    required
+                  />
+                </div>
+                <div>
+                  <label for="as-policy-maxitems">Max items (1–1000)</label>
+                  <input
+                    id="as-policy-maxitems"
+                    type="number"
+                    min="1"
+                    max="1000"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div class="modal-actions">
+                <button id="as-policy-submit" type="submit" class="btn-signal">
+                  Save policy version
+                </button>
+                <button id="as-policy-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div
+          id="assistant-config-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assistant-config-title"
+        >
+          <div class="modal-backdrop" id="assistant-config-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="assistant-config-title">Daemon Configuration</h3>
+              <button
+                id="assistant-config-close"
+                type="button"
+                aria-label="Close configuration"
+              >
+                ✕
+              </button>
+            </div>
+            <p
+              id="assistant-config-status"
+              class="modal-status"
+              role="status"
+              aria-live="polite"
+            ></p>
+            <div id="assistant-config-view" class="assistant-config-view">
+              <p class="review-placeholder">No configuration loaded.</p>
+            </div>
+            <div class="modal-actions">
+              <button id="assistant-config-done" type="button">Done</button>
+            </div>
+          </div>
+        </div>
+
+        <div
+          id="assistant-test-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assistant-test-title"
+        >
+          <div class="modal-backdrop" id="assistant-test-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="assistant-test-title">Connection Test</h3>
+              <button
+                id="assistant-test-close"
+                type="button"
+                aria-label="Close connection test"
+              >
+                ✕
+              </button>
+            </div>
+            <p class="form-hint">
+              Spawns a real official MCP SDK child against this daemon and
+              classifies the outcome. It reports pass or failure only and never
+              asserts a live connection state.
+            </p>
+            <p
+              id="assistant-test-status"
+              class="modal-status"
+              role="status"
+              aria-live="polite"
+            ></p>
+            <div id="assistant-test-view" class="assistant-test-view">
+              <p class="review-placeholder">No connection test result yet.</p>
+            </div>
+            <div class="modal-actions">
+              <button id="assistant-test-run" type="button" class="btn-signal">
+                Run connection test
+              </button>
+              <button id="assistant-test-done" type="button">Done</button>
+            </div>
+          </div>
+        </div>
+
+        <div
+          id="assistant-simulate-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assistant-simulate-title"
+        >
+          <div class="modal-backdrop" id="assistant-simulate-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="assistant-simulate-title">Retrieval Simulator</h3>
+              <button
+                id="assistant-simulate-close"
+                type="button"
+                aria-label="Close retrieval simulator"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="assistant-simulate-form" novalidate>
+              <p class="form-hint">
+                Owner-only dry run of this assistant's effective selection.
+                Results are content-free titles and counts; nothing is written
+                to the audit log.
+              </p>
+              <p
+                id="assistant-simulate-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+
+              <div class="form-grid-2">
+                <div>
+                  <label for="as-sim-query">Query</label>
+                  <input
+                    id="as-sim-query"
+                    type="text"
+                    maxlength="256"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+                <div>
+                  <label for="as-sim-purpose">Purpose</label>
+                  <input
+                    id="as-sim-purpose"
+                    type="text"
+                    maxlength="128"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div>
+                  <label for="as-sim-project">Project id (optional)</label>
+                  <input
+                    id="as-sim-project"
+                    type="text"
+                    maxlength="128"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+                <div>
+                  <label for="as-sim-budget"
+                    >Token budget override (1–20000)</label
+                  >
+                  <input id="as-sim-budget" type="number" min="1" max="20000" />
+                </div>
+              </div>
+
+              <label class="check-control">
+                <input id="as-sim-handoff" type="checkbox" />
+                <span>Include active handoff</span>
+              </label>
+
+              <div class="modal-actions">
+                <button id="as-sim-submit" type="submit" class="btn-signal">
+                  Run simulation
+                </button>
+                <button id="as-sim-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+            <div id="assistant-simulate-view" class="assistant-sim-view">
+              <p class="review-placeholder">No simulation result yet.</p>
+            </div>
+          </div>
+        </div>
+
+        <div
+          id="assistant-state-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assistant-state-title"
+        >
+          <div class="modal-backdrop" id="assistant-state-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="assistant-state-title">Confirm</h3>
+              <button
+                id="assistant-state-close"
+                type="button"
+                aria-label="Close confirmation"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="assistant-state-form" novalidate>
+              <p id="assistant-state-consequence" class="form-hint"></p>
+              <p
+                id="assistant-state-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+              <div class="modal-actions">
+                <button id="as-state-submit" type="submit" class="btn-signal">
+                  Confirm
+                </button>
+                <button id="as-state-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div
+          id="assistant-expiry-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assistant-expiry-title"
+        >
+          <div class="modal-backdrop" id="assistant-expiry-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="assistant-expiry-title">Set Credential Expiry</h3>
+              <button
+                id="assistant-expiry-close"
+                type="button"
+                aria-label="Close expiry editor"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="assistant-expiry-form" novalidate>
+              <p class="form-hint">
+                An expired assistant fails closed across all four MCP operations
+                until the expiry is cleared. The daemon clock is authoritative.
+              </p>
+              <p
+                id="assistant-expiry-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+
+              <label for="as-expiry-input">Expires at (local time)</label>
+              <input id="as-expiry-input" type="datetime-local" />
+
+              <label class="check-control">
+                <input id="as-expiry-clear" type="checkbox" />
+                <span>Clear expiry (no scheduled expiry)</span>
+              </label>
+
+              <div class="modal-actions">
+                <button id="as-expiry-submit" type="submit" class="btn-signal">
+                  Save expiry
+                </button>
+                <button id="as-expiry-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div
+          id="assistant-rotate-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assistant-rotate-title"
+        >
+          <div class="modal-backdrop" id="assistant-rotate-backdrop"></div>
+          <div class="modal-card" role="document">
+            <div class="modal-header">
+              <h3 id="assistant-rotate-title">Rotate Credential</h3>
+              <button
+                id="assistant-rotate-close"
+                type="button"
+                aria-label="Close credential rotation"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="assistant-rotate-form" novalidate>
+              <div class="callout-danger">
+                <strong>Token-only rotation</strong>
+                <p>
+                  The daemon replaces the assistant token file at its private
+                  path and increments nothing in the policy: the policy version
+                  does not change. The raw token is never displayed; copy the
+                  configuration again afterwards.
+                </p>
+              </div>
+              <p
+                id="assistant-rotate-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+              <div class="modal-actions">
+                <button id="as-rotate-submit" type="submit" class="btn-signal">
+                  Rotate credential
+                </button>
+                <button id="as-rotate-cancel" type="button">Cancel</button>
               </div>
             </form>
           </div>

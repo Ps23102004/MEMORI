@@ -755,7 +755,9 @@ async function runMemoryLightPhase(page, viewport, shots) {
   );
   if (viewport.width <= 820) {
     assert(
-      !(await page.locator(".library-queue").isVisible()),
+      !(await page
+        .locator('section.library-queue[aria-labelledby="library-queue-title"]')
+        .isVisible()),
       `${label} memory queue stayed visible in the single-pane detail`,
     );
   }

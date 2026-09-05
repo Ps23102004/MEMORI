@@ -229,7 +229,101 @@ the exact next action (`P0-POLICY-UI-B`).
 - Verification: 431/431 tests passing, 25/25 a11y tests passing, 0 typecheck errors,
   0 lint errors, 158 formatted files, deterministic builds.
 
-## P0-CRUD-F1C browser evidence correction (current)
+## P0-POLICY-UI-B Assistant Profiles and Policy Editor UI (current)
+
+### Scope shipped
+
+The owner web app now renders the accepted P0-POLICY-UI-A backend as a full
+Assistant Profiles surface (all changes in `apps/web/src/main.ts`,
+`apps/web/index.html`, `apps/web/src/styles.css`; no daemon, schema, or MCP
+change):
+
+- Assistant navigation entry beside Memory Library/Review Inbox, locked-state
+  aware; auto-load after unlock; a content-free summary list (display name,
+  id, enabled/disabled/expired badges, policy version) with selection
+  preserved across reloads and focus restored to the selected row on Back.
+- Content-free detail view with a fully structured policy snapshot
+  (scope allow-list with identifiers, memory types, purposes, sensitivity
+  ceiling, token budget, max items, preview requirement, expiry or "never"),
+  authoritative `propose-only writes` disclosure, and no raw JSON editing.
+- Conservative deny-all creation dialog (display name, positive token budget,
+  non-global scopes require identifiers), producing v1 disabled profiles.
+- Structured Policy Editor committing versioned `update` mutations; definitive
+  conflicts surface exact copy ("Conflict: The policy changed concurrently …")
+  with the draft preserved and a Refresh path; every mutation posts
+  `mutationId` + `expectedPolicyVersion` through the browser CSRF ceremony.
+- Two-step enable/disable confirmation modals with explicit fail-closed
+  consequence copy; credential expiry set/clear with local-time input;
+  token-only rotation (no policy-version bump); all through `role="dialog"`
+  modals with Escape/backdrop dismiss and opener focus restore.
+- Configuration view — the only token-file-path disclosure — showing
+  copyable Generic and Qwen descriptor JSON (never token content); a
+  connection test dialog that auto-runs once per open and renders only
+  pass/fail classifications ("Connection test passed", "Connection test did
+  not pass: profile expired", …) with no invented status lights or
+  animations; an owner-only content-free simulator (structured policy inputs,
+  seeded vault content, titles and `payloadHash` evidence, never body text).
+- `outcome_unknown` resolution strictly through
+  `GET /v1/owner/assistant-mutations/:id` (one status read, no retry), with
+  refresh/reselect recovery; assistant objects and dialog drafts purged on
+  Lock; mobile single-pane behavior matching the Memory Library; the
+  `--signal-deep` token fixing `.badge-assistant-enabled` WCAG AA contrast in
+  light and dark schemes; owner/health disabled buttons rendered with solid
+  `--signal-strong` instead of opacity.
+
+### Product defects the gate exposed and fixed
+
+- The browser-owner parser rejected policy `createdAt`/`updatedAt` fields, so
+  every real assistant list response failed as malformed; the parser now
+  accepts the exact canonical optionals.
+- `renderAssistantDetail` could leave a stale "Loading…" panel after a failed
+  load; failure paths now render truthful error states.
+- Post-mutation reloads reset the selection, stranding the operator on the
+  list; `loadAssistantList(keepAssistantId)` now preserves selection across
+  all nine reload call sites.
+- `discardAssistantDetail` left focus stranded; it restores row focus.
+- A version conflict left no in-UI recovery path; a Refresh button now
+  reloads the profile list.
+
+### Verification
+
+- `pnpm typecheck` 0 errors; `pnpm lint` PASS; `pnpm format` PASS;
+  `pnpm test` 525/525 (unit 268/268, integration 277/277, security 327/327
+  across 32 discovered `*.test.ts` files, including the new 34-contract
+  `tests/web-policy-ui.test.ts` assistant UI suite and the new
+  gate-existence contract); `pnpm test:a11y` 26/26; production build PASS.
+- New built browser gate `scripts/web-policy-e2e.mjs` (wired as
+  `test:e2e:web-policy:built` inside `test:e2e:built`) PASS:
+  `viewports=5 journey=1024x768 axeSeriousCritical=0` with exact journey
+  counters `assistantListReads=9 assistantDetailReads=11 assistantCreates=1
+assistantMutations=8 assistantMutationStatusReads=1 assistantConfigReads=1
+assistantConnectionTests=3 assistantSimulations=1
+assistantCsrfCeremonies=13` and `unexpected=0` asserted per viewport; the
+  non-journey viewports assert exactly one detail read (auto-load) and zero
+  assistant mutations. The gate drives create → policy v2 → deterministic
+  server-side conflict → v3 → enable (v4) → configuration → connection test
+  (success, then expiry-driven `profile expired`) → simulator (one
+  preview-parity match, canonical text absent from the page) → expiry
+  set/clear → rotation → disable → a held `outcome_unknown` mutation (route
+  held ~11s, resolved via the status route) → cookie/storage/token-leak
+  checks → axe scans → Lock purge, and asserts the daemon CSRF cookie stays
+  `HttpOnly`/`SameSite=Strict`/`Path=/v1/…` with no JS-readable bearer or
+  assistant state and no "online" wording anywhere.
+- Eleven durable screenshots in `docs/screenshots/web-policy/`: desktop
+  create, list, detail, policy editor, configuration, connection test,
+  simulator form, simulator result; mobile list and detail; dark and
+  high-contrast library.
+- Web artifacts after this checkpoint: html 64,659 `53073ede…`, js 267,908
+  `8d3743f7…`, css 45,171 `7fec8211…`; daemon/CLI/MCP bundles unchanged and
+  deterministic. Two consecutive builds emitted the identical ten-artifact
+  manifest: cli 168,999 `54ae5b57`; handoff worker 20,089 `101e8f80`; daemon
+  index 1,458,704 `242faa59`; proposal worker 18,315 `ea7ccf9b`; related
+  worker 23,019 `bf0e3f43` (correcting a `bf0e8f43` transcription typo in the
+  previous checkpoint's prose; the built bytes are unchanged); server
+  1,457,416 `5e1cadab`; mcp 1,408,577 `5b730697`; web html 64,659 `53073ede`;
+  web js 267,908 `8d3743f7`; web css 45,171 `7fec8211`.
+
+## P0-CRUD-F1C browser evidence correction
 
 ### Confirmed gaps corrected
 
@@ -293,7 +387,7 @@ memoryCsrfCeremonies=25` with `unexpected === 0` asserted per viewport.
   three web artifacts changed (css 41,575 `f464ce51`, js 211,873 `eabeedbf`,
   html 37,892 `4673fc03`), consistent with a web-only correction.
 
-## P0-POLICY-UI-A owner assistant profile backend (current)
+## P0-POLICY-UI-A owner assistant profile backend
 
 ### Scope shipped
 
@@ -388,10 +482,11 @@ reviewRoutes=23`) and `pnpm test:e2e:built`.
 ### Not implemented
 
 - The visual Assistant Profiles screen and Policy Editor UI
-  (`P0-POLICY-UI-B`) are deliberately not built; no owner web surface or
-  browser route was added and no UI screenshot was taken. Context Passport UI
-  remains untouched. F1C browser evidence correction has since shipped as its
-  own checkpoint.
+  (`P0-POLICY-UI-B`) were deliberately not built in this checkpoint; no owner
+  web surface or browser route was added and no UI screenshot was taken.
+  Context Passport UI remains untouched. F1C browser evidence correction and
+  the P0-POLICY-UI-B Assistant Profiles UI have since shipped as their own
+  checkpoints.
 
 ## P0-CRUD-F1A owner memory library reads
 

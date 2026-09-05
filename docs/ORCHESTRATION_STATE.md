@@ -23,15 +23,20 @@
 - P0-CRUD-F1C owner memory library, quick capture, and owner CRUD UI checkpoint: `43a1874`
 - P0-CRUD-F1C browser evidence correction checkpoint: this commit
 - P0-POLICY-UI-A owner assistant profile backend checkpoint: `eacfdbe`
+- P0-POLICY-UI-B Assistant Profiles/Policy Editor UI checkpoint: this commit
 - Baseline audit date: 2026-08-30
 
 ## Working tree
 
-- This state records the F1C browser evidence correction (built CRUD journey,
-  exact memory route counters, 1024x768 viewport, cookie/storage truth, durable
-  screenshots, canonical vocabulary/parser/contrast/selection/purge fixes) and
-  the shipped P0-POLICY-UI-A owner assistant profile backend and client slice
-  on top of the P0-CRUD-F1C owner Memory Library, Quick Capture, and owner CRUD
+- This state records the P0-POLICY-UI-B Assistant Profiles/Policy Editor UI
+  (locked-state navigation, content-free list/detail, deny-all creation,
+  versioned Policy Editor, two-step enable/disable, expiry, token-only
+  rotation, token-path-only configuration view, connection-test
+  classifications, owner-only simulator, `outcome_unknown` status-route
+  recovery, Lock purge, exact route counters, five-viewport axe-clean built
+  gate, durable screenshots), the F1C browser evidence correction, and the
+  shipped P0-POLICY-UI-A owner assistant profile backend and client slice on
+  top of the P0-CRUD-F1C owner Memory Library, Quick Capture, and owner CRUD
   UI slice, the P0-CRUD-F1B versioned owner memory mutations and
   history slice, the P0-CRUD-F1A owner memory library read slice, the
   P0-WEB-F3 proposal decision lifecycle, the independently re-verified
@@ -289,14 +294,20 @@ action.
 
 - `pnpm typecheck`, `pnpm lint`, `pnpm format:check` (162 maintained files),
   and `git diff --check` — PASS.
-- `pnpm test` — PASS, 490/490 full (unit 233/233, integration 277/277,
-  security 327/327, a11y 26/26) across 31 discovered `*.test.ts` files.
-- `pnpm verify` — PASS end to end including built smoke and the five-viewport
-  Playwright/axe gate with a real edit-and-approve decision flow and the built
-  Memory Library CRUD journey (`viewports=5 axeSeriousCritical=0 axeAll=0
-reviewRoutes=23 memoryListReads=18 memoryDetailReads=14 memoryHistoryReads=1
+- `pnpm test` — PASS, 525/525 full (unit 268/268, integration 277/277,
+  security 327/327, a11y 26/26) across 32 discovered `*.test.ts` files.
+- `pnpm verify` — PASS end to end including built smoke and both
+  five-viewport Playwright/axe gates: the review/memory gate with a real
+  edit-and-approve decision flow and built Memory Library CRUD journey
+  (`viewports=5 axeSeriousCritical=0 axeAll=0 reviewRoutes=23
+memoryListReads=18 memoryDetailReads=14 memoryHistoryReads=1
 memoryCreates=2 memoryMutations=5 memoryMutationStatusReads=1
-memoryCsrfCeremonies=25`).
+memoryCsrfCeremonies=25`) and the new Assistant Profiles policy journey gate
+  (`viewports=5 journey=1024x768 axeSeriousCritical=0 assistantListReads=9
+assistantDetailReads=11 assistantCreates=1 assistantMutations=8
+assistantMutationStatusReads=1 assistantConfigReads=1
+assistantConnectionTests=3 assistantSimulations=1
+assistantCsrfCeremonies=13`), both with `unexpected=0`.
 - `pnpm test:e2e:built` — PASS with the daemon bundle externalizing the MCP
   SDK so the built server spawns real official-SDK MCP children.
 - Two consecutive production builds emitted the identical ten-artifact
@@ -304,11 +315,12 @@ memoryCsrfCeremonies=25`).
 
 ## Exact next action
 
-Implement `P0-POLICY-UI-B`: the visual Assistant Profiles screen and Policy
-Editor UI — the responsive owner interface for browsing profiles, inspecting
-content-free details, creating profiles with conservative deny-all browser
-defaults, and performing versioned update/enable/disable/set_expiry/
-rotate_credential mutations with two-step confirmation and outcome recovery,
-consuming the strict wire contracts and browser-owner session transport
-completed in P0-POLICY-UI-A. No raw token content may be displayed anywhere.
-Keep the benchmark artifact-policy correction and release hardening visible.
+Implement `P0-CONTEXT-UI`: the visual Context Passport UI over the existing
+context-passport backend surface, under the same rules that governed
+P0-POLICY-UI-B — content-free list rows, explicit-selection detail
+disclosure, structured versioned editing with preserved-draft conflicts,
+two-step destructive confirmations, owner-only surfaces, strict text DOM,
+Lock purge, exact per-viewport route counters in the built browser gate, and
+zero axe serious/critical violations. No raw token content may be displayed
+anywhere, and the assistant MCP surface stays exactly four tools. Keep the
+benchmark artifact-policy correction and release hardening visible.

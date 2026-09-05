@@ -244,9 +244,10 @@ describe(
       );
       assert.ok(main.includes("session.proposalDetail(proposalId, {"));
       assert.ok(
-        main.includes(
-          "if (result.value.status.vault.available) void loadProposalList();",
-        ),
+        main.includes("if (result.value.status.vault.available) {") &&
+          main.includes("void loadProposalList();") &&
+          main.includes("void loadMemoryList();") &&
+          main.includes("void loadAssistantList();"),
       );
       const listStart = main.indexOf("async function loadProposalList(");
       const listEnd = main.indexOf(
@@ -411,6 +412,12 @@ describe(
           main.includes(required),
           `missing decision guard: ${required}`,
         );
+      const decisionSlice = main.slice(
+        main.indexOf("function resetDecisionUi(): void {"),
+        main.indexOf("function wireReviewControls(") === -1
+          ? main.indexOf("// ---- Assistant Profiles")
+          : main.indexOf("function wireReviewControls("),
+      );
       for (const forbidden of [
         "clipboard",
         "history.pushState",
@@ -418,9 +425,21 @@ describe(
         "sessionStorage",
       ])
         assert.ok(
-          !main.includes(forbidden),
+          !decisionSlice.includes(forbidden),
           `unexpected review authority: ${forbidden}`,
         );
+      {
+        const assistantSlice = main.slice(
+          main.indexOf("// ---- Assistant Profiles"),
+        );
+        const clipboardUses = assistantSlice.match(/clipboard/g) ?? [];
+        assert.ok(clipboardUses.length >= 1);
+        assert.ok(
+          !main
+            .slice(0, main.indexOf("// ---- Assistant Profiles"))
+            .includes("clipboard"),
+        );
+      }
       const storageWrites = [
         ...main.matchAll(/localStorage\.setItem\(([^\n]+)/g),
       ];

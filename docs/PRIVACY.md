@@ -71,8 +71,19 @@ Connection-test results are content-free classifications; the probe never
 echoes child-process output, token material, or headers. The knowledge
 simulator is owner-only, returns policy-parity evidence (`payloadHash` and the
 memory identifiers an authorized assistant would receive), and writes no
-access receipts. The visual Assistant Profiles/Policy Editor UI is not
-implemented.
+access receipts.
+
+The Assistant Profiles/Policy Editor UI (P0-POLICY-UI-B) keeps these
+properties in the browser: the configuration dialog is the only UI surface
+that discloses the token-file path and it never displays token content
+(copy actions copy only the generated generic or Qwen descriptor JSON);
+connection-test results render pass/fail classifications and counts only;
+the retrieval simulator is owner-only and renders content-free titles and
+counts with the payload-hash line, never memory body text; profile lists and
+detail views expose policy state (identifiers, versions, budgets, scope and
+type allow-lists) but never memory content; and Lock, authentication
+rejection, and asynchronous session close purge every assistant object,
+dialog draft, and status message.
 
 The maintained browser regression gate creates only disposable synthetic vault
 content and private temporary credentials, redacts process diagnostics, and

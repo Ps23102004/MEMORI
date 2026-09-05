@@ -127,6 +127,23 @@
     and return content-free classifications without child stdout/stderr echo;
     the knowledge simulator is owner-only, mirrors preview parity by
     `payloadHash`, and writes no access receipts.
+17. **Assistant profile tampering or disclosure through the browser UI** —
+    P0-POLICY-UI-B renders the same owner-only contract with no new routes.
+    The Policy Editor commits only versioned `update` mutations carrying the
+    snapshot's `expectedPolicyVersion`; definitive conflicts surface without
+    retrying and without destroying the operator draft; enable/disable and
+    rotation require explicit two-step confirmation stating the fail-closed
+    consequence; `outcome_unknown` is resolved only through the durable
+    mutation-status route with one status read and never retried or
+    duplicated. The configuration dialog is the single token-file-path
+    disclosure (copy copies descriptor JSON, never token content), connection
+    tests render classifications only, and the simulator renders titles and
+    counts with `payloadHash` — never memory body text. Assistant objects,
+    dialog drafts, and status text are purged on Lock, authentication
+    rejection, and asynchronous session close. The built gate
+    (`scripts/web-policy-e2e.mjs`) proves the full lifecycle with exact
+    per-viewport route counters, cookie/storage cleanliness, and zero token
+    or content leakage.
 
 ## Residual risk and honest limitations
 

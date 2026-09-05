@@ -197,6 +197,22 @@ Unlock is enabled only after valid health for the unchanged normalized daemon ba
 
 The internal verify transport serializes protected work, fetches a fresh CSRF value immediately before each POST, uses the daemon-managed cookie plus header token, and never retries an ambiguous dispatched mutation. It is proof for the transport boundary, not a product workflow.
 
+### Assistant Profiles and Policy Editor
+
+The Assistant Profiles surface extends Signal Patchbay with a divider-led
+operational column: a summary list of row buttons whose badges state truth
+(`enabled`, `disabled`, `policy vN`, `expired`) as text and shape, a detail
+panel with structured policy facts in `dl` pairs, and labelled modal dialogs
+for deny-all creation, the structured Policy Editor, configuration (the only
+token-file-path disclosure, with copyable descriptor JSON), connection tests
+(text headlines such as "Connection test passed" plus `yes`/`no` rows — never
+fake status lights or animations), the content-free simulator, two-step
+enable/disable confirmations, expiry, and token-only rotation. Mobile uses
+the same single-pane pattern as the Memory Library. Proof: eleven durable
+screenshots in `docs/screenshots/web-policy/` across light, dark,
+high-contrast, and mobile, with the built axe gate reporting zero
+serious/critical violations.
+
 ### Navigation, Appearance, and Access
 
 Use semantic `header`, `nav`, `main`, `section`, `footer`, forms, and `dl`; keep the skip link, polite atomic live status, and visible 3px focus outline with 3px offset. Appearance is presentation-only local state: system/light/dark, high contrast, reduced transparency, and reduced motion. Reduced motion collapses animations and transitions to effectively immediate state changes.

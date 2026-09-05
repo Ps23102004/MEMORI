@@ -335,20 +335,47 @@ every non-visual client for it:
   external to the daemon bundle entries so the built server can spawn real
   official-SDK MCP children; the built-artifact smoke proves the daemon, CLI,
   and MCP lifecycle.
+- **Owner Assistant Profiles UI (P0-POLICY-UI-B)**: The web app renders the
+  exact wire contracts as an Assistant Profiles surface beside the Memory
+  Library: a content-free summary list (display name, enabled/disabled and
+  expired badges, policy version, assistant id), a detail view whose policy
+  snapshot is fully structured (scopes, memory types, purposes, sensitivity
+  ceiling, budgets, preview requirement, expiry — no raw JSON editor), a
+  conservative deny-all creation dialog, a structured Policy Editor that
+  commits versioned `update` mutations, two-step enable/disable confirmation
+  with explicit fail-closed consequence copy, credential expiry set/clear,
+  token-only credential rotation, a configuration view that discloses only the
+  token-file path plus copyable generic and Qwen descriptors (never token
+  content), a connection test reporting only pass/fail classifications, and an
+  owner-only content-free retrieval simulator. Mutations surface definitive
+  version conflicts without destroying the operator draft and resolve
+  `outcome_unknown` strictly through the durable mutation-status route with no
+  retry. Locking purges every assistant object and dialog draft. A built
+  Playwright/axe gate (`scripts/web-policy-e2e.mjs`, wired into
+  `test:e2e:built` as `test:e2e:web-policy:built`) drives the full lifecycle at
+  1024x768 across five viewports (1440x900, 1280x800, 1024x768, 390x844,
+  360x800), asserts the exact assistant route counters per viewport
+  (`assistantListReads`, `assistantDetailReads`, `assistantCreates`,
+  `assistantMutations`, `assistantMutationStatusReads`, `assistantConfigReads`,
+  `assistantConnectionTests`, `assistantSimulations`,
+  `assistantCsrfCeremonies`, `unexpected`), verifies the cookie/storage
+  boundary, and writes durable screenshots to `docs/screenshots/web-policy/`.
 
 ## Deliberate residual boundaries
 
 - The complete-record hash intentionally rejects records written under the older
   partial hash contract; no automatic legacy migration exists yet.
-- The Assistant Profile policy backend, clients, and CLI exist (P0-POLICY-UI-A);
-  the visual Assistant Profiles/Policy Editor UI (P0-POLICY-UI-B) remains unbuilt,
-  so profile administration currently happens through the API clients and CLI only.
+- The Assistant Profile policy backend, clients, CLI, and the owner Assistant
+  Profiles/Policy Editor UI exist (P0-POLICY-UI-A/B); assistant administration
+  in the browser remains single-assistant scoped (no bulk operations), and the
+  assistant MCP surface stays exactly four tools.
 - Complete deletion propagation through cache/vector surfaces, a web backup
   and restore workflow, `.mem` archive conformance, remaining owner product screens
-  (Assistant Policy UI, Context Passport UI, Activity UI, Handoff authoring UI, Recovery UI),
+  (Context Passport UI, Activity UI, Handoff authoring UI, Recovery UI),
   Ollama integration, and packaging as a desktop application remain future work. Truthful
   browser health, memory-only owner session admission, strict proposal decision lifecycle,
-  read-only Review Inbox with browser/axe gate, strict local `.mbak` publication,
+  read-only Review Inbox with browser/axe gate, the Assistant Profiles/Policy
+  Editor UI with its own built browser/axe gate, strict local `.mbak` publication,
   isolated absent-destination restore, owner memory reads (F1A), versioned owner memory
   mutations and history (F1B), and the complete Memory Library, Quick Capture, and Owner
   CRUD UI (F1C) exist.

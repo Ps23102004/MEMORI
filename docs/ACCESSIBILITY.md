@@ -53,6 +53,19 @@ horizontal overflow. Its axe scans report zero serious, critical, or minor
 violations (`axeSeriousCritical=0 axeAll=0`), including corrected WCAG AA
 contrast for Memory Library badges on the mineral field background.
 
+The Assistant Profiles/Policy Editor surface (P0-POLICY-UI-B) ships under the
+same contracts: the assistant navigation link is a semantic nav anchor with
+locked/unlocked text; the summary list is an owned list of row buttons with
+`aria-current` selection, focus restored to the selected row on Back; every
+assistant dialog (create, Policy Editor, configuration, connection test,
+simulator, enable/disable confirmation, expiry, rotation) is a labelled
+`role="dialog"` modal with Escape, backdrop dismiss, focus trap, and opener
+focus restore; connection outcomes are text headlines plus `yes`/`no` check
+labels, never invented status lights or animations; mobile layouts collapse
+to a single pane exactly like the Memory Library; and the built gate
+(`scripts/web-policy-e2e.mjs`) axe-scans all five viewports plus dark and
+high-contrast appearances with zero serious or critical violations.
+
 Install the package-pinned Chromium revision once with `pnpm setup:browsers`.
 `pnpm test:e2e:web-review` rebuilds the current daemon and web artifacts before
 running the focused gate; `pnpm verify` builds once and uses the internal

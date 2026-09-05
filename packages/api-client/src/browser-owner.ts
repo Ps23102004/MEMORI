@@ -2686,7 +2686,7 @@ function parseBrowserOwnerAssistantPolicy(
       "requirePreview",
       "writeMode",
     ],
-    ["defaultProjectId", "expiresAt"],
+    ["defaultProjectId", "expiresAt", "createdAt", "updatedAt"],
   );
   if (
     row === undefined ||
@@ -2738,6 +2738,10 @@ function parseBrowserOwnerAssistantPolicy(
   if (row.expiresAt !== undefined) {
     expiresAt = canonicalIso(row.expiresAt);
     if (expiresAt === undefined) return;
+  }
+  for (const auditStamp of [row.createdAt, row.updatedAt]) {
+    if (auditStamp !== undefined && canonicalIso(auditStamp) === undefined)
+      return;
   }
   return {
     schemaVersion: 1,
