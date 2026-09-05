@@ -30,7 +30,7 @@ Next executable task: B0 architecture and strict owner Activity/Receipt contract
 
 ### Task ID
 
-B0-ACTIVITY-CONTRACT-ARCH
+B0a-ACTIVITY-CORE-CONTRACT
 
 ### Assigned model
 
@@ -42,7 +42,7 @@ Architecture reviewer, then bounded implementer.
 
 ### Objective
 
-Define and implement bounded owner-only Activity/Receipt list/detail/filter contracts over existing validated audit sources. Preserve current receipt API compatibility. B1 UI is separate.
+Implement the reviewed B0a additive owner list/detail/filter prerequisite over existing validated receipts and nine allowlisted primary events. Preserve current receipt API. B0b operational durability, B0c mutation/recovery sources, and B1 UI remain required; B0a is not whole PhaseB completion. See ADR-004.
 
 ### Current revision
 
@@ -58,7 +58,7 @@ apps/daemon/src/authority.ts receipt/event methods; http.ts owner auth/receipt r
 
 ### Owned files
 
-After architecture acceptance: authority/http; schema wire/validate; Node/contract/browser-owner; new tests/owner-activity.test.ts. Root owns root config and seven orchestration docs. No UI ownership yet.
+After RAM preflight (architecture accepted): authority/http; schema wire/validate; Node/contract/browser-owner; new tests/owner-activity.test.ts. Root owns root config and seven orchestration docs. No UI ownership yet.
 
 ### Do not edit
 
@@ -70,7 +70,7 @@ A1 checkpoint, RAM readiness, implementation opinion and independent Sol boundar
 
 ### Required behavior
 
-Reuse existing engines. Exact content-free discriminated DTOs from actual schema; deterministic bounded pagination/detail/filter and cursor contract; exact identifiers, limits and response byte bounds; default-deny owner authorization; strict Node/browser malformed/unknown-shape rejection without response echo or retry. Preserve four MCP tools. Specify malformed/unknown persisted audit behavior explicitly rather than silently skipping records.
+Reuse existing engines. Exact content-free discriminated DTOs from actual schema; include project/policy-version filters and existing backup/restore/portable/recovery event sources as required by PhaseB; deterministic bounded pagination/detail/filter and cursor contract; exact identifiers, limits and response byte bounds; default-deny owner authorization; strict Node/browser malformed/unknown-shape rejection without response echo or retry. Preserve four MCP tools. Specify malformed/unknown persisted audit behavior explicitly rather than silently skipping records.
 
 ### Security/privacy constraints
 
@@ -87,3 +87,11 @@ Verify git status/protected hash; read-only architecture before edits. After imp
 ### Required return
 
 Exact contract/decision, files changed, actual test exits/counts, risks, verdict and ready-for-review. Never claim whole P0 complete.
+
+## B0a implementation contract refinement
+
+Sol approved the bounded prerequisite after Terra implementation opinion. Sources: audit/receipts.jsonl and explicit projections of nine main event kinds only. New GET /v1/owner/activity and GET /v1/owner/activity/:kind/:id; keep GET /v1/receipts/clientownerReceipts unchanged. Request filters include kind, assistantId, namespaced operation/eventType, persisted projectId/policyVersion, canonical from/to, limit1..100(default50), cursor≤512bytes. Fixed512KiB daemon/client response bounds. Strict receipt schema; known eventrequiredfields validated, extras excluded by projection; unknown/malformed source fails sanitized without mutating logs. Bodyless authenticated owner reads require no new CSRF ceremony. Compatible discriminated envelopes leave future sources additive.
+
+Cursor binds filter, both snapshot counts and combined validatedprefix digest plus lasttimestamp/kindrank/ordinal under per-Authority randomHMACkey. Concurrentappendexcludedfromcapturedsnapshot; prefixchange/compaction/restart/tamperinvalidcursor, never fallbacktopageone. Testsmallencodedboundandrestart. Detailidentity deterministic fromreceiptID or domain-separatedhashofprojectedevent+sourceordinal.
+
+B0b must supply new timestamped operational audit history by reusing existing durable transaction boundaries and eventLog; atomically expand current strictbackup eventvalidation and allreaders withnewwriters. No backfillfabrication. B0c safemutation/recovery projections must reuse owning modules' validatedreaders, not duplicatehiddenjournalparsers. WholePhaseB remainsPARTIAL until those sourcesandB1UIrequiredjourneys pass. NativeSol/Terra planningcomplete; heavyimplementationheldforLunaRAMpreflight. CurrentHEAD0be566d.
