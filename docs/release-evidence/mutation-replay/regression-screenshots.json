@@ -1,0 +1,60 @@
+{
+  "sourceBase": "dddff6a",
+  "screenshots": [
+    {
+      "path": "docs/screenshots/web-context/web-context-desktop-output.png",
+      "bytes": 106714,
+      "sha256": "51d48ffb4a3b9dbdf66f06e58e80dfe1ac3757b92344b457f61ed0ecc705ef9b"
+    },
+    {
+      "path": "docs/screenshots/web-context/web-context-mobile-output.png",
+      "bytes": 86317,
+      "sha256": "15fc138f9d17c42147dfe2400ba639383417c40acc268af0db1fec42593be91a"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-dark-memory-library.png",
+      "bytes": 100703,
+      "sha256": "425e9a716b1bfadaf7fa67e8828010ed2fb77ba269dd57979384394414744324"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-desktop-detail-history.png",
+      "bytes": 99593,
+      "sha256": "196edafa11456d27b8cf17308e976f2d9bba5809190fa6732d04a68931e190d4"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-desktop-memory-detail.png",
+      "bytes": 100597,
+      "sha256": "2bf1e8d5ba3ecf24cd7015828c1a12daed684c62183c39dd405846e51ab4a38a"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-high-contrast-memory-library.png",
+      "bytes": 84824,
+      "sha256": "104ad384880b4e356dac471d69812b7ea2f694bfc684d469f87a8b40abe27ce3"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-mobile-memory-detail.png",
+      "bytes": 52025,
+      "sha256": "63decfc560063e78c95d9f1d3025b2b535d7d5296a27e9addee452364a8062ac"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-dark-assistant-library.png",
+      "bytes": 79363,
+      "sha256": "05e09d721a4881382fb9153cc1875925c84c1dd8cd8b4ab8fb6b0fa4ba0c95d8"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-config.png",
+      "bytes": 142052,
+      "sha256": "48595b1abb876b1efe7c8838fb6f02e798d7f5ba1f898c4827bc86b5f5cbcf31"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-connection-test.png",
+      "bytes": 110450,
+      "sha256": "a974ad1a9dcde73b531a84238875c1c2facefffa88b5963a58ba46e078e22e80"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-high-contrast-assistant-library.png",
+      "bytes": 80363,
+      "sha256": "554de7fdffd62f114f21d2701844beb99f68366a62d6ff07cd998e08456f40e2"
+    }
+  ]
+}

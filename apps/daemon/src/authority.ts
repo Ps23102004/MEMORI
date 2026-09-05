@@ -578,6 +578,7 @@ export interface AuthorityFailureHooks {
   failAuditEvent?: boolean;
   failFtsUpdate?: boolean;
   failMutationOutcome?: boolean;
+  failAssistantMutationOutcomeAppend?: boolean;
 }
 
 export interface AuthorityOptions {
@@ -612,6 +613,355 @@ interface AssistantMutationRecord {
   credentialRotated?: boolean;
   expiresAt?: string;
   appliedAt: string;
+}
+
+const LOWER_HEX_64 = /^[0-9a-f]{64}$/;
+const CANONICAL_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const MEMORY_MUTATION_OPERATIONS = new Set<OwnerMemoryMutationOperation>([
+  "create",
+  "update",
+  "supersede",
+  "expire",
+  "delete",
+]);
+const ASSISTANT_MUTATION_OPERATIONS = new Set<OwnerAssistantMutationOperation>([
+  "create",
+  "update",
+  "enable",
+  "disable",
+  "set_expiry",
+  "rotate_credential",
+]);
+
+function durableIso(value: unknown): value is string {
+  if (typeof value !== "string" || !CANONICAL_ISO.test(value)) return false;
+  const parsed = Date.parse(value);
+  return !Number.isNaN(parsed) && new Date(parsed).toISOString() === value;
+}
+
+function durableId(value: unknown): value is string {
+  return typeof value === "string" && isSafeMemoryId(value);
+}
+
+function durablePositive(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function uniqueDurableMutationRows<T extends { mutationId: string }>(
+  rows: T[],
+): T[] {
+  const known = new Map<string, T>();
+  for (const row of rows) {
+    const prior = known.get(row.mutationId);
+    if (prior !== undefined) {
+      if (canonicalStringify(prior) !== canonicalStringify(row))
+        throw new AuthorityError(
+          "mutation_unavailable",
+          "durable mutation outcomes are unavailable",
+        );
+    } else known.set(row.mutationId, row);
+  }
+  return [...known.values()];
+}
+
+function durableMemoryRow(value: unknown): DurableMutationRecord {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    throw new Error("invalid");
+  const row = value as Record<string, unknown>;
+  if (
+    !durableId(row.mutationId) ||
+    typeof row.requestHash !== "string" ||
+    !LOWER_HEX_64.test(row.requestHash) ||
+    !MEMORY_MUTATION_OPERATIONS.has(
+      row.operation as OwnerMemoryMutationOperation,
+    ) ||
+    !durableIso(row.appliedAt)
+  )
+    throw new Error("invalid");
+  const operation = row.operation as OwnerMemoryMutationOperation;
+  const base = [
+    "mutationId",
+    "requestHash",
+    "operation",
+    "status",
+    "appliedAt",
+  ];
+  const allowed =
+    operation === "delete"
+      ? [...base, "targetMemoryId", "memoryId", "deleted"]
+      : [
+          ...base,
+          "targetMemoryId",
+          "memoryId",
+          "version",
+          "contentHash",
+          "deleted",
+        ];
+  if (Object.keys(row).some((key) => !allowed.includes(key)))
+    throw new Error("invalid");
+  if (
+    (row.targetMemoryId !== undefined && !durableId(row.targetMemoryId)) ||
+    (row.memoryId !== undefined && !durableId(row.memoryId)) ||
+    (row.version !== undefined && !durablePositive(row.version)) ||
+    (row.contentHash !== undefined &&
+      (typeof row.contentHash !== "string" ||
+        !LOWER_HEX_64.test(row.contentHash))) ||
+    (row.deleted !== undefined && typeof row.deleted !== "boolean")
+  )
+    throw new Error("invalid");
+  if (operation === "create") {
+    if (
+      !["committed", "committed_with_index_rebuild_required"].includes(
+        row.status as string,
+      ) ||
+      !durableId(row.memoryId) ||
+      !durablePositive(row.version) ||
+      typeof row.contentHash !== "string" ||
+      row.targetMemoryId !== undefined ||
+      row.deleted !== undefined
+    )
+      throw new Error("invalid");
+  } else if (operation === "delete") {
+    if (
+      !["committed", "cleanup_pending"].includes(row.status as string) ||
+      !durableId(row.targetMemoryId) ||
+      row.memoryId !== row.targetMemoryId ||
+      row.deleted !== true ||
+      row.version !== undefined ||
+      row.contentHash !== undefined
+    )
+      throw new Error("invalid");
+  } else {
+    if (
+      !["committed", "committed_with_index_rebuild_required"].includes(
+        row.status as string,
+      ) ||
+      !durableId(row.targetMemoryId) ||
+      !durableId(row.memoryId) ||
+      !durablePositive(row.version) ||
+      typeof row.contentHash !== "string" ||
+      row.deleted !== undefined
+    )
+      throw new Error("invalid");
+    if (
+      (operation === "update" || operation === "expire") &&
+      row.targetMemoryId !== row.memoryId
+    )
+      throw new Error("invalid");
+    if (operation === "supersede" && row.targetMemoryId === row.memoryId)
+      throw new Error("invalid");
+  }
+  return row as unknown as DurableMutationRecord;
+}
+
+function durableAssistantRow(value: unknown): AssistantMutationRecord {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    throw new Error("invalid");
+  const row = value as Record<string, unknown>;
+  const allowed = [
+    "mutationId",
+    "requestHash",
+    "operation",
+    "status",
+    "assistantId",
+    "policyVersion",
+    "credentialRotated",
+    "expiresAt",
+    "appliedAt",
+  ];
+  if (
+    Object.keys(row).some((key) => !allowed.includes(key)) ||
+    !durableId(row.mutationId) ||
+    !durableId(row.assistantId) ||
+    typeof row.requestHash !== "string" ||
+    !LOWER_HEX_64.test(row.requestHash) ||
+    !ASSISTANT_MUTATION_OPERATIONS.has(
+      row.operation as OwnerAssistantMutationOperation,
+    ) ||
+    row.status !== "committed" ||
+    !durableIso(row.appliedAt) ||
+    !durablePositive(row.policyVersion) ||
+    (row.expiresAt !== undefined && !durableIso(row.expiresAt))
+  )
+    throw new Error("invalid");
+  if (row.operation === "rotate_credential") {
+    if (row.credentialRotated !== true || row.expiresAt !== undefined)
+      throw new Error("invalid");
+  } else if (row.credentialRotated !== undefined) {
+    throw new Error("invalid");
+  }
+  if (
+    row.operation !== "update" &&
+    row.operation !== "set_expiry" &&
+    row.expiresAt !== undefined
+  )
+    throw new Error("invalid");
+  return row as unknown as AssistantMutationRecord;
+}
+
+export type OwnerMutationOutcomeSnapshotMemoryRowV1 =
+  | Readonly<{
+      kind: "owner_memory_mutation";
+      id: string;
+      mutationId: string;
+      operation: "create";
+      status: "committed" | "committed_with_index_rebuild_required";
+      appliedAt: string;
+      memoryId: string;
+      version: number;
+      contentHash: string;
+    }>
+  | Readonly<{
+      kind: "owner_memory_mutation";
+      id: string;
+      mutationId: string;
+      operation: "update" | "expire";
+      status: "committed" | "committed_with_index_rebuild_required";
+      appliedAt: string;
+      targetMemoryId: string;
+      memoryId: string;
+      version: number;
+      contentHash: string;
+    }>
+  | Readonly<{
+      kind: "owner_memory_mutation";
+      id: string;
+      mutationId: string;
+      operation: "supersede";
+      status: "committed" | "committed_with_index_rebuild_required";
+      appliedAt: string;
+      targetMemoryId: string;
+      memoryId: string;
+      version: number;
+      contentHash: string;
+    }>
+  | Readonly<{
+      kind: "owner_memory_mutation";
+      id: string;
+      mutationId: string;
+      operation: "delete";
+      status: "committed" | "cleanup_pending";
+      appliedAt: string;
+      targetMemoryId: string;
+      memoryId: string;
+      deleted: true;
+    }>;
+
+export type OwnerMutationOutcomeSnapshotAssistantRowV1 =
+  | Readonly<{
+      kind: "owner_assistant_mutation";
+      id: string;
+      mutationId: string;
+      assistantId: string;
+      operation: "create" | "enable" | "disable";
+      status: "committed";
+      policyVersion: number;
+      appliedAt: string;
+    }>
+  | Readonly<{
+      kind: "owner_assistant_mutation";
+      id: string;
+      mutationId: string;
+      assistantId: string;
+      operation: "update" | "set_expiry";
+      status: "committed";
+      policyVersion: number;
+      appliedAt: string;
+      expiresAt?: string;
+    }>
+  | Readonly<{
+      kind: "owner_assistant_mutation";
+      id: string;
+      mutationId: string;
+      assistantId: string;
+      operation: "rotate_credential";
+      status: "committed";
+      policyVersion: number;
+      appliedAt: string;
+      credentialRotated: true;
+    }>;
+
+export interface OwnerMutationOutcomeSnapshotV1 {
+  readonly schema: "memori-owner-mutation-outcome-snapshot/1";
+  readonly historicalComplete: false;
+  readonly coverage: Readonly<{
+    memory: "recent_durable_outcomes";
+    memoryLimit: 32;
+    assistant: "recent_durable_outcomes";
+    assistantLimit: 32;
+  }>;
+  readonly memory: readonly OwnerMutationOutcomeSnapshotMemoryRowV1[];
+  readonly assistants: readonly OwnerMutationOutcomeSnapshotAssistantRowV1[];
+}
+
+function snapshotMemoryRow(
+  row: DurableMutationRecord,
+): OwnerMutationOutcomeSnapshotMemoryRowV1 {
+  const base = {
+    kind: "owner_memory_mutation" as const,
+    id: row.mutationId,
+    mutationId: row.mutationId,
+    appliedAt: row.appliedAt,
+  };
+  if (row.operation === "delete")
+    return {
+      ...base,
+      operation: "delete",
+      status: row.status as "committed" | "cleanup_pending",
+      targetMemoryId: row.targetMemoryId!,
+      memoryId: row.memoryId!,
+      deleted: true,
+    };
+  const retained = {
+    ...base,
+    status: row.status as "committed" | "committed_with_index_rebuild_required",
+    memoryId: row.memoryId!,
+    version: row.version!,
+    contentHash: row.contentHash!,
+  };
+  if (row.operation === "create") return { ...retained, operation: "create" };
+  if (row.operation === "supersede")
+    return {
+      ...retained,
+      operation: "supersede",
+      targetMemoryId: row.targetMemoryId!,
+    };
+  return {
+    ...retained,
+    operation: row.operation,
+    targetMemoryId: row.targetMemoryId!,
+  };
+}
+
+function snapshotAssistantRow(
+  row: AssistantMutationRecord,
+): OwnerMutationOutcomeSnapshotAssistantRowV1 {
+  const base = {
+    kind: "owner_assistant_mutation" as const,
+    id: row.mutationId,
+    mutationId: row.mutationId,
+    assistantId: row.assistantId,
+    status: "committed" as const,
+    policyVersion: row.policyVersion!,
+    appliedAt: row.appliedAt,
+  };
+  if (row.operation === "rotate_credential")
+    return { ...base, operation: "rotate_credential", credentialRotated: true };
+  if (row.operation === "update" || row.operation === "set_expiry")
+    return {
+      ...base,
+      operation: row.operation,
+      ...(row.expiresAt === undefined ? {} : { expiresAt: row.expiresAt }),
+    };
+  return { ...base, operation: row.operation };
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 export interface DeleteMemoryResult {
@@ -732,6 +1082,9 @@ export class Authority {
   private clock: () => string;
   private createIfMissing: boolean;
   private memoryMutationTail: Promise<void> = Promise.resolve();
+  /** Open remains synchronous; async bounded durable admission is awaited at mutation/status boundaries. */
+  private mutationReadiness: Promise<void> = Promise.resolve();
+  private mutationReadinessError: AuthorityError | undefined;
   private memoryMutations = new Map<string, DurableMutationRecord>();
   private assistantMutations = new Map<string, AssistantMutationRecord>();
   private failureHooks?: AuthorityFailureHooks;
@@ -837,7 +1190,7 @@ export class Authority {
         );
       }
       this.performPortableRecovery();
-      this.loadDurableMutations();
+      this.beginDurableMutationLoad();
       return;
     }
     if (existing === null && this.createIfMissing) {
@@ -852,7 +1205,7 @@ export class Authority {
         capabilities: this.manifest.capabilities,
       };
     }
-    this.loadDurableMutations();
+    this.beginDurableMutationLoad();
   }
 
   get vaultRevision(): string {
@@ -2308,7 +2661,7 @@ export class Authority {
     this.assertPortableAvailable();
     validateOwnerMemoryCreateRequest(req);
     const requestHash = sha256(canonicalStringify(req));
-    const prior = this.memoryMutations.get(req.mutationId);
+    const prior = await this.memoryMutationFor(req.mutationId);
     if (prior !== undefined) {
       if (prior.requestHash === requestHash) {
         return {
@@ -2342,7 +2695,7 @@ export class Authority {
     req: OwnerMemoryCreateRequest,
     requestHash: string,
   ): Promise<OwnerMemoryMutationResult> {
-    const prior = this.memoryMutations.get(req.mutationId);
+    const prior = await this.memoryMutationFor(req.mutationId);
     if (prior !== undefined) {
       if (prior.requestHash === requestHash) {
         return {
@@ -2536,7 +2889,7 @@ export class Authority {
     }
     validateOwnerMemoryMutationRequest(req);
     const requestHash = sha256(canonicalStringify({ memoryId, ...req }));
-    const prior = this.memoryMutations.get(req.mutationId);
+    const prior = await this.memoryMutationFor(req.mutationId);
     if (prior !== undefined) {
       if (prior.requestHash === requestHash) {
         return {
@@ -2571,7 +2924,7 @@ export class Authority {
     req: OwnerMemoryMutationRequest,
     requestHash: string,
   ): Promise<OwnerMemoryMutationResult> {
-    const prior = this.memoryMutations.get(req.mutationId);
+    const prior = await this.memoryMutationFor(req.mutationId);
     if (prior !== undefined) {
       if (prior.requestHash === requestHash) {
         return {
@@ -3299,7 +3652,7 @@ export class Authority {
         "mutation identifier is invalid",
       );
     }
-    const record = this.memoryMutations.get(mutationId);
+    const record = await this.memoryMutationFor(mutationId);
     if (record === undefined) {
       throw new AuthorityError("not_found", "mutation status is unavailable");
     }
@@ -3320,80 +3673,96 @@ export class Authority {
     };
   }
 
-  private loadDurableMutations(): void {
-    this.memoryMutations.clear();
-    const mutationsFile = path.join(
-      vaultPaths(this.root).audit,
-      "mutations.jsonl",
-    );
-    let raw: string;
-    try {
-      raw = fs.readFileSync(mutationsFile, "utf8");
-    } catch {
-      // Vaults without memory mutations still load assistant mutations.
-      this.loadDurableAssistantMutations();
-      return;
-    }
-    const lines = raw.split("\n");
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const parsed = JSON.parse(trimmed);
-        if (
-          parsed &&
-          typeof parsed === "object" &&
-          typeof parsed.mutationId === "string" &&
-          typeof parsed.requestHash === "string" &&
-          typeof parsed.operation === "string" &&
-          typeof parsed.status === "string" &&
-          typeof parsed.appliedAt === "string"
-        ) {
-          this.memoryMutations.set(
-            parsed.mutationId,
-            parsed as DurableMutationRecord,
-          );
-        }
-      } catch {
-        // Skip malformed log entry
-      }
-    }
-    this.loadDurableAssistantMutations();
+  private beginDurableMutationLoad(): void {
+    this.mutationReadinessError = undefined;
+    this.mutationReadiness = this.refreshDurableMutations().catch(() => {
+      this.mutationReadinessError = new AuthorityError(
+        "mutation_unavailable",
+        "durable mutation outcomes are unavailable",
+      );
+    });
   }
 
-  private loadDurableAssistantMutations(): void {
-    this.assistantMutations.clear();
-    const log = jsonlLog<Record<string, unknown>>(
-      this.root,
-      "audit",
-      "assistant-mutations.jsonl",
+  private async refreshDurableMutations(): Promise<void> {
+    const memory = (await mutationLog(this.root).readAll()).map(
+      durableMemoryRow,
     );
-    let entries: Record<string, unknown>[];
+    const assistants = (
+      await jsonlLog<Record<string, unknown>>(
+        this.root,
+        "audit",
+        "assistant-mutations.jsonl",
+      ).readAll()
+    ).map(durableAssistantRow);
+    const merge = <T extends { mutationId: string }>(
+      rows: T[],
+      target: Map<string, T>,
+    ): void => {
+      for (const row of uniqueDurableMutationRows(rows))
+        target.set(row.mutationId, row);
+    };
+    merge(memory, this.memoryMutations);
+    merge(assistants, this.assistantMutations);
+    this.trimMutationCaches();
+  }
+
+  private trimMutationCaches(): void {
+    const trim = <T>(entries: Map<string, T>): void => {
+      while (entries.size > 512) entries.delete(entries.keys().next().value!);
+    };
+    trim(this.memoryMutations);
+    trim(this.assistantMutations);
+  }
+
+  private async awaitDurableMutations(): Promise<void> {
+    await this.mutationReadiness;
+    if (this.mutationReadinessError !== undefined)
+      throw this.mutationReadinessError;
+  }
+
+  private async memoryMutationFor(
+    id: string,
+  ): Promise<DurableMutationRecord | undefined> {
+    await this.awaitDurableMutations();
+    const cached = this.memoryMutations.get(id);
+    if (cached !== undefined) return cached;
     try {
-      entries = fs
-        .readFileSync(log.path, "utf8")
-        .split("\n")
-        .filter((line) => line.trim().length > 0)
-        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      const rows = (await mutationLog(this.root).readAll()).map(
+        durableMemoryRow,
+      );
+      return uniqueDurableMutationRows(rows).find(
+        (row) => row.mutationId === id,
+      );
     } catch {
-      return;
+      throw new AuthorityError(
+        "mutation_unavailable",
+        "durable mutation outcomes are unavailable",
+      );
     }
-    for (const parsed of entries) {
-      if (
-        parsed &&
-        typeof parsed === "object" &&
-        typeof parsed.mutationId === "string" &&
-        typeof parsed.requestHash === "string" &&
-        typeof parsed.operation === "string" &&
-        typeof parsed.status === "string" &&
-        typeof parsed.assistantId === "string" &&
-        typeof parsed.appliedAt === "string"
-      ) {
-        this.assistantMutations.set(
-          parsed.mutationId,
-          parsed as unknown as AssistantMutationRecord,
-        );
-      }
+  }
+
+  private async assistantMutationFor(
+    id: string,
+  ): Promise<AssistantMutationRecord | undefined> {
+    await this.awaitDurableMutations();
+    const cached = this.assistantMutations.get(id);
+    if (cached !== undefined) return cached;
+    try {
+      const rows = (
+        await jsonlLog<Record<string, unknown>>(
+          this.root,
+          "audit",
+          "assistant-mutations.jsonl",
+        ).readAll()
+      ).map(durableAssistantRow);
+      return uniqueDurableMutationRows(rows).find(
+        (row) => row.mutationId === id,
+      );
+    } catch {
+      throw new AuthorityError(
+        "mutation_unavailable",
+        "durable mutation outcomes are unavailable",
+      );
     }
   }
 
@@ -3436,6 +3805,8 @@ export class Authority {
     }
     this.assistantMutations.set(entry.mutationId, entry);
     try {
+      if (this.failureHooks?.failAssistantMutationOutcomeAppend)
+        throw new Error("simulated assistant mutation outcome append failure");
       await jsonlLog<Record<string, unknown>>(
         this.root,
         "audit",
@@ -5856,7 +6227,7 @@ export class Authority {
         "assistant profile create request is invalid",
       );
     const requestHash = sha256(canonicalStringify(req));
-    const prior = this.assistantMutations.get(req.mutationId);
+    const prior = await this.assistantMutationFor(req.mutationId);
     if (prior !== undefined) {
       if (prior.requestHash === requestHash)
         return this.assistantMutationOutcome(prior);
@@ -5874,7 +6245,7 @@ export class Authority {
     req: OwnerAssistantProfileCreateRequest,
     requestHash: string,
   ): Promise<OwnerAssistantProfileMutationResult> {
-    const prior = this.assistantMutations.get(req.mutationId);
+    const prior = await this.assistantMutationFor(req.mutationId);
     if (prior !== undefined) {
       if (prior.requestHash === requestHash)
         return this.assistantMutationOutcome(prior);
@@ -6011,7 +6382,7 @@ export class Authority {
       );
     }
     const requestHash = sha256(canonicalStringify({ assistantId, ...req }));
-    const prior = this.assistantMutations.get(req.mutationId);
+    const prior = await this.assistantMutationFor(req.mutationId);
     if (prior !== undefined) {
       if (prior.requestHash === requestHash)
         return this.assistantMutationOutcome(prior);
@@ -6030,7 +6401,7 @@ export class Authority {
     req: OwnerAssistantProfileMutationRequest,
     requestHash: string,
   ): Promise<OwnerAssistantProfileMutationResult> {
-    const prior = this.assistantMutations.get(req.mutationId);
+    const prior = await this.assistantMutationFor(req.mutationId);
     if (prior !== undefined) {
       if (prior.requestHash === requestHash)
         return this.assistantMutationOutcome(prior);
@@ -6195,7 +6566,7 @@ export class Authority {
         "invalid_request",
         "mutation identifier is invalid",
       );
-    const record = this.assistantMutations.get(mutationId);
+    const record = await this.assistantMutationFor(mutationId);
     if (record === undefined)
       throw new AuthorityError("not_found", "mutation status is unavailable");
     const result: OwnerAssistantProfileMutationStatusResult = {
@@ -6229,6 +6600,48 @@ export class Authority {
       );
     }
     return result;
+  }
+
+  /** Owner-only bounded diagnostic projection; intentionally not routed over HTTP. */
+  async ownerMutationOutcomeSnapshot(
+    caller: Caller,
+  ): Promise<OwnerMutationOutcomeSnapshotV1> {
+    this.assertOwner(caller);
+    await this.awaitDurableMutations();
+    let memory: DurableMutationRecord[];
+    let assistants: AssistantMutationRecord[];
+    try {
+      memory = (await mutationLog(this.root).readAll()).map(durableMemoryRow);
+      assistants = (
+        await jsonlLog<Record<string, unknown>>(
+          this.root,
+          "audit",
+          "assistant-mutations.jsonl",
+        ).readAll()
+      ).map(durableAssistantRow);
+    } catch {
+      throw new AuthorityError(
+        "mutation_unavailable",
+        "durable mutation outcomes are unavailable",
+      );
+    }
+    const result: OwnerMutationOutcomeSnapshotV1 = {
+      schema: "memori-owner-mutation-outcome-snapshot/1",
+      historicalComplete: false,
+      coverage: {
+        memory: "recent_durable_outcomes",
+        memoryLimit: 32,
+        assistant: "recent_durable_outcomes",
+        assistantLimit: 32,
+      },
+      memory: uniqueDurableMutationRows(memory)
+        .slice(-32)
+        .map(snapshotMemoryRow),
+      assistants: uniqueDurableMutationRows(assistants)
+        .slice(-32)
+        .map(snapshotAssistantRow),
+    };
+    return deepFreeze(result);
   }
 
   /**

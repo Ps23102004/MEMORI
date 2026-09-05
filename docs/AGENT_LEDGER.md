@@ -188,3 +188,25 @@ Actual external `glm-code` invocation selected `glm-5.2`, with exclusive ownersh
 Terra final restore author27/27,typecheck0; Sol corrected only its independent alias/hooks then combined snapshot70/70,typecheck0 PASS. Portable Sol50/50 PASS remains. GLM5.2 assistant ordering returned exit0 at04:54:28 UTC; source+three tests reviewed by Sol60/60,typecheck0 PASS and root60/60,typecheck0. Root integration604/604,built smoke,pattern lint,format and ten reproducible artifacts PASS. GLM worker itself explicitly did not run Bash/tests. Root made no substantial implementation edits in this slice; only earlier two backup test-fixture fixes and exact formatting.
 
 Two fresh Luna dispatch attempts hit the native agent capacity limit before invocation. Earlier real Luna runtime/notes work remains credited; the immediate fallback measurement was Astra's. No active local model/cache/process changes were performed. Current separate-vault target is still unknown; repository and projectless notes preserve continuity.
+
+### Fresh Codex CLI context fallback
+
+Native Terra reached its context limit during B0c investigation without source edits. It identified synchronous Authority.open versus async bounded audit readAll, requiring an awaited readiness barrier at mutation/status paths. Native slot capacity blocked fresh subagents. Astra invoked fresh ephemeral Codex CLI workers with explicit requested models and ignored user config (auth retained), workspace-write sandbox, approval never, no approval bypass.
+
+Luna's first projectless launch rejected before inference because the directory was not a Git repo; explicit skip-git-repo-check corrected it. The retry completed05:03:04–05:04:11 UTC exit0 with real vm_stat and edits to the two projectless notes. sysctl/Docker/socket/loopback measurements were sandbox-limited; empty curl output was not accepted as healthy status. Astra separately verified normal kernel pressure1, swap2002.25MiB used, empty loaded-model array and no Docker container rows. No cache/process action. A fresh gpt-5.6-terra CLI run is now implementing the exact B0c packet with900-second task timeout; no completion claim yet. Actual metadata/final files are projectless work/luna-cli-runtime-retry.* and terra-cli-mutation.*.
+
+### B0c first fresh Terra CLI result and correction gate
+
+Fresh gpt-5.6-terra CLI completed05:03:42–05:08:30 UTC exit0 with372 additions/77 deletions in Authority and two new tests. Reported typecheck0; broad unit invocation hit20 sandbox listen EPERM failures while the two owned cases passed. This is not full test PASS. Sol independently found overly permissive operation/status/optional-field matrices, non-roundtrip dates, generic snapshot type/extra envelope key and missing assistant eviction/readiness/privacy/duplicate coverage. Astra issued a bounded second fresh Terra correction packet owning the same two files; no root implementation fallback or B0c acceptance.
+
+### B0c corrective implementation freeze
+
+Fresh Terra CLI correction completed05:09:46–05:18:07 UTC exit0. Exact matrices, canonical calendar roundtrip, readonly typed row unions and exact snapshot envelope replaced the initial loose forms. Seven focused tests/typecheck/diffcheck passed; source frozen for Sol. The assistant outcome append-gap test uses a new failure hook inside the existing best-effort append catch and does not claim a real disk fault. Root noted a remaining potential semantic mismatch: cache-miss lookups check conflicts only for queried IDs while startup/snapshot validate all duplicate IDs. Sol is testing this before acceptance. No B0c checkpoint or full regression PASS yet.
+
+### B0c small root integration correction
+
+Sol reproduced unrelated-ID conflicts being ignored by cache-miss readers: combined89/90 exit1 with one new independent regression. Astra consolidated duplicate semantics into one small helper used by startup, both cache-miss readers and snapshots (approximately25 added lines replacing duplicated paths). Root author+independent focused8/8 passed. Sol is independently rechecking and adding distinct live cache-eviction/canonical-no-effect evidence; author rotation case proved restart trimming, so it alone was not credited as live-eviction coverage. No final B0c acceptance yet.
+
+### B0c final acceptance gates
+
+Sol added distinct independent late-conflict/no-side-effect and live memory cache-eviction tests, then returned91/91,typecheck0,format/diff0 PASS after Astra's small shared-dedupe integration fix. Author7/7 covers real assistant rotation after restart trimming, malformed readiness, matrix/date/privacy/suffix/dedupe/partial-tail/no-follow and injected append-gap behavior. Root pnpm verify exit0:613/613 unique,26/26 accessibility,typecheck,existing patternlint,format,production smoke,Review5/Policy5/Context25 browser cells,zeroAxe/unexpectedroutes and cleanupcomplete. Ten artifacts identical across2builds. All current CLI workers finished. Next implementation routes remain explicit fresh Terra CLI + independent Sol because native Terra reached context and fresh native slots were unavailable.
