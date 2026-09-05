@@ -72,3 +72,10 @@ All seven task IDs returned real reports from the three available models. INIT-S
 ## A0 integration and A1 continuation — 2026-09-05T02:17:45.731914+00:00
 
 Astra independent full working-tree regression541/541, typecheck/lint PASS. A0 accepted after Sol final PASS and exact diff inspection. A1-BROWSER-GATE worker returned incomplete without final managed-process result; root dispatched A1-GATE-COMPLETE to finish denied-profile/budget/handoff/delayed-response assertions, remove detached-process ambiguity and return a runnable gate. No A1 PASS is claimed.
+
+## Accepted checkpoints and fresh gate worker — 2026-09-05T02:19:52.331894+00:00
+
+- Astra created local A0 checkpoint8568929 after exact staging/cached checks;18 files. No push. UI/F0/benchmark unstaged.
+- F0 fixture code is independently accepted by Sol and root5/5, with full working-tree541/541 regression; stage as a separate fixture-only prerequisite checkpoint. This does not accept the benchmark harness/artifact/floors.
+- A1-GATE-COMPLETE / prior Terra worker explicitly reached context limit after partial direct HTTP denial/budget assertions. Browser denial/budget/handoff/delayed-response evidence remained absent. No PASS attributed; worker reports no child processes left.
+- /root/context_gate_finish / A1-GATE-FINAL / gpt-5.6-terra: actual fresh no-history invocation with exclusive existing gate + generated screenshot/evidence ownership. Finish browser deep scenarios and managed complete grid execution; root keeps builds/docs/commits. Status dispatched; review pending.

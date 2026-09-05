@@ -64,3 +64,9 @@ Context hash does not yet bind text; selected-assistant owner exact preview and 
 - Format check found only the four-line root accessibility integration wrapping in apps/web/src/main.ts; exact default formatter applied. UI remains separate from A0 staging.
 - A0 stages only context/schema/daemon/clients/focused backend tests and seven durable state files. No UI, new browser script, fixture files, screenshots or benchmark artifact staged in this checkpoint.
 - A1 remains incomplete pending required deep browser assertions and final whole-page five-mode evidence.
+
+## Checkpoints
+
+- A0:8568929, exact stable Context hash and owner preview contract accepted.
+- F0: fixture prerequisite accepted independently5/5; staged separately now. Benchmark harness/quality/security floors still unmeasured and original modified evidence remains untouched.
+- A1: source accepted, final browser verification incomplete; fresh worker continues after prior worker context limit.

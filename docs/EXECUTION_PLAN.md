@@ -2,7 +2,7 @@
 
 Objective: complete genuinely required remaining P0 work, preserve local-first owner authority, and stop only with accurate evidence or a documented permitted stopping condition.
 
-Starting/current revision: c691cf724d6be6c24cb54347baa22d90613dcdfe; branch main.
+Starting revision: c691cf724d6be6c24cb54347baa22d90613dcdfe; accepted A0 revision: 8568929; branch main.
 
 | Task        | Phase     | Objective                                                             | Worker       | Reviewer    | Owned files                                               | Dependencies        | Status                               |
 | ----------- | --------- | --------------------------------------------------------------------- | ------------ | ----------- | --------------------------------------------------------- | ------------------- | ------------------------------------ |
@@ -13,7 +13,7 @@ Starting/current revision: c691cf724d6be6c24cb54347baa22d90613dcdfe; branch main
 | INIT-ACCEPT | Initial   | Bounded acceptance audit (Qwen fallback via unavailable GLM 5.2)      | Terra        | Sol         | read only                                                 | none                | read-only reports complete           |
 | INIT-PRIV   | Initial   | Privacy/threat/recovery requirements                                  | Luna         | Sol         | read only                                                 | none                | read-only reports complete           |
 | INIT-MAP    | Initial   | Screens/routes/tests map (Turbo fallback)                             | Luna         | Astra       | read only                                                 | none                | read-only reports complete           |
-| A0          | Context   | Full payload hash and selected-assistant exact owner preview contract | Terra        | Sol / Astra | context/schema/daemon/Node+browser clients; focused tests | initial assignments | PASS; checkpointing                  |
+| A0          | Context   | Full payload hash and selected-assistant exact owner preview contract | Terra        | Sol / Astra | context/schema/daemon/Node+browser clients; focused tests | initial assignments | PASS at 8568929                      |
 | A1          | Context   | Exact owner Context Passport UI                                       | Terra        | Sol / Luna  | apps/web, browser tests/gate                              | A0                  | source PASS; browser gate incomplete |
 | B           | Activity  | Receipts and activity owner UI                                        | Terra        | Sol         | TBD                                                       | A                   | pending                              |
 | C           | Handoff   | Authoring, approval, history UI                                       | Terra        | Sol         | TBD                                                       | A                   | pending                              |
