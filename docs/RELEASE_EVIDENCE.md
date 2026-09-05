@@ -1,5 +1,13 @@
 # MEMORI release evidence
 
+## Active resumed status — 2026-09-05
+
+This checkpoint accepts C1 owner Handoff reads, durable create/revise/approve/status, atomic version history, and pre-publication capacity admission. Parent checkpoint is `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0); Context UI and Activity UI remain accepted. P0/MVP are not complete.
+
+Native GPT-5.6 Terra independently accepted the corrected capacity guard: primary capacity 9/9, independent padded-history 1/1, C0 security 15/15, writer/fault 10/10, and typecheck PASS. It now charges physical archive bytes and rejects before any publication changes. Root final verification after the correction passed 858/858 unique working-tree tests, 26/26 a11y, typecheck, lint, format, build, built smoke, and existing Review/Policy/Context/Activity browser gates. The total includes separate unstaged F1 harness tests; it is not a clean C1-only checkout count. See the latest entries in RELEASE_EVIDENCE.md and AGENT_LEDGER.md for attribution and limitations.
+
+Current routing is GPT-6 Astra orchestration, actual agy `gemini-3.8-flash-high` primary workers, and GPT-5.6 Terra independent review/backup. No local model or new Sol/Luna/GLM dispatches. The C2 approval-preview contract is now frozen after actual Gemini planning and Terra review; C2 UI, D Recovery, E remaining Review journeys, F final benchmark evidence, and G release hardening remain required. Protected `docs/benchmark-results.json` remains unchanged and unstaged; F1 harness changes are a separate candidate. No push or private-vault sync has occurred.
+
 Latest accepted gate: C0 strict owner Handoff storage reads on accepted B1 a5cb6d2. Root verify686/686, accessibility26/26, independentSol15/15, three built-worker modes, all four browser gates and ten identical artifacts across two builds PASS. Canonical evidence: release-evidence/handoff-owner-reads/. Twenty-one changed synthetic screenshots hashed. P0/MVP remain incomplete; older entries below are historical.
 
 Baseline recorded 2026-09-05T01:40:11.708211+00:00.
@@ -161,3 +169,55 @@ Root FULL verification is PASS and supersedes earlier partial C0 results: actual
 C0 strict owner current/history reads are accepted with the reused worker/descriptor boundary, deep immutable snapshots, strict `.json` candidates, independent parent validation, canonical IDs/versions/hashes/UTF-8, no-follow/inode checks, and private five-field stamps bounded to nonnegative 64-bit values. Arbitrary baselines, contiguous retained history, identical precommit no-ops, bounded trusted legacy absence, and no-mkdir reads are covered. The unchanged 8 MiB raw-source cap and 8 MiB + 64 KiB worker-output cap can conservatively make large valid sources unavailable. Assistant v1 and no history selection remain unchanged; no HTTP/client/writer/UI/backup, refresh, receipt, or event write is claimed. Full C is PARTIAL and P0/MVP are NOT COMPLETE.
 
 Final checkpoint usage reading: 86% of the weekly account window used, 14% remaining. No hard limit or reset redemption. The current bounded C0 slice is verified; preserve the exact next C1 packet and take the requested clean usage pause. Earlier83% readings above remain historical.
+
+## C1 candidate release evidence and capacity review gate (2026-09-05)
+
+### Verification status: PRE-CAPACITY-FIX candidate (NOT accepted checkpoint)
+
+- Accepted HEAD: `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0 only). All C1/F1 candidate edits are uncommitted. P0/MVP are NOT COMPLETE.
+- Root full verification (`work/resume-c1-verify-frozen.log`): actual exit 0.
+  - Tests: **848/848 unique tests**, **26/26 accessibility**.
+  - Quality gates: `pnpm typecheck` exit 0, `pnpm lint` exit 0, `pnpm format:check` exit 0, `pnpm build` exit 0.
+  - Production smoke: web, daemon, CLI, API client, official MCP, backup/restore, worker processes all clean.
+  - Browser gates: Review 5 viewports, Policy 5 viewports, Context 25 viewport/mode cells, Activity 25 viewport/mode cells.
+  - Accessibility & routing: Axe serious/critical 0, Axe all 0, unknown routes 0.
+  - Side-effect proofs: Context 8 expected assistant receipts; Activity direct real-daemon owner-read deltas: receipts 0, audit 0, activity 0.
+  - Initial test run failed at 846/847 before legacy corruption fixture reordering, then backup new test typing fix; final run 848/848 pass actual.
+  - No C2 Handoff UI gate exists yet.
+  - **These PASSes are pre-capacity-fix candidate evidence, NOT final C1 acceptance.**
+
+### Independent capacity review findings (BLOCKER)
+
+- Native GPT-5.6 Terra read-only capacity review confirmed:
+  - Writer at 1024 current files can publish a 1025th file.
+  - New, replacement, or history raw 8 MiB or worker 8 MiB + 64 KiB output growth can make previously readable owner storage unavailable.
+- Active remediation: `resume-agy-handoff-capacity` on Gemini 3.8 Flash-high.
+- Invariant: Writer must fail closed and reject BEFORE any writer filesystem modification. Preserves exact no-op, no autoprune, and no CAS claim.
+- Mandatory gate: Terra independent review/tests + root verify after freeze required before any checkpoint. No fake accepted hash or commit claim.
+
+### Backup compatibility evidence
+
+- Passed 27/27 including real `ownerCreateHandoff` then `createBackup`.
+- New `audit/handoff-mutations.jsonl` is bounded and inspected as an excluded registry alongside existing memory and assistant outcome registries; not included in backup 1.
+- Current handoffs live at root `handoffs/*.json`; history at root `history/handoffs/*.vN.json` (do NOT use invented `handoffs/current` or `handoffs/history`).
+- Full Handoff backup inclusion and restore remain Phase D.
+
+### F1 benchmark harness evidence boundary
+
+- Gemini primary + Luna 3 acceptance tests: 247 pre-deletion candidates, 244 live records, 61 labeled queries, canonical digest `ee31cc5fe6fa0c76a4594f2b0ee0dce4eed897831c41b2c5f2aeb768c040eaa8`.
+- 9 measured retrieval floors zero, controls and probes true.
+- Default output is ignored `.tmp/benchmark-results.json`. Explicit `benchmark:update-evidence` is intentional only (not run).
+- Protected existing dirty `docs/benchmark-results.json` SHA `487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37` remains unchanged and unstaged.
+- Synthetic tombstones and production `isTombstoned` do not represent real-vault end-to-end proof; transport, auth, and audit floors remain unmeasured; whole F/G pending.
+
+## C1 capacity correction independent acceptance — 2026-09-05
+
+Actual Gemini correction task `resume-agy-capacity-fix` returned at 15:48:36 UTC. Native Terra final review accepted trusted physical history-byte accounting, exact existing archive handling, and pre-publication refusal. Primary capacity 9/9, independent real 8 MiB padded-history boundary 1/1, C0 owner reader security 15/15, writer/fault 10/10 and typecheck passed. Evidence: projectless `work/resume-terra-capacity-final-review.md` and `.log`. No cross-process CAS/ABA guarantee is made. Root final full verification remains required before C1 checkpoint.
+
+## C1 final checkpoint acceptance — 2026-09-05 16:05 UTC
+
+Root `pnpm verify` exited 0 after the capacity correction and final test formatting: 858/858 unique working-tree tests; 26/26 a11y; typecheck, lint, default formatting, build; built web/daemon/CLI/API/MCP/backup-restore/worker smoke. Log `work/resume-c1-verify-capacity-final2.log`, exact completion 16:05:09 UTC. The preceding attempt stopped at one test formatting issue and is not a PASS. This working tree includes separately unstaged F1 benchmark harness tests.
+
+Review 5 viewports and Policy 5 viewports passed with axe 0. Context and Activity each passed the actual 5-viewports × 5-appearance-modes grid, 25 cells, axe 0 and unknown routes 0. Activity retained 23 deep cases, 63 list/10 detail requests, zero write and receipt/audit/activity deltas; cleanup completed. These are regression gates, not C2 Handoff UI evidence. Regenerated existing screenshots remain separate from this backend checkpoint. Full build determinism/release acceptance remains G work.
+
+C1 is accepted; C2 approval preview/UI remains next. F1 harness and protected canonical benchmark evidence are excluded from this checkpoint. Protected SHA remains `487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37`. No push or private-vault sync.

@@ -810,6 +810,106 @@ export interface OwnerMemoryHistoryResult {
   contentIncluded: false;
 }
 
+// Owner-only handoff read contract. Requests never carry identity,
+// credentials, or authority time; cursors are opaque server-issued tokens.
+// List and history projections are bounded summaries only (no canonical
+// capsule content, reference bodies, or task bodies) — the full validated
+// capsule is disclosed only by the explicit detail/version projections.
+export interface OwnerHandoffListRequest {
+  query?: string;
+  status?: HandoffCapsuleV1["status"];
+  projectId?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+/** Bounded owner handoff row; canonical capsule content is detail-only. */
+export interface OwnerHandoffSummary {
+  id: string;
+  version: number;
+  projectId: string;
+  title: string;
+  status: HandoffCapsuleV1["status"];
+  tokenBudget: number;
+  createdAt: string;
+  updatedAt: string;
+  contentHash: string;
+  targetAssistantId?: string;
+  expiresAt?: string;
+}
+
+/** Exact bounded owner-only handoff list result; rows ascend by handoff id. */
+export interface OwnerHandoffListResult {
+  kind: "owner_handoff_list";
+  schema: "memori-owner-handoffs/1";
+  vaultId: string;
+  vaultRevision: string;
+  total: number;
+  truncated: boolean;
+  nextCursor?: string;
+  contentIncluded: false;
+  handoffs: OwnerHandoffSummary[];
+}
+
+/** Exact owner-only disclosure of the current validated handoff capsule. */
+export interface OwnerHandoffDetailResult {
+  kind: "owner_handoff_detail";
+  schema: "memori-owner-handoff-detail/1";
+  vaultId: string;
+  vaultRevision: string;
+  handoff: HandoffCapsuleV1;
+  contentIncluded: true;
+}
+
+export interface OwnerHandoffHistoryRequest {
+  limit?: number;
+  cursor?: string;
+}
+
+/** Content-free owner handoff version row; versions descend from current. */
+export interface OwnerHandoffVersionSummary {
+  version: number;
+  status: HandoffCapsuleV1["status"];
+  title: string;
+  updatedAt: string;
+  contentHash: string;
+  isCurrent: boolean;
+}
+
+/**
+ * Exact bounded owner-only handoff version history result. Versions are
+ * contiguous descending within the page; `total` counts every retained
+ * version including the current one, and no completeness claim is made
+ * before `earliestRetainedVersion`.
+ */
+export interface OwnerHandoffHistoryResult {
+  kind: "owner_handoff_history";
+  schema: "memori-owner-handoff-history/1";
+  vaultId: string;
+  vaultRevision: string;
+  handoffId: string;
+  currentVersion: number;
+  earliestRetainedVersion: number;
+  continuity: "contiguous_from_earliest_retained";
+  total: number;
+  truncated: boolean;
+  nextCursor?: string;
+  versions: OwnerHandoffVersionSummary[];
+  contentIncluded: false;
+}
+
+/** Exact owner-only disclosure of one retained handoff version capsule. */
+export interface OwnerHandoffVersionResult {
+  kind: "owner_handoff_version";
+  schema: "memori-owner-handoff-version/1";
+  vaultId: string;
+  vaultRevision: string;
+  handoffId: string;
+  version: number;
+  handoff: HandoffCapsuleV1;
+  contentIncluded: true;
+}
+
 export type OwnerProposalDecisionKind =
   "approve" | "edit_and_approve" | "reject" | "merge";
 

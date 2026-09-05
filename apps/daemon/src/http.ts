@@ -33,6 +33,18 @@ import type {
   OwnerMemoryCreateRequest,
   OwnerMemoryMutationRequest,
   OwnerMemoryHistoryRequest,
+  OwnerHandoffListRequest,
+  OwnerHandoffHistoryRequest,
+  OwnerHandoffCreateRequest,
+  OwnerHandoffMutateRequest,
+} from "@memori/schema";
+import {
+  validateOwnerHandoffListRequest,
+  validateOwnerHandoffHistoryRequest,
+  validateOwnerHandoffCreateRequest,
+  validateOwnerHandoffMutateRequest,
+  validateOwnerHandoffMutationResult,
+  validateOwnerHandoffMutationStatusResult,
 } from "@memori/schema";
 import {
   MAX_PUBLIC_PORTABLE_SUMMARY_BYTES,
@@ -797,6 +809,95 @@ function parseHistoryQuery(
   return { ok: true, value: result };
 }
 
+const OWNER_HANDOFF_QUERY_STATUSES = [
+  "draft",
+  "approved",
+  "consumed",
+  "superseded",
+  "expired",
+] as const;
+const OWNER_HANDOFF_CURSOR_PARAM = /^[\x21-\x7e]{1,512}$/;
+
+function handoffQueryStatus(
+  value: string,
+): (typeof OWNER_HANDOFF_QUERY_STATUSES)[number] | undefined {
+  for (const status of OWNER_HANDOFF_QUERY_STATUSES)
+    if (status === value) return status;
+  return;
+}
+
+/** Canonical positive decimal value; no sign, prefix, or leading zero. */
+function canonicalPositiveParam(value: string): number | undefined {
+  if (!/^[1-9][0-9]*$/.test(value)) return;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
+function parseHandoffListQuery(
+  searchParams: URLSearchParams,
+): { ok: true; value: OwnerHandoffListRequest } | { ok: false } {
+  const result: OwnerHandoffListRequest = {};
+  for (const [key, value] of searchParams.entries()) {
+    if (Object.hasOwn(result, key)) return { ok: false };
+    if (key === "query") {
+      if (
+        value.length === 0 ||
+        value.includes("\0") ||
+        Buffer.byteLength(value, "utf8") > 256
+      )
+        return { ok: false };
+      result.query = value;
+    } else if (key === "status") {
+      const status = handoffQueryStatus(value);
+      if (status === undefined) return { ok: false };
+      result.status = status;
+    } else if (key === "projectId") {
+      if (!isSafeResourceId(value)) return { ok: false };
+      result.projectId = value;
+    } else if (key === "limit") {
+      const limit = canonicalPositiveParam(value);
+      if (limit === undefined || limit > 100) return { ok: false };
+      result.limit = limit;
+    } else if (key === "cursor") {
+      if (!OWNER_HANDOFF_CURSOR_PARAM.test(value)) return { ok: false };
+      result.cursor = value;
+    } else {
+      return { ok: false };
+    }
+  }
+  try {
+    validateOwnerHandoffListRequest(result);
+  } catch {
+    return { ok: false };
+  }
+  return { ok: true, value: result };
+}
+
+function parseHandoffHistoryQuery(
+  searchParams: URLSearchParams,
+): { ok: true; value: OwnerHandoffHistoryRequest } | { ok: false } {
+  const result: OwnerHandoffHistoryRequest = {};
+  for (const [key, value] of searchParams.entries()) {
+    if (Object.hasOwn(result, key)) return { ok: false };
+    if (key === "limit") {
+      const limit = canonicalPositiveParam(value);
+      if (limit === undefined || limit > 100) return { ok: false };
+      result.limit = limit;
+    } else if (key === "cursor") {
+      if (!OWNER_HANDOFF_CURSOR_PARAM.test(value)) return { ok: false };
+      result.cursor = value;
+    } else {
+      return { ok: false };
+    }
+  }
+  try {
+    validateOwnerHandoffHistoryRequest(result);
+  } catch {
+    return { ok: false };
+  }
+  return { ok: true, value: result };
+}
+
 const assistantIdSchema = z
   .string()
   .min(1)
@@ -1128,7 +1229,9 @@ function parseRequestTarget(raw: string | undefined): URL | null {
     if (
       parsed.search !== "" &&
       parsed.pathname !== "/v1/owner/activity" &&
-      ownerMemoryHistoryTarget(parsed.pathname) === undefined
+      parsed.pathname !== "/v1/owner/handoffs" &&
+      ownerMemoryHistoryTarget(parsed.pathname) === undefined &&
+      ownerHandoffHistoryTarget(parsed.pathname) === undefined
     )
       return null;
     return parsed;
@@ -1927,6 +2030,10 @@ function authorityFailure(error: unknown): { status: number; code: string } {
       return { status: 503, code: "memory_unavailable" };
     case "upstream_timeout":
       return { status: 504, code: "upstream_timeout" };
+    case "committed_bookkeeping_failed":
+      return { status: 504, code: "outcome_unknown" };
+    case "mutation_unavailable":
+      return { status: 503, code: "mutation_unavailable" };
     case "backup_failed":
       return { status: 500, code: "backup_failed" };
     case "recovery_pending":
@@ -2000,6 +2107,12 @@ function ownerRoute(pathname: string): boolean {
     ownerMemoryMutationTarget(pathname) !== undefined ||
     ownerMemoryMutationStatusTarget(pathname) !== undefined ||
     ownerMemoryDetailId(pathname) !== undefined ||
+    pathname === "/v1/owner/handoffs" ||
+    ownerHandoffDetailId(pathname) !== undefined ||
+    ownerHandoffHistoryTarget(pathname) !== undefined ||
+    ownerHandoffVersionTarget(pathname) !== undefined ||
+    ownerHandoffMutationTarget(pathname) !== undefined ||
+    ownerHandoffMutationStatusTarget(pathname) !== undefined ||
     pathname === "/v1/owner/assistants" ||
     pathname === "/v1/owner/assistants/create" ||
     ownerAssistantSubTarget(pathname, "/mutation") !== undefined ||
@@ -2141,6 +2254,70 @@ function ownerMemoryMutationStatusTarget(pathname: string): string | undefined {
   return mutationId;
 }
 
+/** One safe handoff route segment with no traversal or encoding. */
+function handoffRouteSegment(value: string): string | undefined {
+  return isSafeResourceId(value) ? value : undefined;
+}
+
+/** Exact one-segment owner handoff detail route; no wildcard dispatch. */
+function ownerHandoffDetailId(pathname: string): string | undefined {
+  const prefix = "/v1/owner/handoffs/";
+  if (!pathname.startsWith(prefix)) return;
+  if (
+    pathname.endsWith("/history") ||
+    pathname.endsWith("/mutations") ||
+    pathname.includes("/versions/")
+  )
+    return;
+  return handoffRouteSegment(pathname.slice(prefix.length));
+}
+
+/** Exact one-segment owner handoff history route; no wildcard dispatch. */
+function ownerHandoffHistoryTarget(pathname: string): string | undefined {
+  const prefix = "/v1/owner/handoffs/";
+  const suffix = "/history";
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return;
+  return handoffRouteSegment(
+    pathname.slice(prefix.length, pathname.length - suffix.length),
+  );
+}
+
+/** Exact owner handoff version route; canonical positive decimal version. */
+function ownerHandoffVersionTarget(
+  pathname: string,
+): { id: string; version: number } | undefined {
+  const prefix = "/v1/owner/handoffs/";
+  const marker = "/versions/";
+  const markerAt = pathname.indexOf(marker, prefix.length);
+  if (markerAt === -1) return;
+  const id = handoffRouteSegment(pathname.slice(prefix.length, markerAt));
+  if (id === undefined) return;
+  const version = canonicalPositiveParam(
+    pathname.slice(markerAt + marker.length),
+  );
+  if (version === undefined) return;
+  return { id, version };
+}
+
+/** Exact owner handoff mutations route; no wildcard dispatch. */
+function ownerHandoffMutationTarget(pathname: string): string | undefined {
+  const prefix = "/v1/owner/handoffs/";
+  const suffix = "/mutations";
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return;
+  return handoffRouteSegment(
+    pathname.slice(prefix.length, pathname.length - suffix.length),
+  );
+}
+
+/** Exact owner handoff mutation status route; no wildcard dispatch. */
+function ownerHandoffMutationStatusTarget(
+  pathname: string,
+): string | undefined {
+  const prefix = "/v1/owner/handoff-mutations/";
+  if (!pathname.startsWith(prefix)) return;
+  return handoffRouteSegment(pathname.slice(prefix.length));
+}
+
 /** One safe assistant route segment with no traversal or encoding. */
 function assistantRouteSegment(value: string): string | undefined {
   if (
@@ -2271,7 +2448,10 @@ async function handleRequest(
       pathname === "/v1/owner/memories" ||
       pathname.startsWith("/v1/owner/assistants")
         ? Math.min(runtime.maxRequestBodyBytes, 4 * 1024)
-        : runtime.maxRequestBodyBytes;
+        : pathname === "/v1/owner/handoffs" ||
+            ownerHandoffMutationTarget(pathname) !== undefined
+          ? Math.min(runtime.maxRequestBodyBytes, 512 * 1024)
+          : runtime.maxRequestBodyBytes;
     const read = await readBody(req, requestBodyCap, deadlineAt);
     if (!read.ok) {
       if (read.reason === "too_large")
@@ -2547,6 +2727,141 @@ async function handleRequest(
         ),
         responseConfig,
       );
+    }
+    if (pathname === "/v1/owner/handoffs" && method === "GET") {
+      const parsedQuery = parseHandoffListQuery(target.searchParams);
+      if (!parsedQuery.ok)
+        return fail(res, 400, "invalid_request", responseConfig);
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerHandoffList(caller, parsedQuery.value),
+        {
+          ...responseConfig,
+          maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+        },
+      );
+    }
+    const handoffHistoryId = ownerHandoffHistoryTarget(pathname);
+    if (handoffHistoryId !== undefined && method === "GET") {
+      const parsedQuery = parseHandoffHistoryQuery(target.searchParams);
+      if (!parsedQuery.ok)
+        return fail(res, 400, "invalid_request", responseConfig);
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerHandoffHistory(
+          caller,
+          handoffHistoryId,
+          parsedQuery.value,
+        ),
+        {
+          ...responseConfig,
+          maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+        },
+      );
+    }
+    const handoffVersion = ownerHandoffVersionTarget(pathname);
+    if (handoffVersion !== undefined && method === "GET")
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerHandoffVersion(
+          caller,
+          handoffVersion.id,
+          handoffVersion.version,
+        ),
+        {
+          ...responseConfig,
+          maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+        },
+      );
+    const handoffDetailId = ownerHandoffDetailId(pathname);
+    if (handoffDetailId !== undefined && method === "GET")
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerHandoffDetail(caller, handoffDetailId),
+        {
+          ...responseConfig,
+          maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+        },
+      );
+    if (pathname === "/v1/owner/handoffs" && method === "POST") {
+      if (target.searchParams.size !== 0)
+        return fail(res, 400, "invalid_request", responseConfig);
+      let createRequest: OwnerHandoffCreateRequest;
+      try {
+        createRequest = validateOwnerHandoffCreateRequest(body);
+      } catch {
+        return fail(res, 400, "invalid_request", responseConfig);
+      }
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () => runtime.authority.ownerCreateHandoff(caller, createRequest),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      try {
+        validateOwnerHandoffMutationResult(dispatched.value);
+      } catch {
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      }
+      return send(res, 200, dispatched.value, {
+        ...responseConfig,
+        maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+      });
+    }
+    const handoffMutateId = ownerHandoffMutationTarget(pathname);
+    if (handoffMutateId !== undefined && method === "POST") {
+      if (target.searchParams.size !== 0)
+        return fail(res, 400, "invalid_request", responseConfig);
+      let mutateRequest: OwnerHandoffMutateRequest;
+      try {
+        mutateRequest = validateOwnerHandoffMutateRequest(body);
+      } catch {
+        return fail(res, 400, "invalid_request", responseConfig);
+      }
+      const dispatched = await outcomeSensitiveDispatch(
+        runtime,
+        deadlineAt,
+        () =>
+          runtime.authority.ownerMutateHandoff(
+            caller,
+            handoffMutateId,
+            mutateRequest,
+          ),
+      );
+      if (!dispatched.known)
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      try {
+        validateOwnerHandoffMutationResult(dispatched.value);
+      } catch {
+        return fail(res, 504, "outcome_unknown", responseConfig);
+      }
+      return send(res, 200, dispatched.value, {
+        ...responseConfig,
+        maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+      });
+    }
+    const handoffMutationStatusId = ownerHandoffMutationStatusTarget(pathname);
+    if (handoffMutationStatusId !== undefined && method === "GET") {
+      if (target.searchParams.size !== 0)
+        return fail(res, 400, "invalid_request", responseConfig);
+      const status = await runtime.authority.ownerHandoffMutationStatus(
+        caller,
+        handoffMutationStatusId,
+      );
+      try {
+        validateOwnerHandoffMutationStatusResult(status);
+      } catch {
+        return fail(res, 500, "internal", responseConfig);
+      }
+      return send(res, 200, status, {
+        ...responseConfig,
+        maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+      });
     }
     const mutationStatusId = ownerMemoryMutationStatusTarget(pathname);
     if (mutationStatusId !== undefined && method === "GET") {

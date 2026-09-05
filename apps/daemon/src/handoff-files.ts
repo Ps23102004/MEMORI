@@ -57,6 +57,15 @@ function unchangedDirectory(
   );
 }
 
+function unchangedFile(left: fs.BigIntStats, right: fs.BigIntStats): boolean {
+  return (
+    sameFile(left, right) &&
+    left.size === right.size &&
+    left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs
+  );
+}
+
 function workerArguments(mode?: "owner-current" | "owner-history"): string[] {
   const extension = path.extname(fileURLToPath(import.meta.url));
   const workerExtension = extension === ".ts" ? ".ts" : ".js";
@@ -817,4 +826,497 @@ export function readOwnerHandoffHistory(
     earliestRetainedVersion: expected,
     continuity: "contiguous_from_earliest_retained" as const,
   });
+}
+
+export class HandoffCapacityError extends Error {
+  constructor(message = "handoff capacity exceeded") {
+    super(message);
+    this.name = "HandoffCapacityError";
+  }
+}
+
+export interface HandoffCapacityLimits {
+  readonly maxDirectoryEntries?: number;
+  readonly maxTotalRawBytes?: number;
+  readonly maxWorkerOutputBytes?: number;
+  readonly maxCapsuleBytes?: number;
+}
+
+function countPhysicalDirectoryEntries(
+  directory: string,
+  maxEntries: number,
+): number {
+  let count = 0;
+  let descriptor: fs.Dir | undefined;
+  try {
+    descriptor = fs.opendirSync(directory, { encoding: "utf8" });
+    while (true) {
+      const entry = descriptor.readSync();
+      if (entry === null) break;
+      count += 1;
+      if (
+        count > maxEntries ||
+        Buffer.byteLength(entry.name, "utf8") > MAX_HANDOFF_ENTRY_NAME_BYTES
+      ) {
+        throw new HandoffCapacityError(
+          `handoff directory entry limit exceeded: count=${count} max=${maxEntries}`,
+        );
+      }
+    }
+    descriptor.closeSync();
+    descriptor = undefined;
+    return count;
+  } catch (error) {
+    if (error instanceof HandoffCapacityError) throw error;
+    throw new HandoffFileError();
+  } finally {
+    if (descriptor !== undefined) {
+      try {
+        descriptor.closeSync();
+      } catch {}
+    }
+  }
+}
+
+const SAFE_HISTORY_ENTRY_NAME =
+  /^([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.v([1-9][0-9]*)\.json$/;
+
+function statTrustedHistoryFile(
+  directoryBound: BoundDirectory,
+  name: string,
+  maxCapsuleBytes: number,
+): number {
+  if (
+    !SAFE_HISTORY_ENTRY_NAME.test(name) ||
+    Buffer.byteLength(name, "utf8") > MAX_HANDOFF_ENTRY_NAME_BYTES
+  ) {
+    throw new HandoffFileError();
+  }
+  const noFollow = fs.constants.O_NOFOLLOW;
+  if (typeof noFollow !== "number" || noFollow === 0) {
+    throw new HandoffFileError();
+  }
+  const filePath = path.join(directoryBound.path, name);
+  let before: fs.BigIntStats;
+  try {
+    before = fs.lstatSync(filePath, { bigint: true });
+  } catch {
+    throw new HandoffFileError();
+  }
+  if (
+    before.isSymbolicLink() ||
+    !before.isFile() ||
+    before.size <= 0n ||
+    before.size > BigInt(maxCapsuleBytes) ||
+    before.dev !== directoryBound.opened.dev ||
+    before.mtimeNs < 0n ||
+    before.ctimeNs < 0n
+  ) {
+    throw new HandoffFileError();
+  }
+
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+    const opened = fs.fstatSync(descriptor, { bigint: true });
+    if (
+      !opened.isFile() ||
+      !sameFile(before, opened) ||
+      opened.size !== before.size ||
+      opened.dev !== directoryBound.opened.dev ||
+      opened.mtimeNs !== before.mtimeNs ||
+      opened.ctimeNs !== before.ctimeNs
+    ) {
+      throw new HandoffFileError();
+    }
+    const rebound = fs.lstatSync(filePath, { bigint: true });
+    if (
+      rebound.isSymbolicLink() ||
+      !rebound.isFile() ||
+      !unchangedFile(opened, rebound)
+    ) {
+      throw new HandoffFileError();
+    }
+    return Number(opened.size);
+  } catch (error) {
+    if (error instanceof HandoffFileError) throw error;
+    throw new HandoffFileError();
+  } finally {
+    if (descriptor !== undefined) {
+      try {
+        fs.closeSync(descriptor);
+      } catch {
+        throw new HandoffFileError();
+      }
+    }
+  }
+}
+
+/**
+ * Preflight publication capacity before any write stage, archive staging,
+ * or directory creation occurs.
+ *
+ * Inspects both current and all-history directory entries, total raw bytes,
+ * and worker output envelope overheads against bounded ceilings.
+ * Fails closed if the source is missing, unreadable, or symlinked.
+ * Intended for single-process admission under serialization; provides
+ * no CAS or ABA guarantee against external concurrent source modifications
+ * across multi-scan operations.
+ */
+export function preflightHandoffPublicationCapacity(
+  root: string,
+  previous: HandoffCapsuleV1 | undefined,
+  replacement: HandoffCapsuleV1,
+  limits?: HandoffCapacityLimits,
+): void {
+  const maxDirectoryEntries =
+    limits?.maxDirectoryEntries ?? MAX_HANDOFF_DIRECTORY_ENTRIES;
+  const maxTotalRawBytes =
+    limits?.maxTotalRawBytes ?? MAX_HANDOFF_TOTAL_RAW_BYTES;
+  const maxWorkerOutputBytes =
+    limits?.maxWorkerOutputBytes ?? MAX_HANDOFF_WORKER_OUTPUT_BYTES;
+  const maxCapsuleBytes = limits?.maxCapsuleBytes ?? MAX_HANDOFF_CAPSULE_BYTES;
+
+  const replacementSerialized = JSON.stringify(replacement);
+  const replacementBytes = Buffer.byteLength(replacementSerialized, "utf8");
+  if (replacementBytes > maxCapsuleBytes) {
+    throw new HandoffCapacityError(
+      `replacement capsule exceeds maximum capsule bytes: ${replacementBytes} > ${maxCapsuleBytes}`,
+    );
+  }
+
+  let previousSerialized: string | undefined;
+  let previousBytes = 0;
+  if (previous !== undefined) {
+    previousSerialized = JSON.stringify(previous);
+    previousBytes = Buffer.byteLength(previousSerialized, "utf8");
+    if (previousBytes > maxCapsuleBytes) {
+      throw new HandoffCapacityError(
+        `previous capsule exceeds maximum capsule bytes: ${previousBytes} > ${maxCapsuleBytes}`,
+      );
+    }
+  }
+
+  const paths = vaultPaths(root);
+  const rootBound = openTrustedDirectory(root);
+  if (rootBound === undefined) {
+    throw new HandoffFileError();
+  }
+
+  try {
+    // 1. Current directory inspection
+    const handoffsBound = openTrustedDirectory(paths.handoffs);
+    if (handoffsBound === undefined) {
+      throw new HandoffFileError();
+    }
+
+    let currentPhysicalCount = 0;
+    try {
+      currentPhysicalCount = countPhysicalDirectoryEntries(
+        paths.handoffs,
+        maxDirectoryEntries,
+      );
+      if (!unchangedBoundDirectory(handoffsBound)) {
+        throw new HandoffFileError();
+      }
+    } finally {
+      try {
+        fs.closeSync(handoffsBound.descriptor);
+      } catch {}
+    }
+
+    const projectedCurrentPhysicalCount =
+      previous === undefined ? currentPhysicalCount + 1 : currentPhysicalCount;
+    if (projectedCurrentPhysicalCount > maxDirectoryEntries) {
+      throw new HandoffCapacityError(
+        `current directory entry limit exceeded: projected ${projectedCurrentPhysicalCount} > ${maxDirectoryEntries}`,
+      );
+    }
+
+    const currentScan = scanOwnerDirectory(paths.handoffs, "owner-current");
+    if (currentScan === undefined) {
+      throw new HandoffFileError();
+    }
+
+    const currentRawBytes = currentScan.files.reduce(
+      (sum, file) => sum + Number(file.size),
+      0,
+    );
+
+    let projectedCurrentRawBytes: number;
+    if (previous === undefined) {
+      projectedCurrentRawBytes = currentRawBytes + replacementBytes;
+    } else {
+      const prevFile = currentScan.files.find((f) => f.id === previous.id);
+      const prevFileBytes =
+        prevFile !== undefined ? Number(prevFile.size) : previousBytes;
+      projectedCurrentRawBytes =
+        currentRawBytes - prevFileBytes + replacementBytes;
+    }
+
+    if (projectedCurrentRawBytes > maxTotalRawBytes) {
+      throw new HandoffCapacityError(
+        `current total raw bytes limit exceeded: projected ${projectedCurrentRawBytes} > ${maxTotalRawBytes}`,
+      );
+    }
+
+    const projectedCurrentCapsules: HandoffCapsuleV1[] = [];
+    const projectedCurrentFiles: CurrentFileIdentity[] = [];
+    let replaced = false;
+
+    for (let i = 0; i < currentScan.capsules.length; i++) {
+      const c = currentScan.capsules[i]!;
+      const f = currentScan.files[i]!;
+      if (previous !== undefined && c.id === replacement.id) {
+        projectedCurrentCapsules.push(replacement);
+        projectedCurrentFiles.push({
+          id: replacement.id,
+          dev: handoffsBound.opened.dev.toString(),
+          ino: "18446744073709551615",
+          size: replacementBytes.toString(),
+          mtimeNs: "9223372036854775807",
+          ctimeNs: "9223372036854775807",
+        });
+        replaced = true;
+      } else {
+        projectedCurrentCapsules.push(c);
+        projectedCurrentFiles.push(f);
+      }
+    }
+
+    if (previous === undefined || !replaced) {
+      projectedCurrentCapsules.push(replacement);
+      projectedCurrentFiles.push({
+        id: replacement.id,
+        dev: handoffsBound.opened.dev.toString(),
+        ino: "18446744073709551615",
+        size: replacementBytes.toString(),
+        mtimeNs: "9223372036854775807",
+        ctimeNs: "9223372036854775807",
+      });
+    }
+
+    projectedCurrentCapsules.sort((a, b) => compareAsciiOrdinal(a.id, b.id));
+    projectedCurrentFiles.sort((a, b) => compareAsciiOrdinal(a.id, b.id));
+
+    const projectedCurrentMessage = {
+      version: OWNER_HANDOFF_LOADER_PROTOCOL_VERSION,
+      ok: true,
+      mode: "owner-current",
+      source: "current",
+      cwd: {
+        dev: handoffsBound.opened.dev.toString(),
+        ino: handoffsBound.opened.ino.toString(),
+      },
+      capsules: projectedCurrentCapsules,
+      files: projectedCurrentFiles,
+    };
+
+    const projectedCurrentOutputBytes = Buffer.byteLength(
+      JSON.stringify(projectedCurrentMessage),
+      "utf8",
+    );
+    if (projectedCurrentOutputBytes > maxWorkerOutputBytes) {
+      throw new HandoffCapacityError(
+        `current worker output bytes limit exceeded: projected ${projectedCurrentOutputBytes} > ${maxWorkerOutputBytes}`,
+      );
+    }
+
+    // 2. History directory inspection
+    const historyDir = path.dirname(paths.historyHandoffs);
+    let historyPhysicalCount = 0;
+    let historyDevStr = "18446744073709551615";
+    let historyInoStr = "18446744073709551615";
+    let historyDirBound: BoundDirectory | undefined;
+    let historyHandoffsBound: BoundDirectory | undefined;
+
+    try {
+      let historyDirStat: fs.BigIntStats | undefined;
+      try {
+        historyDirStat = fs.lstatSync(historyDir, { bigint: true });
+      } catch (error) {
+        if (!isEnoent(error) || !observeAbsentChild(root, historyDir)) {
+          throw new HandoffFileError();
+        }
+      }
+
+      if (historyDirStat !== undefined) {
+        if (historyDirStat.isSymbolicLink() || !historyDirStat.isDirectory()) {
+          throw new HandoffFileError();
+        }
+        historyDirBound = openTrustedDirectory(historyDir);
+        if (historyDirBound === undefined) throw new HandoffFileError();
+
+        let historyHandoffsStat: fs.BigIntStats | undefined;
+        try {
+          historyHandoffsStat = fs.lstatSync(paths.historyHandoffs, {
+            bigint: true,
+          });
+        } catch (error) {
+          if (
+            !isEnoent(error) ||
+            !observeAbsentChild(historyDir, paths.historyHandoffs)
+          ) {
+            throw new HandoffFileError();
+          }
+        }
+
+        if (historyHandoffsStat !== undefined) {
+          if (
+            historyHandoffsStat.isSymbolicLink() ||
+            !historyHandoffsStat.isDirectory()
+          ) {
+            throw new HandoffFileError();
+          }
+          historyHandoffsBound = openTrustedDirectory(paths.historyHandoffs);
+          if (historyHandoffsBound === undefined) throw new HandoffFileError();
+
+          historyPhysicalCount = countPhysicalDirectoryEntries(
+            paths.historyHandoffs,
+            maxDirectoryEntries,
+          );
+          historyDevStr = historyHandoffsBound.opened.dev.toString();
+          historyInoStr = historyHandoffsBound.opened.ino.toString();
+
+          if (!unchangedBoundDirectory(historyHandoffsBound)) {
+            throw new HandoffFileError();
+          }
+        }
+        if (!unchangedBoundDirectory(historyDirBound)) {
+          throw new HandoffFileError();
+        }
+      }
+    } finally {
+      if (historyHandoffsBound !== undefined) {
+        try {
+          fs.closeSync(historyHandoffsBound.descriptor);
+        } catch {}
+      }
+      if (historyDirBound !== undefined) {
+        try {
+          fs.closeSync(historyDirBound.descriptor);
+        } catch {}
+      }
+    }
+
+    const historyEntries = readHistoryEntries(root);
+    if (historyEntries === undefined) {
+      throw new HandoffFileError();
+    }
+
+    let alreadyArchived = false;
+    if (previous !== undefined && previousSerialized !== undefined) {
+      const matching = historyEntries.find(
+        (e) => e.id === previous.id && e.version === previous.version,
+      );
+      if (matching !== undefined) {
+        if (JSON.stringify(matching.capsule) === previousSerialized) {
+          alreadyArchived = true;
+        } else {
+          throw new HandoffCapacityError(
+            "conflicting archive capsule already exists",
+          );
+        }
+      }
+    }
+
+    const historyPhysicalDelta =
+      previous !== undefined && !alreadyArchived ? 1 : 0;
+    const historyRawBytesDelta =
+      previous !== undefined && !alreadyArchived ? previousBytes : 0;
+
+    const projectedHistoryPhysicalCount =
+      historyPhysicalCount + historyPhysicalDelta;
+    if (projectedHistoryPhysicalCount > maxDirectoryEntries) {
+      throw new HandoffCapacityError(
+        `history directory entry limit exceeded: projected ${projectedHistoryPhysicalCount} > ${maxDirectoryEntries}`,
+      );
+    }
+
+    let currentHistoryRawBytes = 0;
+    if (historyEntries.length > 0) {
+      const historyHandoffsBound = openTrustedDirectory(paths.historyHandoffs);
+      if (historyHandoffsBound === undefined) {
+        throw new HandoffFileError();
+      }
+      try {
+        for (const entry of historyEntries) {
+          const entryName = `${entry.id}.v${String(entry.version)}.json`;
+          const entryBytes = statTrustedHistoryFile(
+            historyHandoffsBound,
+            entryName,
+            maxCapsuleBytes,
+          );
+          currentHistoryRawBytes += entryBytes;
+          if (
+            currentHistoryRawBytes + historyRawBytesDelta >
+            maxTotalRawBytes
+          ) {
+            throw new HandoffCapacityError(
+              `history total raw bytes limit exceeded: projected ${currentHistoryRawBytes + historyRawBytesDelta} > ${maxTotalRawBytes}`,
+            );
+          }
+        }
+        if (!unchangedBoundDirectory(historyHandoffsBound)) {
+          throw new HandoffFileError();
+        }
+      } finally {
+        try {
+          fs.closeSync(historyHandoffsBound.descriptor);
+        } catch {}
+      }
+    }
+
+    const projectedHistoryRawBytes =
+      currentHistoryRawBytes + historyRawBytesDelta;
+    if (projectedHistoryRawBytes > maxTotalRawBytes) {
+      throw new HandoffCapacityError(
+        `history total raw bytes limit exceeded: projected ${projectedHistoryRawBytes} > ${maxTotalRawBytes}`,
+      );
+    }
+
+    const projectedHistoryEntries: HistoryEntry[] =
+      historyPhysicalDelta === 0
+        ? [...historyEntries]
+        : [
+            ...historyEntries,
+            {
+              id: previous!.id,
+              version: previous!.version,
+              capsule: previous!,
+            },
+          ];
+
+    projectedHistoryEntries.sort(
+      (left, right) =>
+        compareAsciiOrdinal(left.id, right.id) || right.version - left.version,
+    );
+
+    const projectedHistoryMessage = {
+      version: OWNER_HANDOFF_LOADER_PROTOCOL_VERSION,
+      ok: true,
+      mode: "owner-history",
+      source: "history",
+      cwd: { dev: historyDevStr, ino: historyInoStr },
+      entries: projectedHistoryEntries,
+    };
+
+    const projectedHistoryOutputBytes = Buffer.byteLength(
+      JSON.stringify(projectedHistoryMessage),
+      "utf8",
+    );
+    if (projectedHistoryOutputBytes > maxWorkerOutputBytes) {
+      throw new HandoffCapacityError(
+        `history worker output bytes limit exceeded: projected ${projectedHistoryOutputBytes} > ${maxWorkerOutputBytes}`,
+      );
+    }
+
+    if (!unchangedBoundDirectory(rootBound)) {
+      throw new HandoffFileError();
+    }
+  } finally {
+    try {
+      fs.closeSync(rootBound.descriptor);
+    } catch {}
+  }
 }

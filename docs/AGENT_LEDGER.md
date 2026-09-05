@@ -1,5 +1,13 @@
 # MEMORI agent ledger
 
+## Active resumed status — 2026-09-05
+
+This checkpoint accepts C1 owner Handoff reads, durable create/revise/approve/status, atomic version history, and pre-publication capacity admission. Parent checkpoint is `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0); Context UI and Activity UI remain accepted. P0/MVP are not complete.
+
+Native GPT-5.6 Terra independently accepted the corrected capacity guard: primary capacity 9/9, independent padded-history 1/1, C0 security 15/15, writer/fault 10/10, and typecheck PASS. It now charges physical archive bytes and rejects before any publication changes. Root final verification after the correction passed 858/858 unique working-tree tests, 26/26 a11y, typecheck, lint, format, build, built smoke, and existing Review/Policy/Context/Activity browser gates. The total includes separate unstaged F1 harness tests; it is not a clean C1-only checkout count. See the latest entries in RELEASE_EVIDENCE.md and AGENT_LEDGER.md for attribution and limitations.
+
+Current routing is GPT-6 Astra orchestration, actual agy `gemini-3.8-flash-high` primary workers, and GPT-5.6 Terra independent review/backup. No local model or new Sol/Luna/GLM dispatches. The C2 approval-preview contract is now frozen after actual Gemini planning and Terra review; C2 UI, D Recovery, E remaining Review journeys, F final benchmark evidence, and G release hardening remain required. Protected `docs/benchmark-results.json` remains unchanged and unstaged; F1 harness changes are a separate candidate. No push or private-vault sync has occurred.
+
 Mission started 2026-09-05T01:40:11.708211+00:00. Actual collaboration identifiers: GPT-6 Astra → gpt-6-astra; GPT-5.6 Sol → gpt-5.6-sol; GPT-5.6 Terra → gpt-5.6-terra; GPT-5.6 Luna → gpt-5.6-luna.
 
 ## Initial native-harness availability (corrected scope below)
@@ -317,3 +325,53 @@ The accepted C0 reader preserves assistant v1, uses owner current-v2/history-v2,
 Root final doc integration: actual Luna C0-FINAL-DURABLE-CHECKPOINT ran 2026-09-05T09:17:22.069284+00:00 through 09:22:56.693053+00:00, exit0, editing seven docs. Root corrected stale active B1 headers, the mistaken 64KiB-output wording (actual cap8MiB+64KiB), and read-only attribution. Canonical evidence includes eight JSON files and21 changed synthetic screenshots; exact40-file stage excludes benchmark.
 
 Final checkpoint usage reading: 86% of the weekly account window used, 14% remaining. No hard limit or reset redemption. The current bounded C0 slice is verified; preserve the exact next C1 packet and take the requested clean usage pause. Earlier83% readings above remain historical.
+
+## C1 candidate implementation and capacity review ledger (2026-09-05)
+
+### Status and verified candidate boundary
+
+- Accepted HEAD: `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0 only). All C1/F1 candidate edits are uncommitted. P0/MVP are NOT COMPLETE.
+- Root full verification (`work/resume-c1-verify-frozen.log`) exited 0:
+  - 848/848 unique tests, 26/26 a11y, typecheck, lint, format, production build, smoke (web/daemon/cli/api/mcp/backuprestore/worker).
+  - Browser gates: Review 5, Policy 5, Context 25, Activity 25 passed (axe 0, unknown routes 0). Context 8 expected assistant receipts; Activity zero owner read receipt/audit/activity deltas. No C2 Handoff UI gate exists yet.
+  - Root full test initially failed 846/847 before legacy corruption fixture reordering, then backup new test typing fix; final 848 passed actual.
+  - These PASSes are a PRE-CAPACITY-FIX candidate, NOT final C1 acceptance.
+
+### Worker dispatch and invocation ledger
+
+- **GLM-5.2** (`glm` wrapper): Assigned read Authority implementation; hit 429 usage quota after edits.
+- **GLM-5.3** (`glm` wrapper): Assigned read client implementation; timed out after edits.
+- **Native Luna** (`gpt-5.6-luna`): Fixed cursor compact encoding and test defects. Independent writer fault test suite (6 tests) passed after root ancestor binding integration.
+- **GPT-5.6 Terra** (`gpt-5.6-terra`): Actual legacy writer fallback after GLM 5.2 timeout. Performed independent read-only capacity review confirming blocker.
+- **Actual Gemini 3.8 Flash (High)** (`agy` file tools): Implemented all recent primary mutations, schemas, clients, HTTP routes, security tests, and backup compatibility from supplied source. Some Gemini attempts were denied `RunCommand` or `ListDir` with empty results; no worker PASS is claimed for denied attempts.
+- **Root integration and corrections**: Rejected initial review false claims asserting `current.nextRecommendedAction` and `policy.enabled` were absent against actual source and `selectHandoff`. Corrected own `maxTokenBudget` packet error to owning `tokenBudget` and test fixtures/typing without weakening production checks.
+
+### Capacity blocker and active task
+
+- **Finding**: Native GPT-5.6 Terra read-only capacity review confirmed writer at 1024 current files can publish 1025, and new/replacement/history raw 8 MiB or worker 8 MiB + 64 KiB output growth can make previously readable owner storage unavailable.
+- **Active remediation**: `resume-agy-handoff-capacity` on Gemini 3.8 Flash-high.
+- **Rule**: Writer must reject BEFORE any writer filesystem change, preserving exact no-op, no autoprune, and no CAS claim.
+- **Checkpoint requirement**: Terra independent review/tests + root verify after freeze required before checkpoint. No fake accepted hash or new commit.
+
+### Storage, backup, and benchmark status
+
+- Current handoffs live at root `handoffs/*.json`; history at root `history/handoffs/*.vN.json` (no invented subdirectories).
+- Excluded mutation registry: `audit/handoff-mutations.jsonl`.
+- Backup compatibility passed 27/27 including ownerCreateHandoff then createBackup. Full Handoff backup inclusion/restore D pending.
+- F1 harness: Gemini primary + Luna 3 acceptance tests: 247 pre-deletion, 244 live, 61 queries, digest `ee31cc5fe6fa0c76a4594f2b0ee0dce4eed897831c41b2c5f2aeb768c040eaa8`, 9 measured retrieval floors zero, controls/probes true. Default ignored `.tmp/benchmark-results.json`; explicit `benchmark:update-evidence` only intentional (not run). Protected existing dirty `docs/benchmark-results.json` SHA `487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37` unchanged unstaged. Synthetic tombstones + production `isTombstoned` not real vault E2E; transport/auth/audit floors unmeasured; whole F/G pending.
+
+### Current routing and system observations
+
+- Latest routing: GPT-6 Astra orchestrator, agy Gemini 3.8 Flash main workers, Terra backup (capacity review). No local model, no new Sol/Luna/GLM.
+- Account status: Changed externally from 99% used (2 resets) to 2% used / 98% remaining (1 reset). Root never invoked `consume_usage_reset`; do not redeem additional reset. Current availability allows continuing; no old near-quota pause claim active.
+- Root RAM sample 2026-09-05T14:34:47Z: pressure 1 / swap 1610.25 MiB of 3072 (root measurement, not Luna). No services/cache/global changes/push/private vault sync. Vault destination unknown.
+
+## C1 physical-capacity correction — 2026-09-05
+
+Actual agy Gemini `gemini-3.8-flash-high`, task `resume-agy-capacity-fix`, ran 15:42:03–15:48:36 UTC and changed only the capacity helper and primary tests. Corrected raw-byte accounting and invalid hash-bearing create fixture, plus TypeScript narrowing. Independent native GPT-5.6 Terra authored the padded-history regression, observed it fail before correction, and accepted the frozen correction with 35 focused tests and typecheck. Root formatted only owned frozen files. Gemini next dispatch `resume-agy-preview-contract` is read-only architecture work; no C2 implementation claimed.
+
+## C2 contract and E reconnaissance — 2026-09-05
+
+Actual agy Gemini `resume-agy-preview-contract` ran 15:55:28–15:56:11 UTC; returned a proposal. Native GPT-5.6 Terra reviewed it independently, correcting policy-version omission, browser transport, duplicated gate flags and portable-barrier snapshot claims. Root froze the corrected contract in projectless `work/resume-c2-preview-contract.md`; no implementation PASS yet.
+
+AGENT_UNAVAILABLE: actual Gemini `resume-agy-review-gaps` ran 16:01:00–16:01:29 UTC but returned an empty response with `read_file`/ViewFile denied in headless mode. Outer SUCCESS/exit 0 is not usable work. Fallback: same Gemini with supplied source and no file tools; no permission bypass or settings modification. That fallback has not yet run.

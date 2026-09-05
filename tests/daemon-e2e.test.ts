@@ -20,6 +20,7 @@ import { join } from "node:path";
 
 import {
   Authority,
+  AuthorityError,
   createDaemonServer,
   generateToken,
   writeTokenFile,
@@ -342,15 +343,6 @@ describe(
             memoryIds: [denied.id],
           }),
         );
-        const tamperedPath = join(
-          vaultPaths(root).handoffs,
-          "handoff_e2e_tampered.json",
-        );
-        const tampered = JSON.parse(
-          readFileSync(tamperedPath, "utf8"),
-        ) as HandoffCapsuleV1;
-        tampered.goal = "E2E_TAMPERED_CONTENT_347e6ff5";
-        writeFileSync(tamperedPath, JSON.stringify(tampered, null, 2), "utf8");
 
         const disabled = await authority.createPolicy({
           assistantId: "asst_e2e_disabled",
@@ -438,6 +430,55 @@ describe(
             }),
           );
         }
+
+        const tamperedPath = join(
+          vaultPaths(root).handoffs,
+          "handoff_e2e_tampered.json",
+        );
+        const tampered = JSON.parse(
+          readFileSync(tamperedPath, "utf8"),
+        ) as HandoffCapsuleV1;
+        tampered.goal = "E2E_TAMPERED_CONTENT_347e6ff5";
+        writeFileSync(tamperedPath, JSON.stringify(tampered, null, 2), "utf8");
+
+        const handoffEntriesBeforeCorruptCreate = readdirSync(
+          vaultPaths(root).handoffs,
+        );
+        let corruptSourceFailure: unknown;
+        try {
+          await authority.createHandoff(
+            capsuleInput({
+              id: "handoff_e2e_attempted_on_corrupt",
+              targetAssistantId: ALPHA_ID,
+              marker: "E2E_ATTEMPTED_ON_CORRUPT_8f3d1b22",
+            }),
+          );
+        } catch (error) {
+          corruptSourceFailure = error;
+        }
+        assert.ok(
+          corruptSourceFailure instanceof AuthorityError,
+          "attempted create on corrupt source fails with AuthorityError",
+        );
+        assert.eq(
+          (corruptSourceFailure as AuthorityError).code,
+          "conflict",
+          "attempted create on corrupt source fails closed with conflict",
+        );
+        assert.ok(
+          !existsSync(
+            join(
+              vaultPaths(root).handoffs,
+              "handoff_e2e_attempted_on_corrupt.json",
+            ),
+          ),
+          "attempted create on corrupt source adds no file",
+        );
+        assert.eq(
+          readdirSync(vaultPaths(root).handoffs),
+          handoffEntriesBeforeCorruptCreate,
+          "handoffs directory is untouched by rejected create",
+        );
 
         const malformedPersisted = JSON.parse(
           JSON.stringify(

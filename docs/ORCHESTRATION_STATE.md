@@ -1,6 +1,14 @@
 # MEMORI Orchestration State
 
-## Active completion mission — accepted C0 owner Handoff storage reads
+## Active resumed status — 2026-09-05
+
+This checkpoint accepts C1 owner Handoff reads, durable create/revise/approve/status, atomic version history, and pre-publication capacity admission. Parent checkpoint is `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0); Context UI and Activity UI remain accepted. P0/MVP are not complete.
+
+Native GPT-5.6 Terra independently accepted the corrected capacity guard: primary capacity 9/9, independent padded-history 1/1, C0 security 15/15, writer/fault 10/10, and typecheck PASS. It now charges physical archive bytes and rejects before any publication changes. Root final verification after the correction passed 858/858 unique working-tree tests, 26/26 a11y, typecheck, lint, format, build, built smoke, and existing Review/Policy/Context/Activity browser gates. The total includes separate unstaged F1 harness tests; it is not a clean C1-only checkout count. See the latest entries in RELEASE_EVIDENCE.md and AGENT_LEDGER.md for attribution and limitations.
+
+Current routing is GPT-6 Astra orchestration, actual agy `gemini-3.8-flash-high` primary workers, and GPT-5.6 Terra independent review/backup. No local model or new Sol/Luna/GLM dispatches. The C2 approval-preview contract is now frozen after actual Gemini planning and Terra review; C2 UI, D Recovery, E remaining Review journeys, F final benchmark evidence, and G release hardening remain required. Protected `docs/benchmark-results.json` remains unchanged and unstaged; F1 harness changes are a separate candidate. No push or private-vault sync has occurred.
+
+## Historical completion mission — accepted C0 owner Handoff storage reads
 
 Mission baseline `c691cf724d6be6c24cb54347baa22d90613dcdfe`; source base `a5cb6d295f6e481a91f625ce0e54bd26890806de` on `main` already accepts B1 Activity UI. This checkpoint accepts C0 storage reads only. A/B and F0 remain accepted; full Handoff phase C and P0/MVP remain incomplete.
 
@@ -365,7 +373,7 @@ Native Sol’s final Activity browser evidence is PASS: 25 cells (5 viewports ×
 
 **B1 is accepted.** Root recorded exit-0 `pnpm verify` and deterministic equality across all 10 artifacts. Exact staging/local commit remains pending root final review. C0 Handoff storage/read is planned but not implemented; C/D/E/F/G and P0/MVP remain incomplete.
 
-## Current C0 orchestration state — final durable checkpoint (2026-09-05)
+## Historical C0 orchestration state — final durable checkpoint (2026-09-05)
 
 C0 strict owner storage/read is ACTIVE and ACCEPTED at the root checkpoint. It uses existing worker/descriptor boundaries with strict owner current/history modes and independently validated parent envelopes. Assistant v1 remains compatible and never selects history. Success snapshots are deeply immutable; private `dev`/`ino`/`size`/`mtimeNs`/`ctimeNs` stamps are independently validated within nonnegative 64-bit bounds. Canonical candidates, ID/version, schema/hash/UTF-8, no-follow/inode, parent identity, and source limits are enforced. The unchanged 8 MiB raw-source cap and 8 MiB + 64 KiB worker-output cap can make large valid sources unavailable.
 
@@ -373,6 +381,57 @@ History permits arbitrary retained baselines only with contiguous retained versi
 
 No owner HTTP/API/client/UI/writer/backup work is included. Full C Handoff authoring/history/approval is PARTIAL; C1 lifecycle/API/client+UI, D recovery/backup, E review gaps, F benchmark policy, and G hardening remain pending. P0/MVP are NOT COMPLETE.
 
-### Exact resume and permitted usage pause
+### Historical C0 resume note
 
 Review the Luna owner-Handoff map first, including its unapproved route/replay-DTO proposals; then take a bounded owner writer/Authority projection packet through HTTP/API-client/browser-client and independent review. Root will create canonical evidence JSON and perform exact staging/local commit after document review; no commit hash is invented. Benchmark hash `487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37` remains protected and unstaged; quarantine is untouched. Account use is 83% / 17% remaining, not a hard limit and with no reset redeemed. Per the user’s §27 instruction, pause new phase assignments after this bounded accepted checkpoint; do not claim blocked or mission complete.
+
+## Current C1 candidate orchestration state and capacity review gate (2026-09-05)
+
+### Status and verified candidate boundary
+
+- Accepted revision: `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0 only). All C1/F1 candidate edits remain uncommitted. P0/MVP are NOT COMPLETE.
+- Root full verification (`work/resume-c1-verify-frozen.log`):
+  - Exit 0: **848/848 unique tests**, **26/26 accessibility tests**.
+  - Typecheck, lint, format, production build, and production smoke (web, daemon, CLI, API client, official MCP, backup/restore, worker) all pass.
+  - Browser gates: Review 5, Policy 5, Context 25, Activity 25 all pass with axe 0 and unknown routes 0. Context produced 8 expected assistant receipts; Activity produced 0 owner-read receipt/audit/activity deltas.
+  - No C2 Handoff UI gate exists yet.
+  - Initial test run failed 846/847 before legacy corruption fixture reordering, then backup new test typing fix; final run passed 848/848 actual.
+  - **These PASSes are a PRE-CAPACITY-FIX candidate, NOT final C1 acceptance.**
+
+### Worker roles and attribution
+
+- **Orchestrator**: GPT-6 Astra.
+- **Main workers**: Actual Gemini 3.8 Flash (High) via agy file tools and supplied source. Implemented primary mutations, schemas, clients, HTTP routes, security tests, and backup compatibility. Denied RunCommand/ListDir attempts returned empty results and are not counted as worker PASS.
+- **Worker fallbacks & assists**:
+  - GLM 5.2 read Authority reached 429 quota after edits; GLM 5.3 read clients timed out after edits.
+  - Native Luna fixed cursor compact encoding and test defects. Independent 6-test writer fault suite passed.
+  - Legacy writer used actual Terra fallback after GLM 5.2 timeout; root integrated ancestor binding.
+- **Root integration & corrections**:
+  - Rejected initial review false claims alleging `current.nextRecommendedAction` and `policy.enabled` were absent against actual source and `selectHandoff`.
+  - Corrected own `maxTokenBudget` packet error to the owning `tokenBudget` and test fixtures/typing without weakening production checks.
+
+### BLOCKER: Capacity review and active remediation
+
+- Independent native GPT-5.6 Terra read-only capacity review confirmed:
+  - Writer at 1024 current files can publish 1025.
+  - New, replacement, or history raw 8 MiB or worker 8 MiB + 64 KiB output growth can make previously readable owner storage unavailable.
+- Active capacity task: `resume-agy-handoff-capacity` assigned to Gemini 3.8 Flash-high.
+- Invariant: Writer MUST fail closed and reject BEFORE any writer filesystem modification. Preserves exact no-op, no autoprune, and no CAS claim.
+- Mandatory gate: Terra independent review/tests + root verify after freeze required before any checkpoint. No fake accepted hash or commit claim.
+
+### Storage, backup, and benchmark coordinates
+
+- Current handoffs live at root `handoffs/*.json`; history at root `history/handoffs/*.vN.json` (do NOT use invented `handoffs/current` or `handoffs/history`).
+- Durable mutation outcome registry: `audit/handoff-mutations.jsonl`, bounded and excluded from backup 1.
+- Backup compatibility passed 27/27 including actual ownerCreateHandoff then createBackup. Full Handoff backup inclusion/restore D remains pending.
+- F1 harness: Gemini primary + Luna 3 acceptance tests: 247 pre-deletion, 244 live, 61 queries, digest `ee31cc5fe6fa0c76a4594f2b0ee0dce4eed897831c41b2c5f2aeb768c040eaa8`, 9 measured retrieval floors zero, controls/probes true. Default ignored `.tmp/benchmark-results.json`; explicit `benchmark:update-evidence` only intentional (not run). Protected existing dirty `docs/benchmark-results.json` SHA `487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37` unchanged unstaged. Synthetic tombstones + production `isTombstoned` not real vault E2E; transport/auth/audit floors unmeasured; whole F/G pending.
+
+### Current routing, resources, and next action
+
+- Current routing: GPT-6 Astra orchestrator, agy Gemini 3.8 Flash main workers, Terra backup (capacity review). No local model, no new Sol/Luna/GLM.
+- Account status: Changed externally from 99% used (2 resets) to 2% used / 98% remaining (1 reset). Root never invoked `consume_usage_reset`; do not redeem additional reset. Current availability allows continuing; no old near-quota pause claim active.
+- Root RAM sample 2026-09-05T14:34:47Z: pressure 1 / swap 1610.25 MiB of 3072 (root measurement, not Luna). No services/cache/global changes/push/private vault sync. Vault destination unknown.
+- Next execution after capacity accepted checkpoint:
+  1. C2 authoritative owner approval preview (read-only exact current version/hash + target policy/ref gates metadata; client estimate insufficient).
+  2. Handoff UI wizard/history/diff/lifecycle gates (inheriting SignalPatchbay, 5 actual modes: light, dark, high contrast, reduced transparency, reduced motion; no `allowedMemoryTypes` requirement).
+  3. Phases D (Recovery/backup), E (Review history gaps), F (canonical evidence), and G (full release). No post-P0 scope until P0 PASS.

@@ -40,9 +40,9 @@ import { registerStrictRestoreVerifier } from "./backup-restore.ts";
 const POSIX_MODES = process.platform !== "win32";
 const BACKUP_DIRECTORY_MODE = 0o700n;
 const BACKUP_FILE_MODE = 0o600n;
-// Exactly five audit leaves exist: three serialized authority logs plus the
-// two excluded runtime mutation registries that are only boundary-inspected.
-const AUDIT_INVENTORY_LIMIT = 5;
+// Exactly six audit leaves exist: three serialized authority logs plus the
+// three excluded runtime mutation registries that are only boundary-inspected.
+const AUDIT_INVENTORY_LIMIT = 6;
 
 interface DirectoryIdentity {
   dev: bigint;
@@ -856,6 +856,7 @@ function strictAudit(
     "events.jsonl",
     "mutations.jsonl",
     "assistant-mutations.jsonl",
+    "handoff-mutations.jsonl",
   ]);
   if (inventory.some((name) => !allowed.has(name)))
     fail("invalid_audit", "backup source audit storage is invalid");
@@ -904,6 +905,14 @@ function strictAudit(
     directory,
     "assistant-mutations.jsonl",
     "assistant-mutations",
+    budget,
+    captured,
+    absent,
+  );
+  inspectExcludedRegistry(
+    directory,
+    "handoff-mutations.jsonl",
+    "handoff-mutations",
     budget,
     captured,
     absent,

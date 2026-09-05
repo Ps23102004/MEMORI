@@ -1,6 +1,14 @@
 # Build State
 
-## Active completion mission — accepted C0 owner Handoff storage reads
+## Active resumed status — 2026-09-05
+
+This checkpoint accepts C1 owner Handoff reads, durable create/revise/approve/status, atomic version history, and pre-publication capacity admission. Parent checkpoint is `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0); Context UI and Activity UI remain accepted. P0/MVP are not complete.
+
+Native GPT-5.6 Terra independently accepted the corrected capacity guard: primary capacity 9/9, independent padded-history 1/1, C0 security 15/15, writer/fault 10/10, and typecheck PASS. It now charges physical archive bytes and rejects before any publication changes. Root final verification after the correction passed 858/858 unique working-tree tests, 26/26 a11y, typecheck, lint, format, build, built smoke, and existing Review/Policy/Context/Activity browser gates. The total includes separate unstaged F1 harness tests; it is not a clean C1-only checkout count. See the latest entries in RELEASE_EVIDENCE.md and AGENT_LEDGER.md for attribution and limitations.
+
+Current routing is GPT-6 Astra orchestration, actual agy `gemini-3.8-flash-high` primary workers, and GPT-5.6 Terra independent review/backup. No local model or new Sol/Luna/GLM dispatches. The C2 approval-preview contract is now frozen after actual Gemini planning and Terra review; C2 UI, D Recovery, E remaining Review journeys, F final benchmark evidence, and G release hardening remain required. Protected `docs/benchmark-results.json` remains unchanged and unstaged; F1 harness changes are a separate candidate. No push or private-vault sync has occurred.
+
+## Historical C0 owner Handoff storage reads checkpoint
 
 Mission baseline `c691cf724d6be6c24cb54347baa22d90613dcdfe`; source base `a5cb6d295f6e481a91f625ce0e54bd26890806de` on `main` already accepts B1 Activity UI. This checkpoint accepts C0 storage reads only. A/B and F0 remain accepted; full Handoff phase C and P0/MVP remain incomplete.
 
@@ -1476,3 +1484,32 @@ Recent exact invocations: Terra 07:17:01 implementation; Sol 07:21:21 sandbox-bl
 The corrected tree’s root FULL verification is PASS: actual exit 0, 686/686 tests, 26/26 a11y, all listed typecheck/lint/format/build and web/daemon/CLI/API/MCP/backup-restore/worker smoke gates, Review 5, Policy 5, Context 25, Activity 25, Axe 0, unknown 0, Context 8 intended assistant receipts, and cleanup. Two builds are byte-identical by path/size/SHA manifest. C0 is limited to strict owner current/history reads and their worker/protocol/security evidence; no routes, clients, writers, UI, or backup payloads were added.
 
 The accepted reader preserves assistant v1 and no-history selection, uses owner current-v2/history-v2 through the reused worker, and returns deep immutable snapshots. Strict candidates, schema/hash/UTF-8, canonical ID/version, no-follow/inode, parent, and private `dev`/`ino`/`size`/`mtimeNs`/`ctimeNs` metadata checks remain active. History is arbitrary-baseline but contiguous-retained only; trusted bounded legacy absence is empty without `mkdir`. The 8 MiB raw-source cap and 8 MiB + 64 KiB worker-output cap are unchanged and can produce unavailable. No full-history, cross-process atomicity, or undetectable-ABA claim is recorded.
+
+### C1 candidate build and verification status (2026-09-05)
+
+- Candidate status: Uncommitted candidate edits on accepted HEAD `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0 only). P0/MVP are NOT COMPLETE.
+- Root full verification (`work/resume-c1-verify-frozen.log`):
+  - Exit 0: **848/848 unique tests**, **26/26 accessibility tests**.
+  - Typecheck, lint, format check, and production build PASS.
+  - Production smoke PASS for web, daemon, CLI, API client, official MCP, backup/restore, and workers.
+  - Browser gates PASS: Review 5, Policy 5, Context 25, Activity 25. Axe violations: 0. Unknown routes: 0.
+  - Receipts and audit deltas: Context 8 expected assistant receipts; Activity direct owner-read deltas: receipts 0, audit 0, activity 0.
+  - Initial run failed 846/847 before legacy corruption fixture reordering, then backup new test typing fix; final 848 pass actual.
+  - No C2 Handoff UI gate exists yet.
+  - **These PASSes are a PRE-CAPACITY-FIX candidate, NOT final C1 acceptance.**
+
+### Capacity blocker and remediation status
+
+- Independent native GPT-5.6 Terra read-only capacity review confirmed:
+  - Writer at 1024 current files can publish 1025.
+  - New, replacement, or history raw 8 MiB or worker 8 MiB + 64 KiB output growth can make previously readable owner storage unavailable.
+- Active remediation: `resume-agy-handoff-capacity` on Gemini 3.8 Flash-high.
+- Invariant: Writer must fail closed and reject BEFORE any writer filesystem change, preserving exact no-op, no autoprune, and no CAS claim.
+- Mandatory gate: Terra independent review/tests + root verify after freeze required before any checkpoint. No fake accepted hash or commit claim.
+
+### Storage and backup layout
+
+- Current handoffs live at root `handoffs/*.json`; history at root `history/handoffs/*.vN.json` (do NOT use invented `handoffs/current` or `handoffs/history`).
+- Durable mutation outcome registry: `audit/handoff-mutations.jsonl`, bounded and inspected as excluded registry alongside memory/assistant outcomes; not included in backup 1.
+- Backup compatibility passed 27/27 including ownerCreateHandoff then createBackup. Full Handoff backup inclusion/restore D remains pending.
+- Benchmark protected SHA remains `487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37` unstaged; quarantine untouched; no push.

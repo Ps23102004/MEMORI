@@ -18,7 +18,26 @@ import type {
   OwnerOperationalActivityDetailResult,
   OwnerOperationalActivityFilters,
   OwnerOperationalActivityListResult,
+  OwnerHandoffListRequest,
+  OwnerHandoffListResult,
+  OwnerHandoffSummary,
+  OwnerHandoffDetailResult,
+  OwnerHandoffHistoryRequest,
+  OwnerHandoffHistoryResult,
+  OwnerHandoffVersionSummary,
+  OwnerHandoffVersionResult,
 } from "@memori/schema/src/wire.ts";
+import type { HandoffCapsuleV1 } from "@memori/schema/src/types.ts";
+import type {
+  OwnerHandoffDraft,
+  OwnerHandoffCreateRequest,
+  OwnerHandoffReviseRequest,
+  OwnerHandoffApproveRequest,
+  OwnerHandoffMutateRequest,
+  OwnerHandoffMutationResult,
+  OwnerHandoffMutationStatusResult,
+  OwnerHandoffOperation,
+} from "@memori/schema/src/owner-handoff-mutation-types.ts";
 
 export const DEFAULT_BROWSER_OWNER_TIMEOUT_MS = 10_000;
 export const DEFAULT_BROWSER_OWNER_IDLE_TIMEOUT_MS = 15 * 60_000;
@@ -45,6 +64,42 @@ const OWNER_ASSISTANT_CONNECTION_RESPONSE_BYTES = 64 * 1024;
 const OWNER_ASSISTANT_SIMULATION_RESPONSE_BYTES = 512 * 1024;
 const OWNER_ASSISTANT_CONTEXT_PREVIEW_RESPONSE_BYTES = 512 * 1024;
 const OWNER_ACTIVITY_RESPONSE_BYTES = 512 * 1024;
+const OWNER_HANDOFF_LIST_RESPONSE_BYTES = 512 * 1024;
+const OWNER_HANDOFF_DETAIL_RESPONSE_BYTES = 512 * 1024;
+const OWNER_HANDOFF_HISTORY_RESPONSE_BYTES = 512 * 1024;
+const OWNER_HANDOFF_VERSION_RESPONSE_BYTES = 512 * 1024;
+const OWNER_HANDOFF_MUTATION_RESPONSE_BYTES = 512 * 1024;
+const OWNER_HANDOFF_MUTATION_STATUS_RESPONSE_BYTES = 512 * 1024;
+// Mirrors the owning capsule byte cap; summaries share the envelope cap.
+const MAX_BROWSER_OWNER_HANDOFF_CAPSULE_BYTES = 256 * 1024;
+const MAX_BROWSER_OWNER_HANDOFF_ROWS = 100;
+const MAX_BROWSER_OWNER_HANDOFF_COLLECTION_ITEMS = 512;
+const MAX_BROWSER_OWNER_HANDOFF_REFERENCES = 4096;
+const BROWSER_OWNER_HANDOFF_STATUSES = [
+  "draft",
+  "approved",
+  "consumed",
+  "superseded",
+  "expired",
+] as const;
+const BROWSER_OWNER_HANDOFF_TASK_STATUSES = [
+  "todo",
+  "doing",
+  "blocked",
+] as const;
+const BROWSER_OWNER_HANDOFF_RESERVED_NAMES = new Set([
+  "con",
+  "prn",
+  "aux",
+  "nul",
+  "clock$",
+  "owner",
+  "root",
+  "admin",
+  "administrator",
+  "system",
+]);
+const BROWSER_OWNER_HANDOFF_CURSOR_ASCII = /^[\x21-\x7e]{1,512}$/;
 
 /** Legacy /1 aliases retained for browser owner callers. */
 export type BrowserOwnerActivityFilters = OwnerActivityFilters;
@@ -341,6 +396,39 @@ export interface BrowserOwnerMemoryHistoryResult {
   nextCursor?: number;
   versions: BrowserOwnerMemoryHistorySummary[];
   contentIncluded: false;
+}
+
+// ---- Owner handoff read surfaces (C1B) -------------------------------------
+// The frozen OwnerHandoff wire DTOs are re-used verbatim through type-only
+// imports. The pure parsers below enforce the same closed shapes without any
+// Node dependency; capsule hashes are syntax-checked exactly like parsed
+// memory records, not cryptographically recomputed in the browser.
+
+export type BrowserOwnerHandoffListRequest = OwnerHandoffListRequest;
+export type BrowserOwnerHandoffStatus = OwnerHandoffListRequest["status"];
+export type BrowserOwnerHandoffListResult = OwnerHandoffListResult;
+export type BrowserOwnerHandoffDetailResult = OwnerHandoffDetailResult;
+export type BrowserOwnerHandoffHistoryRequest = OwnerHandoffHistoryRequest;
+export type BrowserOwnerHandoffHistoryResult = OwnerHandoffHistoryResult;
+export type BrowserOwnerHandoffVersionResult = OwnerHandoffVersionResult;
+export type BrowserOwnerHandoffCapsule = HandoffCapsuleV1;
+export type BrowserOwnerHandoffDraft = OwnerHandoffDraft;
+export type BrowserOwnerHandoffCreateRequest = OwnerHandoffCreateRequest;
+export type BrowserOwnerHandoffReviseRequest = OwnerHandoffReviseRequest;
+export type BrowserOwnerHandoffApproveRequest = OwnerHandoffApproveRequest;
+export type BrowserOwnerHandoffMutateRequest = OwnerHandoffMutateRequest;
+export type BrowserOwnerHandoffMutationResult = OwnerHandoffMutationResult;
+export type BrowserOwnerHandoffMutationStatusResult =
+  OwnerHandoffMutationStatusResult;
+export type BrowserOwnerHandoffOperation = OwnerHandoffOperation;
+
+/** Locally validated list/history query input; limit is always pinned. */
+interface BrowserOwnerHandoffWireInput {
+  limit: number;
+  query?: string;
+  status?: BrowserOwnerHandoffStatus;
+  projectId?: string;
+  cursor?: string;
 }
 
 export interface BrowserOwnerProposal {
@@ -758,6 +846,69 @@ export interface BrowserOwnerSession {
     request: BrowserOwnerAssistantSimulationRequest,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerAssistantContextPreviewResult>>;
+  /**
+   * Owner-only bounded handoff list over a fixed GET route. The input is
+   * validated locally before any fetch; summaries never carry capsule
+   * content, reference bodies, or task bodies.
+   */
+  listHandoffs(
+    input?: BrowserOwnerHandoffListRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffListResult>>;
+  /** Owner-only disclosure of the current validated handoff capsule. */
+  handoffDetail(
+    handoffId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffDetailResult>>;
+  /** Owner-only content-free handoff version history, newest first. */
+  handoffHistory(
+    handoffId: string,
+    input?: BrowserOwnerHandoffHistoryRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffHistoryResult>>;
+  /** Owner-only disclosure of one retained handoff version capsule. */
+  handoffVersion(
+    handoffId: string,
+    version: number,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffVersionResult>>;
+  /**
+   * Owner-only creation of a new draft handoff capsule under deterministic identity.
+   * A protected CSRF POST: outcome is never retried blindly; unconfirmable outcome
+   * returns outcome_unknown for explicit resolution.
+   */
+  createHandoff(
+    request: BrowserOwnerHandoffCreateRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationResult>>;
+  ownerCreateHandoff(
+    request: BrowserOwnerHandoffCreateRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationResult>>;
+  /**
+   * Owner-only revision or approval of an existing handoff capsule with dual version/hash guards.
+   * A protected CSRF POST: outcome is never retried blindly; unconfirmable outcome
+   * returns outcome_unknown for explicit resolution.
+   */
+  mutateHandoff(
+    handoffId: string,
+    request: BrowserOwnerHandoffMutateRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationResult>>;
+  ownerMutateHandoff(
+    handoffId: string,
+    request: BrowserOwnerHandoffMutateRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationResult>>;
+  /** Owner-only query for historical committed handoff mutation outcome. */
+  handoffMutationStatus(
+    mutationId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationStatusResult>>;
+  ownerHandoffMutationStatus(
+    mutationId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationStatusResult>>;
   /** Observe automatic idle/authentication locks without receiving authority. */
   onClose(listener: () => void): () => void;
   /** Drops the bearer reference and aborts in-flight work; it does not rotate it. */
@@ -5317,6 +5468,1171 @@ function parseBrowserOwnerMemoryHistoryResult(
   };
 }
 
+// ---- Owner handoff read parsers (C1B) --------------------------------------
+// Pure browser-safe mirrors of the owning OwnerHandoff wire validators. They
+// enforce the same closed keys, bounds, orderings, and page relations; a
+// malformed response becomes one fixed malformed_response failure with no
+// retry and no raw echo of daemon content.
+
+function browserOwnerHandoffStatus(
+  value: unknown,
+): BrowserOwnerHandoffStatus | undefined {
+  return typeof value === "string" &&
+    (BROWSER_OWNER_HANDOFF_STATUSES as readonly string[]).includes(value)
+    ? (value as BrowserOwnerHandoffStatus)
+    : undefined;
+}
+
+/** Code-unit bounded like the owning capsule validator: not 512 UTF-8 bytes. */
+function handoffTitle(value: unknown): string | undefined {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 512 ||
+    value.includes("\0")
+  )
+    return;
+  return value;
+}
+
+/** Mirrors the owning capsule's boundedString: code units, NUL-free. */
+function capsuleText(
+  value: unknown,
+  max: number,
+  allowEmpty: boolean,
+): string | undefined {
+  if (
+    typeof value !== "string" ||
+    value.length > max ||
+    (!allowEmpty && value.length === 0) ||
+    value.includes("\0")
+  )
+    return;
+  return value;
+}
+
+function positiveSafeIntegerValue(
+  value: unknown,
+  maximum?: number,
+): number | undefined {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    (maximum !== undefined && value > maximum)
+  )
+    return;
+  return value;
+}
+
+function handoffCursorToken(value: unknown): string | undefined {
+  if (
+    typeof value !== "string" ||
+    !BROWSER_OWNER_HANDOFF_CURSOR_ASCII.test(value)
+  )
+    return;
+  return value;
+}
+
+function capsuleTextArray(
+  value: unknown,
+  maxItems: number,
+  maxString: number,
+): string[] | undefined {
+  if (!Array.isArray(value) || value.length > maxItems) return;
+  const items: string[] = [];
+  for (const entry of value) {
+    if (capsuleText(entry, maxString, true) === undefined) return;
+    items.push(entry as string);
+  }
+  return items;
+}
+
+function capsuleResourceIdArray(value: unknown): string[] | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_BROWSER_OWNER_HANDOFF_REFERENCES
+  )
+    return;
+  const ids: string[] = [];
+  for (const entry of value) {
+    const id = proposalId(entry);
+    if (id === undefined) return;
+    ids.push(id);
+  }
+  if (new Set(ids).size !== ids.length) return;
+  return ids;
+}
+
+function safeRelativeHandoffPath(value: unknown): string | undefined {
+  if (capsuleText(value, 4096, false) === undefined) return;
+  const candidate = value as string;
+  if (
+    candidate.startsWith("/") ||
+    candidate.startsWith("~") ||
+    candidate.includes("\\") ||
+    candidate.includes("%") ||
+    /[\0-\x1f]/.test(candidate) ||
+    !/^[A-Za-z0-9._ /-]+$/.test(candidate)
+  )
+    return;
+  const segments = candidate.split("/");
+  if (
+    segments.some(
+      (segment) =>
+        segment === "" ||
+        segment === "." ||
+        segment === ".." ||
+        segment.endsWith(".") ||
+        segment.endsWith(" "),
+    )
+  )
+    return;
+  for (const segment of segments) {
+    const base = segment.split(".")[0]?.toLowerCase() ?? "";
+    if (
+      BROWSER_OWNER_HANDOFF_RESERVED_NAMES.has(base) ||
+      /^(?:com|lpt)[1-9]$/.test(base)
+    )
+      return;
+  }
+  return candidate;
+}
+
+function parseBrowserOwnerHandoffDecisions(
+  value: unknown,
+): HandoffCapsuleV1["decisions"] | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_BROWSER_OWNER_HANDOFF_COLLECTION_ITEMS
+  )
+    return;
+  const decisions: HandoffCapsuleV1["decisions"] = [];
+  for (const entry of value) {
+    const row = exactRecord(entry, ["decision", "memoryIds"], ["rationale"]);
+    if (row === undefined) return;
+    const decision = capsuleText(row.decision, 8000, true);
+    if (decision === undefined) return;
+    let rationale: string | undefined;
+    if (Object.hasOwn(row, "rationale")) {
+      rationale = capsuleText(row.rationale, 8000, false);
+      if (rationale === undefined) return;
+    }
+    const memoryIds = capsuleResourceIdArray(row.memoryIds);
+    if (memoryIds === undefined) return;
+    decisions.push({
+      decision,
+      ...(rationale === undefined ? {} : { rationale }),
+      memoryIds,
+    });
+  }
+  return decisions;
+}
+
+function parseBrowserOwnerHandoffTasks(
+  value: unknown,
+): HandoffCapsuleV1["openTasks"] | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_BROWSER_OWNER_HANDOFF_COLLECTION_ITEMS
+  )
+    return;
+  const tasks: HandoffCapsuleV1["openTasks"] = [];
+  for (const entry of value) {
+    const row = exactRecord(entry, ["text", "status"], ["owner"]);
+    if (row === undefined) return;
+    const text = capsuleText(row.text, 4000, true);
+    if (text === undefined) return;
+    if (
+      typeof row.status !== "string" ||
+      !(BROWSER_OWNER_HANDOFF_TASK_STATUSES as readonly string[]).includes(
+        row.status,
+      )
+    )
+      return;
+    let owner: string | undefined;
+    if (Object.hasOwn(row, "owner")) {
+      owner = capsuleText(row.owner, 256, false);
+      if (owner === undefined) return;
+    }
+    tasks.push({
+      text,
+      status: row.status as HandoffCapsuleV1["openTasks"][number]["status"],
+      ...(owner === undefined ? {} : { owner }),
+    });
+  }
+  return tasks;
+}
+
+function parseBrowserOwnerHandoffRelevantFiles(
+  value: unknown,
+): HandoffCapsuleV1["relevantFiles"] | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_BROWSER_OWNER_HANDOFF_COLLECTION_ITEMS
+  )
+    return;
+  const files: HandoffCapsuleV1["relevantFiles"] = [];
+  for (const entry of value) {
+    const row = exactRecord(entry, ["path", "contentIncluded"], ["note"]);
+    if (row === undefined || row.contentIncluded !== false) return;
+    const path = safeRelativeHandoffPath(row.path);
+    if (path === undefined) return;
+    let note: string | undefined;
+    if (Object.hasOwn(row, "note")) {
+      note = capsuleText(row.note, 4000, false);
+      if (note === undefined) return;
+    }
+    files.push({
+      path,
+      ...(note === undefined ? {} : { note }),
+      contentIncluded: false,
+    });
+  }
+  return files;
+}
+
+/**
+ * Strict shape/bounds mirror of the persisted handoff capsule. Like parsed
+ * memory records, the content hash is checked for canonical lowercase hex
+ * sha256 syntax only — the browser does not recompute the cryptographic
+ * identity; the daemon's strict validator and the Node client do.
+ */
+function parseBrowserOwnerHandoffCapsule(
+  value: unknown,
+): BrowserOwnerHandoffCapsule | undefined {
+  // Reject oversized capsules before walking their shape.
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    return;
+  }
+  if (
+    serialized === undefined ||
+    new TextEncoder().encode(serialized).byteLength >
+      MAX_BROWSER_OWNER_HANDOFF_CAPSULE_BYTES
+  )
+    return;
+  const root = exactRecord(
+    value,
+    [
+      "schemaVersion",
+      "id",
+      "version",
+      "projectId",
+      "title",
+      "goal",
+      "currentState",
+      "completed",
+      "decisions",
+      "openTasks",
+      "blockers",
+      "constraints",
+      "failedApproaches",
+      "relevantFiles",
+      "nextRecommendedAction",
+      "memoryIds",
+      "tokenBudget",
+      "status",
+      "contentHash",
+      "createdAt",
+      "updatedAt",
+    ],
+    ["sourceAssistantId", "targetAssistantId", "expiresAt"],
+  );
+  if (root === undefined || root.schemaVersion !== 1) return;
+  const status = browserOwnerHandoffStatus(root.status);
+  if (status === undefined) return;
+  const id = proposalId(root.id);
+  if (id === undefined) return;
+  const version = positiveSafeIntegerValue(root.version);
+  if (version === undefined) return;
+  const projectId = proposalId(root.projectId);
+  if (projectId === undefined) return;
+  const title = handoffTitle(root.title);
+  if (title === undefined) return;
+  let sourceAssistantId: string | undefined;
+  if (Object.hasOwn(root, "sourceAssistantId")) {
+    sourceAssistantId = proposalId(root.sourceAssistantId, 64);
+    if (sourceAssistantId === undefined) return;
+  }
+  let targetAssistantId: string | undefined;
+  if (Object.hasOwn(root, "targetAssistantId")) {
+    targetAssistantId = proposalId(root.targetAssistantId, 64);
+    if (targetAssistantId === undefined) return;
+  }
+  let expiresAt: string | undefined;
+  if (Object.hasOwn(root, "expiresAt")) {
+    expiresAt = canonicalIso(root.expiresAt);
+    if (expiresAt === undefined) return;
+  }
+  const goal = capsuleText(root.goal, 8000, true);
+  const currentState = capsuleText(root.currentState, 16_000, true);
+  const completed = capsuleTextArray(
+    root.completed,
+    MAX_BROWSER_OWNER_HANDOFF_COLLECTION_ITEMS,
+    4000,
+  );
+  const decisions = parseBrowserOwnerHandoffDecisions(root.decisions);
+  const openTasks = parseBrowserOwnerHandoffTasks(root.openTasks);
+  const blockers = capsuleTextArray(
+    root.blockers,
+    MAX_BROWSER_OWNER_HANDOFF_COLLECTION_ITEMS,
+    4000,
+  );
+  const constraints = capsuleTextArray(
+    root.constraints,
+    MAX_BROWSER_OWNER_HANDOFF_COLLECTION_ITEMS,
+    4000,
+  );
+  const failedApproaches = capsuleTextArray(
+    root.failedApproaches,
+    MAX_BROWSER_OWNER_HANDOFF_COLLECTION_ITEMS,
+    4000,
+  );
+  const relevantFiles = parseBrowserOwnerHandoffRelevantFiles(
+    root.relevantFiles,
+  );
+  const nextRecommendedAction = capsuleText(
+    root.nextRecommendedAction,
+    4000,
+    true,
+  );
+  const memoryIds = capsuleResourceIdArray(root.memoryIds);
+  const tokenBudget = positiveSafeIntegerValue(root.tokenBudget, 20_000);
+  const createdAt = canonicalIso(root.createdAt);
+  const updatedAt = canonicalIso(root.updatedAt);
+  if (
+    goal === undefined ||
+    currentState === undefined ||
+    completed === undefined ||
+    decisions === undefined ||
+    openTasks === undefined ||
+    blockers === undefined ||
+    constraints === undefined ||
+    failedApproaches === undefined ||
+    relevantFiles === undefined ||
+    nextRecommendedAction === undefined ||
+    memoryIds === undefined ||
+    tokenBudget === undefined ||
+    createdAt === undefined ||
+    updatedAt === undefined
+  )
+    return;
+  if (
+    typeof root.contentHash !== "string" ||
+    !/^[0-9a-f]{64}$/.test(root.contentHash)
+  )
+    return;
+  return {
+    schemaVersion: 1,
+    id,
+    version,
+    projectId,
+    title,
+    ...(sourceAssistantId === undefined ? {} : { sourceAssistantId }),
+    ...(targetAssistantId === undefined ? {} : { targetAssistantId }),
+    goal,
+    currentState,
+    completed,
+    decisions,
+    openTasks,
+    blockers,
+    constraints,
+    failedApproaches,
+    relevantFiles,
+    nextRecommendedAction,
+    memoryIds,
+    tokenBudget,
+    status,
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+    contentHash: root.contentHash,
+    createdAt,
+    updatedAt,
+  };
+}
+
+function parseBrowserOwnerHandoffSummary(
+  value: unknown,
+): OwnerHandoffSummary | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "id",
+      "version",
+      "projectId",
+      "title",
+      "status",
+      "tokenBudget",
+      "createdAt",
+      "updatedAt",
+      "contentHash",
+    ],
+    ["targetAssistantId", "expiresAt"],
+  );
+  if (row === undefined) return;
+  const id = proposalId(row.id);
+  const version = positiveSafeIntegerValue(row.version);
+  const projectId = proposalId(row.projectId);
+  const title = handoffTitle(row.title);
+  const status = browserOwnerHandoffStatus(row.status);
+  const tokenBudget = positiveSafeIntegerValue(row.tokenBudget, 20_000);
+  const createdAt = canonicalIso(row.createdAt);
+  const updatedAt = canonicalIso(row.updatedAt);
+  if (
+    id === undefined ||
+    version === undefined ||
+    projectId === undefined ||
+    title === undefined ||
+    status === undefined ||
+    tokenBudget === undefined ||
+    createdAt === undefined ||
+    updatedAt === undefined ||
+    typeof row.contentHash !== "string" ||
+    !/^[0-9a-f]{64}$/.test(row.contentHash)
+  )
+    return;
+  let targetAssistantId: string | undefined;
+  if (Object.hasOwn(row, "targetAssistantId")) {
+    targetAssistantId = proposalId(row.targetAssistantId, 64);
+    if (targetAssistantId === undefined) return;
+  }
+  let expiresAt: string | undefined;
+  if (Object.hasOwn(row, "expiresAt")) {
+    expiresAt = canonicalIso(row.expiresAt);
+    if (expiresAt === undefined) return;
+  }
+  return {
+    id,
+    version,
+    projectId,
+    title,
+    status,
+    tokenBudget,
+    createdAt,
+    updatedAt,
+    contentHash: row.contentHash,
+    ...(targetAssistantId === undefined ? {} : { targetAssistantId }),
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+  };
+}
+
+function parseBrowserOwnerHandoffListResult(
+  value: unknown,
+  requested: { limit: number },
+): BrowserOwnerHandoffListResult | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "total",
+      "truncated",
+      "contentIncluded",
+      "handoffs",
+    ],
+    ["nextCursor"],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_handoff_list" ||
+    row.schema !== "memori-owner-handoffs/1" ||
+    row.contentIncluded !== false ||
+    typeof row.truncated !== "boolean" ||
+    !Array.isArray(row.handoffs) ||
+    row.handoffs.length > MAX_BROWSER_OWNER_HANDOFF_ROWS
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  const total = nonnegativeInteger(row.total);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    total === undefined ||
+    total > 2_147_483_647
+  )
+    return;
+  const handoffs: OwnerHandoffSummary[] = [];
+  for (const entry of row.handoffs) {
+    const summary = parseBrowserOwnerHandoffSummary(entry);
+    if (summary === undefined) return;
+    handoffs.push(summary);
+  }
+  for (let index = 1; index < handoffs.length; index++) {
+    if (!(handoffs[index - 1]!.id < handoffs[index]!.id)) return;
+  }
+  // A terminal list page may legitimately show fewer rows than total, but a
+  // truncated page must be nonempty and leave rows unshown.
+  if (
+    handoffs.length > total ||
+    (row.truncated && (handoffs.length === 0 || handoffs.length >= total)) ||
+    handoffs.length > requested.limit
+  )
+    return;
+  let nextCursor: string | undefined;
+  if (Object.hasOwn(row, "nextCursor")) {
+    nextCursor = handoffCursorToken(row.nextCursor);
+    if (nextCursor === undefined) return;
+    if (!row.truncated) return;
+  } else if (row.truncated) return;
+  return {
+    kind: "owner_handoff_list",
+    schema: "memori-owner-handoffs/1",
+    vaultId,
+    vaultRevision,
+    total,
+    truncated: row.truncated,
+    ...(nextCursor === undefined ? {} : { nextCursor }),
+    contentIncluded: false,
+    handoffs,
+  };
+}
+
+function parseBrowserOwnerHandoffDetailResult(
+  value: unknown,
+  expectedId: string,
+): BrowserOwnerHandoffDetailResult | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "handoff",
+    "contentIncluded",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_handoff_detail" ||
+    row.schema !== "memori-owner-handoff-detail/1" ||
+    row.contentIncluded !== true
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  if (vaultId === undefined || vaultRevision === undefined) return;
+  const handoff = parseBrowserOwnerHandoffCapsule(row.handoff);
+  if (handoff === undefined || handoff.id !== expectedId) return;
+  return {
+    kind: "owner_handoff_detail",
+    schema: "memori-owner-handoff-detail/1",
+    vaultId,
+    vaultRevision,
+    handoff,
+    contentIncluded: true,
+  };
+}
+
+function parseBrowserOwnerHandoffHistoryResult(
+  value: unknown,
+  expectedId: string,
+  requested: { limit: number; cursor?: string },
+): BrowserOwnerHandoffHistoryResult | undefined {
+  const row = exactRecord(
+    value,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "handoffId",
+      "currentVersion",
+      "earliestRetainedVersion",
+      "continuity",
+      "total",
+      "truncated",
+      "versions",
+      "contentIncluded",
+    ],
+    ["nextCursor"],
+  );
+  if (
+    row === undefined ||
+    row.kind !== "owner_handoff_history" ||
+    row.schema !== "memori-owner-handoff-history/1" ||
+    row.contentIncluded !== false ||
+    typeof row.truncated !== "boolean" ||
+    row.continuity !== "contiguous_from_earliest_retained" ||
+    !Array.isArray(row.versions) ||
+    row.versions.length > MAX_BROWSER_OWNER_HANDOFF_ROWS
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  const handoffId = proposalId(row.handoffId);
+  const currentVersion = positiveSafeIntegerValue(row.currentVersion);
+  const earliestRetainedVersion = positiveSafeIntegerValue(
+    row.earliestRetainedVersion,
+  );
+  const total = nonnegativeInteger(row.total);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    handoffId !== expectedId ||
+    currentVersion === undefined ||
+    earliestRetainedVersion === undefined ||
+    earliestRetainedVersion > currentVersion ||
+    total === undefined ||
+    total > 2_147_483_647 ||
+    total !== currentVersion - earliestRetainedVersion + 1 ||
+    row.versions.length === 0
+  )
+    return;
+  const versions: OwnerHandoffVersionSummary[] = [];
+  const seen = new Set<number>();
+  let previousVersion: number | undefined;
+  let currentMarked = false;
+  for (const [index, entry] of row.versions.entries()) {
+    const field = exactRecord(entry, [
+      "version",
+      "status",
+      "title",
+      "updatedAt",
+      "contentHash",
+      "isCurrent",
+    ]);
+    if (field === undefined) return;
+    const version = positiveSafeIntegerValue(field.version);
+    if (version === undefined) return;
+    if (seen.has(version)) return;
+    seen.add(version);
+    if (previousVersion !== undefined && version !== previousVersion - 1)
+      return;
+    previousVersion = version;
+    if (version < earliestRetainedVersion || version > currentVersion) return;
+    const status = browserOwnerHandoffStatus(field.status);
+    const title = handoffTitle(field.title);
+    const updatedAt = canonicalIso(field.updatedAt);
+    if (
+      status === undefined ||
+      title === undefined ||
+      updatedAt === undefined ||
+      typeof field.contentHash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(field.contentHash) ||
+      typeof field.isCurrent !== "boolean"
+    )
+      return;
+    if (field.isCurrent) {
+      if (index !== 0 || version !== currentVersion) return;
+      currentMarked = true;
+    }
+    versions.push({
+      version,
+      status,
+      title,
+      updatedAt,
+      contentHash: field.contentHash,
+      isCurrent: field.isCurrent,
+    });
+  }
+  const firstVersion = versions[0]!.version;
+  if (firstVersion === currentVersion && !currentMarked) return;
+  if (row.truncated !== previousVersion! > earliestRetainedVersion) return;
+  // The initial (cursor-free) page must start at the current version, and a
+  // page never exceeds the requested limit.
+  if (
+    versions.length > requested.limit ||
+    (requested.cursor === undefined && firstVersion !== currentVersion)
+  )
+    return;
+  let nextCursor: string | undefined;
+  if (Object.hasOwn(row, "nextCursor")) {
+    nextCursor = handoffCursorToken(row.nextCursor);
+    if (nextCursor === undefined || !row.truncated) return;
+  } else if (row.truncated) return;
+  return {
+    kind: "owner_handoff_history",
+    schema: "memori-owner-handoff-history/1",
+    vaultId,
+    vaultRevision,
+    handoffId,
+    currentVersion,
+    earliestRetainedVersion,
+    continuity: "contiguous_from_earliest_retained",
+    total,
+    truncated: row.truncated,
+    ...(nextCursor === undefined ? {} : { nextCursor }),
+    versions,
+    contentIncluded: false,
+  };
+}
+
+function parseBrowserOwnerHandoffVersionResult(
+  value: unknown,
+  expectedId: string,
+  expectedVersion: number,
+): BrowserOwnerHandoffVersionResult | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "handoffId",
+    "version",
+    "handoff",
+    "contentIncluded",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_handoff_version" ||
+    row.schema !== "memori-owner-handoff-version/1" ||
+    row.contentIncluded !== true
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 128);
+  const handoffId = proposalId(row.handoffId);
+  const version = positiveSafeIntegerValue(row.version);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    handoffId !== expectedId ||
+    version !== expectedVersion
+  )
+    return;
+  const handoff = parseBrowserOwnerHandoffCapsule(row.handoff);
+  if (
+    handoff === undefined ||
+    handoff.id !== handoffId ||
+    handoff.version !== version
+  )
+    return;
+  return {
+    kind: "owner_handoff_version",
+    schema: "memori-owner-handoff-version/1",
+    vaultId,
+    vaultRevision,
+    handoffId,
+    version,
+    handoff,
+    contentIncluded: true,
+  };
+}
+
+function handoffListWireInput(
+  input: BrowserOwnerHandoffListRequest | undefined,
+): BrowserOwnerHandoffWireInput | undefined {
+  if (input !== undefined && !isRecord(input)) return;
+  const req: Record<string, unknown> = input ?? {};
+  const allowed = new Set(["query", "status", "projectId", "limit", "cursor"]);
+  for (const key of Object.keys(req)) {
+    if (!allowed.has(key)) return;
+    if (req[key] === undefined) return;
+  }
+  let query: string | undefined;
+  if (Object.hasOwn(req, "query")) {
+    const candidate = req.query;
+    if (
+      typeof candidate !== "string" ||
+      candidate.length === 0 ||
+      candidate.includes("\0") ||
+      hasUnpairedSurrogate(candidate) ||
+      new TextEncoder().encode(candidate).byteLength > 256
+    )
+      return;
+    query = candidate;
+  }
+  let status: BrowserOwnerHandoffStatus | undefined;
+  if (Object.hasOwn(req, "status")) {
+    status = browserOwnerHandoffStatus(req.status);
+    if (status === undefined) return;
+  }
+  let projectId: string | undefined;
+  if (Object.hasOwn(req, "projectId")) {
+    projectId = proposalId(req.projectId);
+    if (projectId === undefined) return;
+  }
+  let limit = 50;
+  if (Object.hasOwn(req, "limit")) {
+    const candidate = positiveSafeIntegerValue(req.limit, 100);
+    if (candidate === undefined) return;
+    limit = candidate;
+  }
+  let cursor: string | undefined;
+  if (Object.hasOwn(req, "cursor")) {
+    cursor = handoffCursorToken(req.cursor);
+    if (cursor === undefined) return;
+  }
+  return {
+    limit,
+    ...(query === undefined ? {} : { query }),
+    ...(status === undefined ? {} : { status }),
+    ...(projectId === undefined ? {} : { projectId }),
+    ...(cursor === undefined ? {} : { cursor }),
+  };
+}
+
+function handoffHistoryWireInput(
+  input: BrowserOwnerHandoffHistoryRequest | undefined,
+): BrowserOwnerHandoffWireInput | undefined {
+  if (input !== undefined && !isRecord(input)) return;
+  const req: Record<string, unknown> = input ?? {};
+  const allowed = new Set(["limit", "cursor"]);
+  for (const key of Object.keys(req)) {
+    if (!allowed.has(key)) return;
+    if (req[key] === undefined) return;
+  }
+  let limit = 50;
+  if (Object.hasOwn(req, "limit")) {
+    const candidate = positiveSafeIntegerValue(req.limit, 100);
+    if (candidate === undefined) return;
+    limit = candidate;
+  }
+  let cursor: string | undefined;
+  if (Object.hasOwn(req, "cursor")) {
+    cursor = handoffCursorToken(req.cursor);
+    if (cursor === undefined) return;
+  }
+  return {
+    limit,
+    ...(cursor === undefined ? {} : { cursor }),
+  };
+}
+
+const BROWSER_OWNER_HANDOFF_SERVER_OWNED = [
+  "schemaVersion",
+  "id",
+  "version",
+  "status",
+  "contentHash",
+  "createdAt",
+  "updatedAt",
+] as const;
+
+const BROWSER_OWNER_HANDOFF_DRAFT_REQUIRED = [
+  "projectId",
+  "title",
+  "goal",
+  "currentState",
+  "completed",
+  "decisions",
+  "openTasks",
+  "blockers",
+  "constraints",
+  "failedApproaches",
+  "relevantFiles",
+  "nextRecommendedAction",
+  "memoryIds",
+  "tokenBudget",
+] as const;
+
+const BROWSER_OWNER_HANDOFF_DRAFT_OPTIONAL = [
+  "sourceAssistantId",
+  "targetAssistantId",
+  "expiresAt",
+] as const;
+
+function canonicalVaultRevision(value: unknown): string | undefined {
+  if (typeof value !== "string" || !/^(?:0|[1-9]\d*)$/.test(value)) return;
+  const num = Number(value);
+  if (!Number.isSafeInteger(num) || num < 0 || String(num) !== value) return;
+  return value;
+}
+
+export function validateBrowserOwnerHandoffDraft(
+  value: unknown,
+): BrowserOwnerHandoffDraft | undefined {
+  if (!isRecord(value)) return;
+
+  // Reject server-owned fields first
+  for (const key of BROWSER_OWNER_HANDOFF_SERVER_OWNED) {
+    if (Object.hasOwn(value, key)) return;
+  }
+
+  // Reject unknown fields and present undefined
+  const allowed = new Set<string>([
+    ...BROWSER_OWNER_HANDOFF_DRAFT_REQUIRED,
+    ...BROWSER_OWNER_HANDOFF_DRAFT_OPTIONAL,
+  ]);
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) return;
+    if (value[key] === undefined) return;
+  }
+
+  // Ensure all required fields exist
+  for (const key of BROWSER_OWNER_HANDOFF_DRAFT_REQUIRED) {
+    if (!Object.hasOwn(value, key)) return;
+  }
+
+  // Inject canonical server metadata to reuse parseBrowserOwnerHandoffCapsule
+  const syntheticCapsule: Record<string, unknown> = {
+    ...value,
+    schemaVersion: 1,
+    id: "a",
+    version: 1,
+    status: "draft",
+    contentHash: "0".repeat(64),
+    createdAt: "1970-01-01T00:00:00.000Z",
+    updatedAt: "1970-01-01T00:00:00.000Z",
+  };
+
+  const parsedCapsule = parseBrowserOwnerHandoffCapsule(syntheticCapsule);
+  if (parsedCapsule === undefined) return;
+
+  const {
+    schemaVersion: _schemaVersion,
+    id: _id,
+    version: _version,
+    status: _status,
+    contentHash: _contentHash,
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    ...draft
+  } = parsedCapsule;
+
+  return draft as BrowserOwnerHandoffDraft;
+}
+
+export function validateBrowserOwnerHandoffCreateRequest(
+  value: unknown,
+): BrowserOwnerHandoffCreateRequest | undefined {
+  if (!isRecord(value)) return;
+  for (const key of Object.keys(value)) {
+    if (key !== "mutationId" && key !== "draft") return;
+    if (value[key] === undefined) return;
+  }
+  if (!Object.hasOwn(value, "mutationId") || !Object.hasOwn(value, "draft"))
+    return;
+  const mutationId = proposalId(value.mutationId);
+  if (mutationId === undefined) return;
+  const draft = validateBrowserOwnerHandoffDraft(value.draft);
+  if (draft === undefined) return;
+  return { mutationId, draft };
+}
+
+export function validateBrowserOwnerHandoffMutateRequest(
+  value: unknown,
+): BrowserOwnerHandoffMutateRequest | undefined {
+  if (!isRecord(value)) return;
+  if (typeof value.operation !== "string") return;
+
+  if (value.operation === "revise") {
+    const required = [
+      "mutationId",
+      "operation",
+      "expectedVersion",
+      "expectedContentHash",
+      "draft",
+    ];
+    for (const key of Object.keys(value)) {
+      if (!required.includes(key) || value[key] === undefined) return;
+    }
+    for (const key of required) {
+      if (!Object.hasOwn(value, key)) return;
+    }
+    const mutationId = proposalId(value.mutationId);
+    if (mutationId === undefined) return;
+    const expectedVersion = positiveSafeIntegerValue(
+      value.expectedVersion,
+      Number.MAX_SAFE_INTEGER - 1,
+    );
+    if (expectedVersion === undefined) return;
+    if (
+      typeof value.expectedContentHash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(value.expectedContentHash)
+    )
+      return;
+    const draft = validateBrowserOwnerHandoffDraft(value.draft);
+    if (draft === undefined) return;
+    return {
+      mutationId,
+      operation: "revise",
+      expectedVersion,
+      expectedContentHash: value.expectedContentHash,
+      draft,
+    };
+  }
+
+  if (value.operation === "approve") {
+    const required = [
+      "mutationId",
+      "operation",
+      "expectedVersion",
+      "expectedContentHash",
+    ];
+    for (const key of Object.keys(value)) {
+      if (!required.includes(key) || value[key] === undefined) return;
+    }
+    for (const key of required) {
+      if (!Object.hasOwn(value, key)) return;
+    }
+    const mutationId = proposalId(value.mutationId);
+    if (mutationId === undefined) return;
+    const expectedVersion = positiveSafeIntegerValue(
+      value.expectedVersion,
+      Number.MAX_SAFE_INTEGER - 1,
+    );
+    if (expectedVersion === undefined) return;
+    if (
+      typeof value.expectedContentHash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(value.expectedContentHash)
+    )
+      return;
+    return {
+      mutationId,
+      operation: "approve",
+      expectedVersion,
+      expectedContentHash: value.expectedContentHash,
+    };
+  }
+
+  return;
+}
+
+export function parseBrowserOwnerHandoffMutationResult(
+  value: unknown,
+  expectedMutationId: string,
+  expectedOperation: BrowserOwnerHandoffOperation,
+  expectedHandoffId?: string,
+  expectedNextVersion?: number,
+): BrowserOwnerHandoffMutationResult | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "mutationId",
+    "operation",
+    "status",
+    "handoffId",
+    "version",
+    "contentHash",
+    "appliedAt",
+    "replay",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_handoff_mutation" ||
+    row.schema !== "memori-owner-handoff-mutation/1" ||
+    row.status !== "committed" ||
+    typeof row.replay !== "boolean"
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = canonicalVaultRevision(row.vaultRevision);
+  const mutationId = proposalId(row.mutationId);
+  const handoffId = proposalId(row.handoffId);
+  const version = positiveSafeIntegerValue(
+    row.version,
+    Number.MAX_SAFE_INTEGER,
+  );
+  const appliedAt = canonicalIso(row.appliedAt);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    mutationId === undefined ||
+    mutationId !== expectedMutationId ||
+    row.operation !== expectedOperation ||
+    handoffId === undefined ||
+    version === undefined ||
+    appliedAt === undefined ||
+    typeof row.contentHash !== "string" ||
+    !/^[0-9a-f]{64}$/.test(row.contentHash)
+  )
+    return;
+
+  if (expectedHandoffId !== undefined && handoffId !== expectedHandoffId) {
+    return;
+  }
+
+  // "create version1 onlyfornonreplay"
+  if (expectedOperation === "create" && !row.replay && version !== 1) {
+    return;
+  }
+
+  // "Match requestmutationId/operation/handoffId/nonreplayexpectednextversion, guardMAXSAFE arithmetic; no inventedcurrentstatefromhistoricalreplay."
+  if (
+    expectedOperation !== "create" &&
+    !row.replay &&
+    expectedNextVersion !== undefined &&
+    version !== expectedNextVersion
+  ) {
+    return;
+  }
+
+  return {
+    kind: "owner_handoff_mutation",
+    schema: "memori-owner-handoff-mutation/1",
+    vaultId,
+    vaultRevision,
+    mutationId,
+    operation: row.operation as BrowserOwnerHandoffOperation,
+    status: "committed",
+    handoffId,
+    version,
+    contentHash: row.contentHash,
+    appliedAt,
+    replay: row.replay,
+  };
+}
+
+export function parseBrowserOwnerHandoffMutationStatusResult(
+  value: unknown,
+  expectedMutationId: string,
+): BrowserOwnerHandoffMutationStatusResult | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "mutationId",
+    "operation",
+    "status",
+    "handoffId",
+    "version",
+    "contentHash",
+    "appliedAt",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_handoff_mutation_status" ||
+    row.schema !== "memori-owner-handoff-mutation-status/1" ||
+    row.status !== "committed"
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = canonicalVaultRevision(row.vaultRevision);
+  const mutationId = proposalId(row.mutationId);
+  const handoffId = proposalId(row.handoffId);
+  const version = positiveSafeIntegerValue(
+    row.version,
+    Number.MAX_SAFE_INTEGER,
+  );
+  const appliedAt = canonicalIso(row.appliedAt);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    mutationId === undefined ||
+    mutationId !== expectedMutationId ||
+    (row.operation !== "create" &&
+      row.operation !== "revise" &&
+      row.operation !== "approve") ||
+    handoffId === undefined ||
+    version === undefined ||
+    appliedAt === undefined ||
+    typeof row.contentHash !== "string" ||
+    !/^[0-9a-f]{64}$/.test(row.contentHash)
+  )
+    return;
+
+  return {
+    kind: "owner_handoff_mutation_status",
+    schema: "memori-owner-handoff-mutation-status/1",
+    vaultId,
+    vaultRevision,
+    mutationId,
+    operation: row.operation as BrowserOwnerHandoffOperation,
+    status: "committed",
+    handoffId,
+    version,
+    contentHash: row.contentHash,
+    appliedAt,
+  };
+}
+
 function declaredLength(response: Response): number | undefined | "invalid" {
   const raw = response.headers.get("content-length");
   if (raw === null) return;
@@ -6329,6 +7645,241 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     }
   }
 
+  async listHandoffs(
+    input: BrowserOwnerHandoffListRequest = {},
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffListResult>> {
+    const wire = handoffListWireInput(input);
+    if (wire === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    const params = new URLSearchParams();
+    if (wire.query !== undefined) params.set("query", wire.query);
+    if (wire.status !== undefined) params.set("status", wire.status);
+    if (wire.projectId !== undefined) params.set("projectId", wire.projectId);
+    // Pin one explicit page size so the daemon never chooses a wider default.
+    params.set("limit", String(wire.limit));
+    if (wire.cursor !== undefined) params.set("cursor", wire.cursor);
+    const result = await this.#request(
+      "GET",
+      `/v1/owner/handoffs?${params.toString()}`,
+      undefined,
+      OWNER_HANDOFF_LIST_RESPONSE_BYTES,
+      (value: unknown) => parseBrowserOwnerHandoffListResult(value, wire),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async handoffDetail(
+    handoffIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffDetailResult>> {
+    const id = proposalId(handoffIdInput);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    const result = await this.#request(
+      "GET",
+      `/v1/owner/handoffs/${id}`,
+      undefined,
+      OWNER_HANDOFF_DETAIL_RESPONSE_BYTES,
+      (value: unknown) => parseBrowserOwnerHandoffDetailResult(value, id),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async handoffHistory(
+    handoffIdInput: string,
+    input: BrowserOwnerHandoffHistoryRequest = {},
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffHistoryResult>> {
+    const id = proposalId(handoffIdInput);
+    if (id === undefined) return failure("invalid_options");
+    const wire = handoffHistoryWireInput(input);
+    if (wire === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    const params = new URLSearchParams();
+    params.set("limit", String(wire.limit));
+    if (wire.cursor !== undefined) params.set("cursor", wire.cursor);
+    const result = await this.#request(
+      "GET",
+      `/v1/owner/handoffs/${id}/history?${params.toString()}`,
+      undefined,
+      OWNER_HANDOFF_HISTORY_RESPONSE_BYTES,
+      (value: unknown) =>
+        parseBrowserOwnerHandoffHistoryResult(value, id, wire),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async handoffVersion(
+    handoffIdInput: string,
+    version: number,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffVersionResult>> {
+    const id = proposalId(handoffIdInput);
+    if (id === undefined) return failure("invalid_options");
+    if (typeof version !== "number" || !positiveSafeInteger(version))
+      return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    // A positive safe integer always renders as the canonical decimal form.
+    const route: `/v1/owner/handoffs/${string}/versions/${string}` = `/v1/owner/handoffs/${id}/versions/${version}`;
+    const result = await this.#request(
+      "GET",
+      route,
+      undefined,
+      OWNER_HANDOFF_VERSION_RESPONSE_BYTES,
+      (value: unknown) =>
+        parseBrowserOwnerHandoffVersionResult(value, id, version),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async createHandoff(
+    request: BrowserOwnerHandoffCreateRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationResult>> {
+    const validated = validateBrowserOwnerHandoffCreateRequest(request);
+    if (validated === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const result = await this.#request(
+        "POST",
+        "/v1/owner/handoffs",
+        validated,
+        OWNER_HANDOFF_MUTATION_RESPONSE_BYTES,
+        (value: unknown) =>
+          parseBrowserOwnerHandoffMutationResult(
+            value,
+            validated.mutationId,
+            "create",
+          ),
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  ownerCreateHandoff(
+    request: BrowserOwnerHandoffCreateRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationResult>> {
+    return this.createHandoff(request, options);
+  }
+
+  async mutateHandoff(
+    handoffIdInput: string,
+    request: BrowserOwnerHandoffMutateRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationResult>> {
+    const id = proposalId(handoffIdInput);
+    if (id === undefined) return failure("invalid_options");
+    const validated = validateBrowserOwnerHandoffMutateRequest(request);
+    if (validated === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    if (this.#operationActive) return failure("operation_in_progress");
+    const expectedNextVersion = validated.expectedVersion + 1;
+    this.#operationActive = true;
+    try {
+      const csrf = await this.#request(
+        "GET",
+        "/v1/csrf",
+        undefined,
+        CSRF_RESPONSE_BYTES,
+        parseCsrf,
+        options,
+        false,
+      );
+      if (!csrf.ok) return csrf;
+      const route: `/v1/owner/handoffs/${string}/mutations` = `/v1/owner/handoffs/${id}/mutations`;
+      const result = await this.#request(
+        "POST",
+        route,
+        validated,
+        OWNER_HANDOFF_MUTATION_RESPONSE_BYTES,
+        (value: unknown) =>
+          parseBrowserOwnerHandoffMutationResult(
+            value,
+            validated.mutationId,
+            validated.operation,
+            id,
+            expectedNextVersion,
+          ),
+        options,
+        true,
+        csrf.value,
+      );
+      if (result.ok) this.#touch();
+      return result;
+    } finally {
+      this.#operationActive = false;
+    }
+  }
+
+  ownerMutateHandoff(
+    handoffIdInput: string,
+    request: BrowserOwnerHandoffMutateRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationResult>> {
+    return this.mutateHandoff(handoffIdInput, request, options);
+  }
+
+  async handoffMutationStatus(
+    mutationIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationStatusResult>> {
+    const id = proposalId(mutationIdInput);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    const route: `/v1/owner/handoff-mutations/${string}` = `/v1/owner/handoff-mutations/${id}`;
+    const result = await this.#request(
+      "GET",
+      route,
+      undefined,
+      OWNER_HANDOFF_MUTATION_STATUS_RESPONSE_BYTES,
+      (value: unknown) =>
+        parseBrowserOwnerHandoffMutationStatusResult(value, id),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  ownerHandoffMutationStatus(
+    mutationIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerHandoffMutationStatusResult>> {
+    return this.handoffMutationStatus(mutationIdInput, options);
+  }
+
   #touch(): void {
     if (this.closed) return;
     if (this.#idleTimer !== undefined) globalThis.clearTimeout(this.#idleTimer);
@@ -6374,7 +7925,15 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | `/v1/owner/assistants/${string}/connection-test`
       | `/v1/owner/assistants/${string}/simulate`
       | `/v1/owner/assistants/${string}/context-preview`
-      | `/v1/owner/assistant-mutations/${string}`,
+      | `/v1/owner/assistant-mutations/${string}`
+      | "/v1/owner/handoffs"
+      | `/v1/owner/handoffs?${string}`
+      | `/v1/owner/handoffs/${string}`
+      | `/v1/owner/handoffs/${string}/mutations`
+      | `/v1/owner/handoffs/${string}/history`
+      | `/v1/owner/handoffs/${string}/history?${string}`
+      | `/v1/owner/handoffs/${string}/versions/${string}`
+      | `/v1/owner/handoff-mutations/${string}`,
     body: unknown,
     maximumResponseBytes: number,
     parser: ResponseParser<T>,

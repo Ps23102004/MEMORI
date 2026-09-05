@@ -1,5 +1,13 @@
 # MEMORI engineering decisions
 
+## Active resumed status — 2026-09-05
+
+This checkpoint accepts C1 owner Handoff reads, durable create/revise/approve/status, atomic version history, and pre-publication capacity admission. Parent checkpoint is `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0); Context UI and Activity UI remain accepted. P0/MVP are not complete.
+
+Native GPT-5.6 Terra independently accepted the corrected capacity guard: primary capacity 9/9, independent padded-history 1/1, C0 security 15/15, writer/fault 10/10, and typecheck PASS. It now charges physical archive bytes and rejects before any publication changes. Root final verification after the correction passed 858/858 unique working-tree tests, 26/26 a11y, typecheck, lint, format, build, built smoke, and existing Review/Policy/Context/Activity browser gates. The total includes separate unstaged F1 harness tests; it is not a clean C1-only checkout count. See the latest entries in RELEASE_EVIDENCE.md and AGENT_LEDGER.md for attribution and limitations.
+
+Current routing is GPT-6 Astra orchestration, actual agy `gemini-3.8-flash-high` primary workers, and GPT-5.6 Terra independent review/backup. No local model or new Sol/Luna/GLM dispatches. The C2 approval-preview contract is now frozen after actual Gemini planning and Terra review; C2 UI, D Recovery, E remaining Review journeys, F final benchmark evidence, and G release hardening remain required. Protected `docs/benchmark-results.json` remains unchanged and unstaged; F1 harness changes are a separate candidate. No push or private-vault sync has occurred.
+
 ## ADR-001 — Explicit worker fallbacks (2026-09-05T01:40:11.708211+00:00)
 
 - Problem: the requested GLM 5.3, GLM 5.2, Qwen 3.8 27B and GLM 5 Turbo identifiers are absent from the callable collaboration model roster.
@@ -182,3 +190,29 @@ History accepts arbitrary retained baselines only when retained versions are con
 - Reversibility: isolated owner modes can be revised without changing assistantv1; later routes have not shipped in this slice.
 - Tests/evidence: docs/release-evidence/handoff-owner-reads/; source and test hashes match the successful root run.
 - Status: C0 accepted; full Handoff/P0/MVP incomplete.
+
+## ADR-C1-001 — Durable owner Handoff lifecycle, mutation outcomes, and pre-writer capacity boundary (candidate)
+
+- Date: 2026-09-05.
+- Status: CANDIDATE — implementation complete and verified pre-capacity-fix (848/848 tests passing); NOT final C1 acceptance. Active capacity remediation blocker (`resume-agy-handoff-capacity`).
+- Problem: Owner Handoff lifecycle requires authoring (create, revise, approve) and status inquiry with durable mutation outcomes, strict HTTP endpoints, and Node/browser clients. However, independent native GPT-5.6 Terra capacity review proved that a writer at 1024 current files can publish a 1025th file, and raw 8 MiB or worker 8 MiB + 64 KiB output growth can render previously readable owner storage unavailable.
+- Implementation boundary:
+  - C1A: Legacy writer with Terra fallback and Luna 6-test fault suite; root ancestor binding integration.
+  - C1B: Strict owner read API, schemas, and Node/browser clients.
+  - C1C: Durable owner create, revise, approve, and status mutations with strict HTTP routes and client methods.
+  - Primary mutation/schema/HTTP/security tests and backup compatibility implemented by actual Gemini 3.8 Flash-high via agy file tools.
+- Capacity decision:
+  - The writer MUST fail closed and reject BEFORE any filesystem modification if capacity bounds would be breached (file count >= 1024 or size limits).
+  - Must preserve exact no-op, no autoprune, and no CAS claim.
+  - Independent Terra read-only review and test coverage + root verification after freeze are mandatory before any checkpoint.
+  - No fake accepted commit or hash.
+- Storage and mutation locations:
+  - Current handoffs live at root `handoffs/*.json`.
+  - History lives at root `history/handoffs/*.vN.json` (do NOT use invented `handoffs/current` or `handoffs/history`).
+  - Durable mutation outcome registry: `audit/handoff-mutations.jsonl`, bounded and excluded from backup 1.
+- Verification evidence: Root full `pnpm verify` exited 0 (`work/resume-c1-verify-frozen.log`): 848/848 unique tests, 26/26 a11y, Review 5 / Policy 5 / Context 25 / Activity 25 browser gates clean (Axe 0, unknown 0), Context 8 expected assistant receipts, Activity 0 deltas.
+- Next steps: Complete capacity fix, Terra review, root freeze verification, then C2 owner approval preview (read-only exact current version/hash + target policy/ref gates metadata) and Handoff UI wizard/history/diff/lifecycle gates.
+
+## ADR-C2-PREVIEW — authoritative advisory approval preview (2026-09-05)
+
+Problem: the required target-assistant preview needs the real approval policy boundary. Options: client policy estimate or a read-only shared server evaluator. Actual agy Gemini proposed the route and DTO; native Terra identified missing policy-version evidence, duplicated policy checks, and incorrect snapshot/browser transport assumptions. Decision: exact bounded owner GET with version/hash/revision/time and policy ID/version, one deterministic eligibility reason and reference counts; reuse existing approval, filterByPolicy and selectHandoff. It makes no approval token or writes and does not authorize a later mutation. The actual approve operation rechecks under serialization. This avoids policy drift and exposes no referenced memory text. Reversible additive API; requires exact schema/client/HTTP validation, no-write proof, policy/expiry/ref denial parity and stale-preview recheck. Status: contract accepted, implementation pending.

@@ -58,6 +58,17 @@ import type {
   OwnerOperationalActivityListResult,
   OwnerOperationalActivityDetailResult,
   OwnerOperationalEventActivity,
+  OwnerHandoffListRequest,
+  OwnerHandoffListResult,
+  OwnerHandoffDetailResult,
+  OwnerHandoffHistoryRequest,
+  OwnerHandoffHistoryResult,
+  OwnerHandoffVersionResult,
+  OwnerHandoffCreateRequest,
+  OwnerHandoffMutateRequest,
+  OwnerHandoffMutationResult,
+  OwnerHandoffMutationStatusResult,
+  OwnerHandoffMutationRecord,
 } from "@memori/schema";
 import {
   contentHashOf,
@@ -91,6 +102,20 @@ import {
   validateOwnerAssistantKnowledgeSimulationResult,
   validateOwnerAssistantContextPreviewRequest,
   validateOwnerAssistantContextPreviewResult,
+  validateOwnerHandoffListRequest,
+  validateOwnerHandoffListResult,
+  validateOwnerHandoffDetailResult,
+  validateOwnerHandoffHistoryRequest,
+  validateOwnerHandoffHistoryResult,
+  validateOwnerHandoffVersionResult,
+  validateOwnerHandoffCreateRequest,
+  validateOwnerHandoffMutateRequest,
+  validateOwnerHandoffMutationResult,
+  validateOwnerHandoffMutationStatusResult,
+  validateOwnerHandoffMutationRecord,
+  validateHandoffCapsule,
+  OWNER_HANDOFF_MUTATION_SCHEMA,
+  OWNER_HANDOFF_MUTATION_STATUS_SCHEMA,
   validateAccessReceipt,
 } from "@memori/schema";
 import { filterByPolicy } from "@memori/policy";
@@ -184,7 +209,40 @@ import {
   CONNECTION_TEST_MAX_TIMEOUT_MS,
   CONNECTION_TEST_MIN_TIMEOUT_MS,
 } from "./assistant-connection.ts";
-import { loadHandoffCapsules } from "./handoff-files.ts";
+import {
+  HandoffCapacityError,
+  HandoffFileError,
+  loadHandoffCapsules,
+  loadOwnerHandoffCapsules,
+  preflightHandoffPublicationCapacity,
+  readOwnerHandoffHistory,
+} from "./handoff-files.ts";
+import {
+  HandoffWriterCommittedError,
+  HandoffWriterError,
+  publishHandoffReplacement,
+} from "./handoff-writer.ts";
+import {
+  decodeOwnerHandoffCursor,
+  encodeOwnerHandoffCursor,
+  handoffTombstoneTargetIds,
+  isValidOwnerHandoffRequestId,
+  ownerHandoffHistoryFiltersDigest,
+  ownerHandoffHistorySourceDigest,
+  ownerHandoffListFiltersDigest,
+  ownerHandoffListMatches,
+  ownerHandoffListSourceDigest,
+  ownerHandoffListSummary,
+  ownerHandoffTombstoneDigest,
+  ownerHandoffVersionSummary,
+} from "./owner-handoff-reads.ts";
+import {
+  appendOwnerHandoffMutationRecord,
+  findOwnerHandoffMutationRecord,
+  isValidOwnerHandoffMutationId,
+  ownerHandoffDeterministicId,
+  ownerHandoffRequestHash,
+} from "./owner-handoff-mutations.ts";
 import { loadOwnerProposalsStrict } from "./proposal-files.ts";
 import { loadOwnerRelatedRecordsStrict } from "./related-record-files.ts";
 import {
@@ -590,6 +648,9 @@ export interface AuthorityFailureHooks {
   failFtsUpdate?: boolean;
   failMutationOutcome?: boolean;
   failAssistantMutationOutcomeAppend?: boolean;
+  /** Test-only: fail bookkeeping after a handoff current file is committed. */
+  failHandoffBookkeeping?: boolean;
+  failHandoffMutationOutcomeAppend?: boolean;
 }
 
 export interface AuthorityOptions {
@@ -5424,15 +5485,1054 @@ export class Authority {
       contentHash: capsuleContentHash(base),
     };
     this.assertHandoffReferencesActive(cap, await this.strictTombstones());
-    const dirs = vaultPaths(this.root);
-    await atomicWrite(
-      path.join(dirs.handoffs, `${cap.id}.json`),
-      JSON.stringify(cap, null, 2),
+
+    // Owner readers are the source-of-truth gate: they validate every current
+    // entry and history continuity before this writer can mutate either tree.
+    const source = loadOwnerHandoffCapsules(this.root);
+    if (!source.available)
+      throw new AuthorityError("conflict", "handoff source is unavailable");
+    const previous = source.capsules.find(
+      (candidate) => candidate.id === cap.id,
     );
-    this.manifest = readVault(this.root) ?? this.manifest;
-    this.manifest.indexRevision += 1;
-    await this.persistManifest();
+    const history = readOwnerHandoffHistory(this.root, cap.id);
+    if (!history.available)
+      throw new AuthorityError("conflict", "handoff source is unavailable");
+    if (
+      (previous === undefined && history.current !== null) ||
+      (previous !== undefined &&
+        (history.current === null ||
+          canonicalStringify(history.current) !== canonicalStringify(previous)))
+    )
+      throw new AuthorityError("conflict", "handoff source is unavailable");
+
+    if (previous !== undefined) {
+      if (canonicalStringify(previous) === canonicalStringify(cap))
+        return previous;
+      if (
+        previous.version === Number.MAX_SAFE_INTEGER ||
+        cap.version !== previous.version + 1
+      )
+        throw new AuthorityError("conflict", "handoff version is invalid");
+    } else if (history.current !== null) {
+      throw new AuthorityError("conflict", "handoff source is unavailable");
+    }
+
+    try {
+      preflightHandoffPublicationCapacity(this.root, previous, cap);
+    } catch (error) {
+      if (error instanceof HandoffCapacityError)
+        throw new AuthorityError("conflict", "handoff capacity exceeded");
+      if (error instanceof HandoffFileError)
+        throw new AuthorityError("conflict", "handoff source is unavailable");
+      throw error;
+    }
+
+    try {
+      publishHandoffReplacement(this.root, previous, cap);
+    } catch (error) {
+      if (error instanceof HandoffWriterCommittedError)
+        throw new AuthorityError(
+          "committed_bookkeeping_failed",
+          "handoff was committed; reread before retrying",
+        );
+      if (error instanceof HandoffWriterError)
+        throw new AuthorityError("conflict", "handoff storage is unavailable");
+      throw error;
+    }
+
+    try {
+      if (this.failureHooks?.failHandoffBookkeeping)
+        throw new Error("simulated handoff bookkeeping failure");
+      this.manifest = readVault(this.root) ?? this.manifest;
+      this.manifest.indexRevision += 1;
+      await this.persistManifest();
+    } catch {
+      throw new AuthorityError(
+        "committed_bookkeeping_failed",
+        "handoff was committed; reread before retrying",
+      );
+    }
     return cap;
+  }
+
+  // ---- owner-only handoff reads (C1B-HANDOFF-AUTHORITY-READS) --------------
+
+  /**
+   * Owner handoff list: strict, fail-closed projection over the frozen owner
+   * capsule snapshot. Rows are bounded summaries only (no capsule content,
+   * references, or task bodies), ascend by handoff id, and hide capsules with
+   * handoff tombstones. Cursors are HMAC-bound to the exact observed source
+   * and only continue a page against the trusted state that produced it.
+   */
+  async ownerHandoffList(
+    caller: Caller,
+    request: OwnerHandoffListRequest = {},
+  ): Promise<OwnerHandoffListResult> {
+    this.assertOwner(caller);
+    try {
+      validateOwnerHandoffListRequest(request);
+    } catch {
+      throw new AuthorityError(
+        "invalid_request",
+        "handoff list request is invalid",
+      );
+    }
+    const limit = request.limit ?? 50;
+    return this.withPortableRead(async () => {
+      const revisionBefore = this.vaultRevision;
+      const tombstones = await this.strictTombstones();
+      const source = loadOwnerHandoffCapsules(this.root);
+      if (!source.available)
+        throw new AuthorityError(
+          "memory_unavailable",
+          "handoff source is unavailable",
+        );
+      if (this.vaultRevision !== revisionBefore)
+        throw new AuthorityError(
+          "memory_unavailable",
+          "handoff source is unavailable",
+        );
+      const hidden = handoffTombstoneTargetIds(tombstones);
+      const filtersDigest = ownerHandoffListFiltersDigest(request, limit);
+      const binding = {
+        operation: "owner_handoff_list" as const,
+        sourceDigest: ownerHandoffListSourceDigest(source.capsules),
+        tombstoneDigest: ownerHandoffTombstoneDigest(tombstones),
+        vaultRevision: revisionBefore,
+        filtersDigest,
+      };
+      const filtered = source.capsules.filter(
+        (capsule) =>
+          !hidden.has(capsule.id) && ownerHandoffListMatches(capsule, request),
+      );
+      let offset = 0;
+      if (request.cursor !== undefined) {
+        const cursor = decodeOwnerHandoffCursor(
+          this.activityCursorKey,
+          request.cursor,
+          "owner_handoff_list",
+        );
+        if (
+          cursor === undefined ||
+          cursor.sourceDigest !== binding.sourceDigest ||
+          cursor.tombstoneDigest !== binding.tombstoneDigest ||
+          cursor.vaultRevision !== binding.vaultRevision ||
+          cursor.filtersDigest !== filtersDigest ||
+          cursor.offset >= filtered.length
+        )
+          throw new AuthorityError(
+            "invalid_cursor",
+            "handoff list cursor is invalid",
+          );
+        offset = cursor.offset;
+      }
+      const rows = filtered
+        .slice(offset, offset + limit)
+        .map((capsule) => ownerHandoffListSummary(capsule));
+      const truncated = offset + rows.length < filtered.length;
+      let nextCursor: string | undefined;
+      if (truncated) {
+        nextCursor = encodeOwnerHandoffCursor(
+          this.activityCursorKey,
+          binding,
+          offset + rows.length,
+        );
+        if (nextCursor === undefined)
+          throw new AuthorityError(
+            "invalid_cursor",
+            "handoff list cursor is invalid",
+          );
+      }
+      const result: OwnerHandoffListResult = {
+        kind: "owner_handoff_list",
+        schema: "memori-owner-handoffs/1",
+        vaultId: this.vaultId,
+        vaultRevision: revisionBefore,
+        total: filtered.length,
+        truncated,
+        ...(nextCursor === undefined ? {} : { nextCursor }),
+        contentIncluded: false,
+        handoffs: rows,
+      };
+      try {
+        validateOwnerHandoffListResult(result);
+      } catch {
+        throw new AuthorityError(
+          "memory_unavailable",
+          "handoff list is unavailable",
+        );
+      }
+      return result;
+    });
+  }
+
+  /** Exact owner disclosure of one current validated handoff capsule. */
+  async ownerHandoffDetail(
+    caller: Caller,
+    id: string,
+  ): Promise<OwnerHandoffDetailResult> {
+    this.assertOwner(caller);
+    if (!isValidOwnerHandoffRequestId(id))
+      throw new AuthorityError(
+        "invalid_request",
+        "handoff identifier is invalid",
+      );
+    return this.withPortableRead(async () => {
+      const revisionBefore = this.vaultRevision;
+      const tombstones = await this.strictTombstones();
+      if (isTombstoned(tombstones, id, "handoff"))
+        throw new AuthorityError("not_found", "handoff is unavailable");
+      const source = loadOwnerHandoffCapsules(this.root);
+      if (!source.available)
+        throw new AuthorityError(
+          "memory_unavailable",
+          "handoff source is unavailable",
+        );
+      const capsule = source.capsules.find((candidate) => candidate.id === id);
+      if (capsule === undefined)
+        throw new AuthorityError("not_found", "handoff is unavailable");
+      if (this.vaultRevision !== revisionBefore)
+        throw new AuthorityError(
+          "memory_unavailable",
+          "handoff source is unavailable",
+        );
+      const result: OwnerHandoffDetailResult = {
+        kind: "owner_handoff_detail",
+        schema: "memori-owner-handoff-detail/1",
+        vaultId: this.vaultId,
+        vaultRevision: revisionBefore,
+        handoff: capsule,
+        contentIncluded: true,
+      };
+      try {
+        validateOwnerHandoffDetailResult(result);
+      } catch {
+        throw new AuthorityError(
+          "memory_unavailable",
+          "handoff detail is unavailable",
+        );
+      }
+      return result;
+    });
+  }
+
+  /**
+   * Owner handoff history: strict, contiguous descending projection from the
+   * current version within the retained span. The page reports the retained
+   * baseline only; no completeness claim is made before it. Cursors bind the
+   * full current-plus-retained version hash chain and the requested identity.
+   */
+  async ownerHandoffHistory(
+    caller: Caller,
+    id: string,
+    request: OwnerHandoffHistoryRequest = {},
+  ): Promise<OwnerHandoffHistoryResult> {
+    this.assertOwner(caller);
+    if (!isValidOwnerHandoffRequestId(id))
+      throw new AuthorityError(
+        "invalid_request",
+        "handoff identifier is invalid",
+      );
+    try {
+      validateOwnerHandoffHistoryRequest(request);
+    } catch {
+      throw new AuthorityError(
+        "invalid_request",
+        "handoff history request is invalid",
+      );
+    }
+    const limit = request.limit ?? 50;
+    return this.withPortableRead(async () => {
+      const revisionBefore = this.vaultRevision;
+      const tombstones = await this.strictTombstones();
+      if (isTombstoned(tombstones, id, "handoff"))
+        throw new AuthorityError("not_found", "handoff is unavailable");
+      const history = readOwnerHandoffHistory(this.root, id);
+      if (!history.available)
+        throw new AuthorityError(
+          "history_unavailable",
+          "handoff history is unavailable",
+        );
+      if (history.current === null || history.earliestRetainedVersion === null)
+        throw new AuthorityError("not_found", "handoff is unavailable");
+      if (this.vaultRevision !== revisionBefore)
+        throw new AuthorityError(
+          "history_unavailable",
+          "handoff history is unavailable",
+        );
+      const filtersDigest = ownerHandoffHistoryFiltersDigest(limit);
+      const binding = {
+        operation: "owner_handoff_history" as const,
+        sourceDigest: ownerHandoffHistorySourceDigest(history.versions),
+        tombstoneDigest: ownerHandoffTombstoneDigest(tombstones),
+        vaultRevision: revisionBefore,
+        filtersDigest,
+        handoffId: id,
+      };
+      const total =
+        history.current.version - history.earliestRetainedVersion + 1;
+      let offset = 0;
+      if (request.cursor !== undefined) {
+        const cursor = decodeOwnerHandoffCursor(
+          this.activityCursorKey,
+          request.cursor,
+          "owner_handoff_history",
+        );
+        if (
+          cursor === undefined ||
+          cursor.sourceDigest !== binding.sourceDigest ||
+          cursor.tombstoneDigest !== binding.tombstoneDigest ||
+          cursor.vaultRevision !== binding.vaultRevision ||
+          cursor.filtersDigest !== filtersDigest ||
+          cursor.handoffId !== id ||
+          cursor.offset >= total
+        )
+          throw new AuthorityError(
+            "invalid_cursor",
+            "handoff history cursor is invalid",
+          );
+        offset = cursor.offset;
+      }
+      const rows = history.versions
+        .slice(offset, offset + limit)
+        .map((capsule, index) =>
+          ownerHandoffVersionSummary(capsule, offset + index === 0),
+        );
+      const truncated = offset + rows.length < total;
+      let nextCursor: string | undefined;
+      if (truncated) {
+        nextCursor = encodeOwnerHandoffCursor(
+          this.activityCursorKey,
+          binding,
+          offset + rows.length,
+        );
+        if (nextCursor === undefined)
+          throw new AuthorityError(
+            "invalid_cursor",
+            "handoff history cursor is invalid",
+          );
+      }
+      const result: OwnerHandoffHistoryResult = {
+        kind: "owner_handoff_history",
+        schema: "memori-owner-handoff-history/1",
+        vaultId: this.vaultId,
+        vaultRevision: revisionBefore,
+        handoffId: id,
+        currentVersion: history.current.version,
+        earliestRetainedVersion: history.earliestRetainedVersion,
+        continuity: history.continuity,
+        total,
+        truncated,
+        ...(nextCursor === undefined ? {} : { nextCursor }),
+        versions: rows,
+        contentIncluded: false,
+      };
+      try {
+        validateOwnerHandoffHistoryResult(result);
+      } catch {
+        throw new AuthorityError(
+          "history_unavailable",
+          "handoff history is unavailable",
+        );
+      }
+      return result;
+    });
+  }
+
+  /** Exact owner disclosure of one retained handoff version capsule. */
+  async ownerHandoffVersion(
+    caller: Caller,
+    id: string,
+    version: number,
+  ): Promise<OwnerHandoffVersionResult> {
+    this.assertOwner(caller);
+    if (!isValidOwnerHandoffRequestId(id))
+      throw new AuthorityError(
+        "invalid_request",
+        "handoff identifier is invalid",
+      );
+    if (
+      !Number.isSafeInteger(version) ||
+      version < 1 ||
+      version > Number.MAX_SAFE_INTEGER
+    )
+      throw new AuthorityError("invalid_request", "handoff version is invalid");
+    return this.withPortableRead(async () => {
+      const revisionBefore = this.vaultRevision;
+      const tombstones = await this.strictTombstones();
+      if (isTombstoned(tombstones, id, "handoff"))
+        throw new AuthorityError("not_found", "handoff is unavailable");
+      const history = readOwnerHandoffHistory(this.root, id);
+      if (!history.available)
+        throw new AuthorityError(
+          "history_unavailable",
+          "handoff history is unavailable",
+        );
+      const capsule = history.versions.find(
+        (candidate) => candidate.version === version,
+      );
+      if (capsule === undefined)
+        throw new AuthorityError("not_found", "handoff version is unavailable");
+      if (this.vaultRevision !== revisionBefore)
+        throw new AuthorityError(
+          "history_unavailable",
+          "handoff history is unavailable",
+        );
+      const result: OwnerHandoffVersionResult = {
+        kind: "owner_handoff_version",
+        schema: "memori-owner-handoff-version/1",
+        vaultId: this.vaultId,
+        vaultRevision: revisionBefore,
+        handoffId: id,
+        version,
+        handoff: capsule,
+        contentIncluded: true,
+      };
+      try {
+        validateOwnerHandoffVersionResult(result);
+      } catch {
+        throw new AuthorityError(
+          "history_unavailable",
+          "handoff version is unavailable",
+        );
+      }
+      return result;
+    });
+  }
+
+  // ---- owner-only handoff mutations (C1C-HANDOFF-AUTHORITY-MUTATIONS) -------
+
+  /**
+   * Owner-authored handoff creation: creates a new draft handoff capsule with a
+   * deterministic ID derived from the mutation ID. Mutations are idempotent under
+   * replay of the identical request hash, and conflicting duplicates are rejected.
+   */
+  async ownerCreateHandoff(
+    caller: Caller,
+    request: OwnerHandoffCreateRequest,
+  ): Promise<OwnerHandoffMutationResult> {
+    this.assertOwner(caller);
+    this.assertPortableAvailable();
+    let validatedReq: OwnerHandoffCreateRequest;
+    try {
+      validatedReq = validateOwnerHandoffCreateRequest(request);
+    } catch {
+      throw new AuthorityError(
+        "invalid_request",
+        "handoff create request is invalid",
+      );
+    }
+    const path = "/v1/owner/handoffs";
+    const requestHash = ownerHandoffRequestHash({
+      vaultId: this.vaultId,
+      operation: "create",
+      path,
+      request: validatedReq,
+    });
+    const prior = await findOwnerHandoffMutationRecord(
+      this.root,
+      validatedReq.mutationId,
+    );
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash) {
+        const replayResult: OwnerHandoffMutationResult = {
+          kind: "owner_handoff_mutation",
+          schema: OWNER_HANDOFF_MUTATION_SCHEMA,
+          vaultId: this.vaultId,
+          vaultRevision: this.vaultRevision,
+          mutationId: prior.mutationId,
+          operation: prior.operation,
+          status: prior.status,
+          handoffId: prior.handoffId,
+          version: prior.version,
+          contentHash: prior.contentHash,
+          appliedAt: prior.appliedAt,
+          replay: true,
+        };
+        validateOwnerHandoffMutationResult(replayResult);
+        return replayResult;
+      }
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+
+    return this.serializeMemoryMutation(() =>
+      this.performOwnerCreateHandoff(validatedReq, requestHash, path),
+    );
+  }
+
+  private async performOwnerCreateHandoff(
+    req: OwnerHandoffCreateRequest,
+    requestHash: string,
+    path: string,
+  ): Promise<OwnerHandoffMutationResult> {
+    const prior = await findOwnerHandoffMutationRecord(
+      this.root,
+      req.mutationId,
+    );
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash) {
+        const replayResult: OwnerHandoffMutationResult = {
+          kind: "owner_handoff_mutation",
+          schema: OWNER_HANDOFF_MUTATION_SCHEMA,
+          vaultId: this.vaultId,
+          vaultRevision: this.vaultRevision,
+          mutationId: prior.mutationId,
+          operation: prior.operation,
+          status: prior.status,
+          handoffId: prior.handoffId,
+          version: prior.version,
+          contentHash: prior.contentHash,
+          appliedAt: prior.appliedAt,
+          replay: true,
+        };
+        validateOwnerHandoffMutationResult(replayResult);
+        return replayResult;
+      }
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+
+    const deterministicId = ownerHandoffDeterministicId(
+      this.vaultId,
+      req.mutationId,
+    );
+
+    const tombstones = await this.strictTombstones();
+    if (isTombstoned(tombstones, deterministicId, "handoff")) {
+      throw new AuthorityError(
+        "conflict",
+        "handoff identifier already exists; reread before retrying",
+      );
+    }
+
+    const source = loadOwnerHandoffCapsules(this.root);
+    if (!source.available)
+      throw new AuthorityError("conflict", "handoff source is unavailable");
+    const existingCurrent = source.capsules.find(
+      (candidate) => candidate.id === deterministicId,
+    );
+    if (existingCurrent !== undefined) {
+      throw new AuthorityError(
+        "conflict",
+        "handoff identifier already exists; reread before retrying",
+      );
+    }
+    const history = readOwnerHandoffHistory(this.root, deterministicId);
+    if (!history.available)
+      throw new AuthorityError("conflict", "handoff source is unavailable");
+    if (history.current !== null) {
+      throw new AuthorityError(
+        "conflict",
+        "handoff identifier already exists; reread before retrying",
+      );
+    }
+
+    const nowIso = this.clock();
+    const capsuleInput: Omit<HandoffCapsuleV1, "contentHash"> = {
+      schemaVersion: 1,
+      id: deterministicId,
+      version: 1,
+      status: "draft",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      projectId: req.draft.projectId,
+      title: req.draft.title,
+      goal: req.draft.goal,
+      currentState: req.draft.currentState,
+      completed: req.draft.completed,
+      decisions: req.draft.decisions,
+      openTasks: req.draft.openTasks,
+      blockers: req.draft.blockers,
+      constraints: req.draft.constraints,
+      failedApproaches: req.draft.failedApproaches,
+      relevantFiles: req.draft.relevantFiles,
+      nextRecommendedAction: req.draft.nextRecommendedAction,
+      memoryIds: req.draft.memoryIds,
+      tokenBudget: req.draft.tokenBudget,
+      ...(req.draft.sourceAssistantId !== undefined
+        ? { sourceAssistantId: req.draft.sourceAssistantId }
+        : {}),
+      ...(req.draft.targetAssistantId !== undefined
+        ? { targetAssistantId: req.draft.targetAssistantId }
+        : {}),
+      ...(req.draft.expiresAt !== undefined
+        ? { expiresAt: req.draft.expiresAt }
+        : {}),
+    };
+
+    const cap = await this.performCreateHandoff(capsuleInput);
+
+    const recordOutcome: OwnerHandoffMutationRecord = {
+      mutationId: req.mutationId,
+      requestHash,
+      operation: "create",
+      status: "committed",
+      handoffId: cap.id,
+      version: cap.version,
+      contentHash: cap.contentHash,
+      appliedAt: cap.updatedAt,
+    };
+    await appendOwnerHandoffMutationRecord(
+      this.root,
+      recordOutcome,
+      this.failureHooks?.failHandoffMutationOutcomeAppend,
+    );
+
+    const result: OwnerHandoffMutationResult = {
+      kind: "owner_handoff_mutation",
+      schema: OWNER_HANDOFF_MUTATION_SCHEMA,
+      vaultId: this.vaultId,
+      vaultRevision: this.vaultRevision,
+      mutationId: req.mutationId,
+      operation: "create",
+      status: "committed",
+      handoffId: cap.id,
+      version: cap.version,
+      contentHash: cap.contentHash,
+      appliedAt: recordOutcome.appliedAt,
+      replay: false,
+    };
+    validateOwnerHandoffMutationResult(result);
+    return result;
+  }
+
+  /**
+   * Owner-authored handoff mutation (revise or approve):
+   * Dual guards (expectedVersion and expectedContentHash) ensure the client
+   * acts on an exact known state. Revise publishes a new draft (even if prior
+   * was approved). Approve strictly enforces future expiry, target assistant ID,
+   * active unexpired policy with project grant and handoff purpose, uncompromised
+   * active references, and token budget limits before publishing approved.
+   */
+  async ownerMutateHandoff(
+    caller: Caller,
+    id: string,
+    request: OwnerHandoffMutateRequest,
+  ): Promise<OwnerHandoffMutationResult> {
+    this.assertOwner(caller);
+    this.assertPortableAvailable();
+    if (!isValidOwnerHandoffRequestId(id)) {
+      throw new AuthorityError(
+        "invalid_request",
+        "handoff identifier is invalid",
+      );
+    }
+    let validatedReq: OwnerHandoffMutateRequest;
+    try {
+      validatedReq = validateOwnerHandoffMutateRequest(request);
+    } catch {
+      throw new AuthorityError(
+        "invalid_request",
+        "handoff mutate request is invalid",
+      );
+    }
+    const path = `/v1/owner/handoffs/${id}/mutations`;
+    const requestHash = ownerHandoffRequestHash({
+      vaultId: this.vaultId,
+      operation: validatedReq.operation,
+      path,
+      request: validatedReq,
+    });
+    const prior = await findOwnerHandoffMutationRecord(
+      this.root,
+      validatedReq.mutationId,
+    );
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash) {
+        const replayResult: OwnerHandoffMutationResult = {
+          kind: "owner_handoff_mutation",
+          schema: OWNER_HANDOFF_MUTATION_SCHEMA,
+          vaultId: this.vaultId,
+          vaultRevision: this.vaultRevision,
+          mutationId: prior.mutationId,
+          operation: prior.operation,
+          status: prior.status,
+          handoffId: prior.handoffId,
+          version: prior.version,
+          contentHash: prior.contentHash,
+          appliedAt: prior.appliedAt,
+          replay: true,
+        };
+        validateOwnerHandoffMutationResult(replayResult);
+        return replayResult;
+      }
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+
+    return this.serializeMemoryMutation(() =>
+      this.performOwnerMutateHandoff(id, validatedReq, requestHash, path),
+    );
+  }
+
+  private async performOwnerMutateHandoff(
+    id: string,
+    req: OwnerHandoffMutateRequest,
+    requestHash: string,
+    path: string,
+  ): Promise<OwnerHandoffMutationResult> {
+    const prior = await findOwnerHandoffMutationRecord(
+      this.root,
+      req.mutationId,
+    );
+    if (prior !== undefined) {
+      if (prior.requestHash === requestHash) {
+        const replayResult: OwnerHandoffMutationResult = {
+          kind: "owner_handoff_mutation",
+          schema: OWNER_HANDOFF_MUTATION_SCHEMA,
+          vaultId: this.vaultId,
+          vaultRevision: this.vaultRevision,
+          mutationId: prior.mutationId,
+          operation: prior.operation,
+          status: prior.status,
+          handoffId: prior.handoffId,
+          version: prior.version,
+          contentHash: prior.contentHash,
+          appliedAt: prior.appliedAt,
+          replay: true,
+        };
+        validateOwnerHandoffMutationResult(replayResult);
+        return replayResult;
+      }
+      throw new AuthorityError(
+        "conflict",
+        "mutation ID already used with different request",
+      );
+    }
+
+    const tombstones = await this.strictTombstones();
+    if (isTombstoned(tombstones, id, "handoff")) {
+      throw new AuthorityError("not_found", "handoff is unavailable");
+    }
+
+    const source = loadOwnerHandoffCapsules(this.root);
+    if (!source.available)
+      throw new AuthorityError("conflict", "handoff source is unavailable");
+    const current = source.capsules.find((candidate) => candidate.id === id);
+    if (current === undefined)
+      throw new AuthorityError("not_found", "handoff is unavailable");
+    const history = readOwnerHandoffHistory(this.root, id);
+    if (!history.available)
+      throw new AuthorityError("conflict", "handoff source is unavailable");
+    if (
+      history.current === null ||
+      canonicalStringify(history.current) !== canonicalStringify(current)
+    )
+      throw new AuthorityError("conflict", "handoff source is unavailable");
+
+    if (current.version !== req.expectedVersion) {
+      throw new AuthorityError("version_conflict", "target version mismatch");
+    }
+    if (current.contentHash !== req.expectedContentHash) {
+      throw new AuthorityError("conflict", "expected content hash mismatch");
+    }
+    if (current.version >= Number.MAX_SAFE_INTEGER) {
+      throw new AuthorityError("conflict", "handoff version is invalid");
+    }
+
+    const nowIso = this.clock();
+
+    if (req.operation === "revise") {
+      const revisedPayload: Omit<HandoffCapsuleV1, "contentHash"> = {
+        schemaVersion: 1,
+        id: current.id,
+        version: current.version + 1,
+        status: "draft",
+        createdAt: current.createdAt,
+        updatedAt: nowIso,
+        projectId: req.draft.projectId,
+        title: req.draft.title,
+        goal: req.draft.goal,
+        currentState: req.draft.currentState,
+        completed: req.draft.completed,
+        decisions: req.draft.decisions,
+        openTasks: req.draft.openTasks,
+        blockers: req.draft.blockers,
+        constraints: req.draft.constraints,
+        failedApproaches: req.draft.failedApproaches,
+        relevantFiles: req.draft.relevantFiles,
+        nextRecommendedAction: req.draft.nextRecommendedAction,
+        memoryIds: req.draft.memoryIds,
+        tokenBudget: req.draft.tokenBudget,
+        ...(req.draft.sourceAssistantId !== undefined
+          ? { sourceAssistantId: req.draft.sourceAssistantId }
+          : {}),
+        ...(req.draft.targetAssistantId !== undefined
+          ? { targetAssistantId: req.draft.targetAssistantId }
+          : {}),
+        ...(req.draft.expiresAt !== undefined
+          ? { expiresAt: req.draft.expiresAt }
+          : {}),
+      };
+
+      const cap = await this.performCreateHandoff(revisedPayload);
+
+      const recordOutcome: OwnerHandoffMutationRecord = {
+        mutationId: req.mutationId,
+        requestHash,
+        operation: "revise",
+        status: "committed",
+        handoffId: cap.id,
+        version: cap.version,
+        contentHash: cap.contentHash,
+        appliedAt: cap.updatedAt,
+      };
+      await appendOwnerHandoffMutationRecord(
+        this.root,
+        recordOutcome,
+        this.failureHooks?.failHandoffMutationOutcomeAppend,
+      );
+
+      const result: OwnerHandoffMutationResult = {
+        kind: "owner_handoff_mutation",
+        schema: OWNER_HANDOFF_MUTATION_SCHEMA,
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        mutationId: req.mutationId,
+        operation: "revise",
+        status: "committed",
+        handoffId: cap.id,
+        version: cap.version,
+        contentHash: cap.contentHash,
+        appliedAt: recordOutcome.appliedAt,
+        replay: false,
+      };
+      validateOwnerHandoffMutationResult(result);
+      return result;
+    }
+
+    // req.operation === "approve"
+    if (current.status !== "draft") {
+      throw new AuthorityError(
+        "conflict",
+        "only draft handoffs can be approved",
+      );
+    }
+    if (current.expiresAt !== undefined) {
+      const expiresAtMs = Date.parse(current.expiresAt);
+      if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.parse(nowIso)) {
+        throw new AuthorityError("conflict", "handoff is expired");
+      }
+    }
+    if (current.targetAssistantId === undefined) {
+      throw new AuthorityError(
+        "conflict",
+        "target assistant is required for approval",
+      );
+    }
+    const targetAssistantId = current.targetAssistantId;
+    const policy = this.readPolicies().get(targetAssistantId);
+    if (policy === undefined) {
+      throw new AuthorityError(
+        "conflict",
+        "target assistant policy is unavailable",
+      );
+    }
+    if (
+      current.tokenBudget > policy.tokenBudget ||
+      current.tokenBudget > 20_000
+    ) {
+      throw new AuthorityError(
+        "conflict",
+        "handoff token budget exceeds policy limit",
+      );
+    }
+
+    const allMemoryIds = Array.from(
+      new Set([
+        ...current.memoryIds,
+        ...current.decisions.flatMap((d) => d.memoryIds),
+      ]),
+    );
+    this.assertHandoffReferencesActive(current, tombstones);
+    for (const mId of allMemoryIds) {
+      if (isTombstoned(tombstones, mId, "memory")) {
+        throw new AuthorityError("conflict", "handoff reference is deleted");
+      }
+    }
+
+    const resolvedRecords: MemoryRecordV1[] = [];
+    for (const mId of allMemoryIds) {
+      try {
+        const record = this.strictMemoryRecord(mId);
+        resolvedRecords.push(record);
+      } catch (error) {
+        if (error instanceof AuthorityError && error.code === "not_found") {
+          throw new AuthorityError(
+            "conflict",
+            "referenced memory is unavailable",
+          );
+        }
+        throw error;
+      }
+    }
+
+    const filtered = filterByPolicy(
+      policy,
+      resolvedRecords,
+      {
+        assistantId: targetAssistantId,
+        purpose: "handoff",
+        projectId: current.projectId,
+      },
+      nowIso,
+    );
+    if (
+      filtered.allowed.length !== resolvedRecords.length ||
+      filtered.decisions.some((d) => !d.allowed)
+    ) {
+      throw new AuthorityError(
+        "conflict",
+        "referenced memory is not eligible for target assistant under policy",
+      );
+    }
+
+    const approvedPayload: Omit<HandoffCapsuleV1, "contentHash"> = {
+      schemaVersion: 1,
+      id: current.id,
+      version: current.version + 1,
+      status: "approved",
+      createdAt: current.createdAt,
+      updatedAt: nowIso,
+      projectId: current.projectId,
+      title: current.title,
+      goal: current.goal,
+      currentState: current.currentState,
+      completed: current.completed,
+      decisions: current.decisions,
+      openTasks: current.openTasks,
+      blockers: current.blockers,
+      constraints: current.constraints,
+      failedApproaches: current.failedApproaches,
+      relevantFiles: current.relevantFiles,
+      nextRecommendedAction: current.nextRecommendedAction,
+      memoryIds: current.memoryIds,
+      tokenBudget: current.tokenBudget,
+      ...(current.sourceAssistantId !== undefined
+        ? { sourceAssistantId: current.sourceAssistantId }
+        : {}),
+      targetAssistantId,
+      ...(current.expiresAt !== undefined
+        ? { expiresAt: current.expiresAt }
+        : {}),
+    };
+
+    let validatedApprovedPayload: Omit<HandoffCapsuleV1, "contentHash">;
+    try {
+      validatedApprovedPayload = validateHandoffCapsulePayload(approvedPayload);
+    } catch {
+      throw new AuthorityError("invalid_request", "handoff is invalid");
+    }
+    const proposedApprovedCap: HandoffCapsuleV1 = {
+      ...validatedApprovedPayload,
+      contentHash: capsuleContentHash(validatedApprovedPayload),
+    };
+    validateHandoffCapsule(proposedApprovedCap);
+
+    const targetCaller: Caller = {
+      role: "assistant",
+      assistantId: targetAssistantId,
+      policy,
+    };
+    const selection = selectHandoff({
+      caller: targetCaller,
+      capsules: [proposedApprovedCap],
+      nowIso,
+      mode: "read",
+      handoffId: proposedApprovedCap.id,
+      projectId: proposedApprovedCap.projectId,
+    });
+    if (selection.selected === undefined || selection.reason !== "selected") {
+      throw new AuthorityError(
+        "conflict",
+        "handoff cannot be delivered to target assistant under current policy",
+      );
+    }
+
+    const cap = await this.performCreateHandoff(validatedApprovedPayload);
+
+    const recordOutcome: OwnerHandoffMutationRecord = {
+      mutationId: req.mutationId,
+      requestHash,
+      operation: "approve",
+      status: "committed",
+      handoffId: cap.id,
+      version: cap.version,
+      contentHash: cap.contentHash,
+      appliedAt: cap.updatedAt,
+    };
+    await appendOwnerHandoffMutationRecord(
+      this.root,
+      recordOutcome,
+      this.failureHooks?.failHandoffMutationOutcomeAppend,
+    );
+
+    const result: OwnerHandoffMutationResult = {
+      kind: "owner_handoff_mutation",
+      schema: OWNER_HANDOFF_MUTATION_SCHEMA,
+      vaultId: this.vaultId,
+      vaultRevision: this.vaultRevision,
+      mutationId: req.mutationId,
+      operation: "approve",
+      status: "committed",
+      handoffId: cap.id,
+      version: cap.version,
+      contentHash: cap.contentHash,
+      appliedAt: recordOutcome.appliedAt,
+      replay: false,
+    };
+    validateOwnerHandoffMutationResult(result);
+    return result;
+  }
+
+  /**
+   * Owner-only inspection of a recorded handoff mutation outcome.
+   * Rereads the bounded durable log each time. Trusted missing mutationId
+   * yields not_found. Corrupt or unreadable log yields mutation_unavailable.
+   * Performs zero writes (no manifest, audit, events, dirs, or recovery).
+   */
+  async ownerHandoffMutationStatus(
+    caller: Caller,
+    mutationId: string,
+  ): Promise<OwnerHandoffMutationStatusResult> {
+    this.assertOwner(caller);
+    if (!isValidOwnerHandoffMutationId(mutationId)) {
+      throw new AuthorityError(
+        "invalid_request",
+        "mutation identifier is invalid",
+      );
+    }
+    return this.withPortableRead(async () => {
+      const record = await findOwnerHandoffMutationRecord(
+        this.root,
+        mutationId,
+      );
+      if (record === undefined) {
+        throw new AuthorityError("not_found", "mutation is unavailable");
+      }
+      const result: OwnerHandoffMutationStatusResult = {
+        kind: "owner_handoff_mutation_status",
+        schema: OWNER_HANDOFF_MUTATION_STATUS_SCHEMA,
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        mutationId: record.mutationId,
+        operation: record.operation,
+        status: record.status,
+        handoffId: record.handoffId,
+        version: record.version,
+        contentHash: record.contentHash,
+        appliedAt: record.appliedAt,
+      };
+      validateOwnerHandoffMutationStatusResult(result);
+      return result;
+    });
   }
 
   async receipts(): Promise<AccessReceiptV1[]> {

@@ -1,5 +1,13 @@
 # MEMORI execution plan
 
+## Active resumed status — 2026-09-05
+
+This checkpoint accepts C1 owner Handoff reads, durable create/revise/approve/status, atomic version history, and pre-publication capacity admission. Parent checkpoint is `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0); Context UI and Activity UI remain accepted. P0/MVP are not complete.
+
+Native GPT-5.6 Terra independently accepted the corrected capacity guard: primary capacity 9/9, independent padded-history 1/1, C0 security 15/15, writer/fault 10/10, and typecheck PASS. It now charges physical archive bytes and rejects before any publication changes. Root final verification after the correction passed 858/858 unique working-tree tests, 26/26 a11y, typecheck, lint, format, build, built smoke, and existing Review/Policy/Context/Activity browser gates. The total includes separate unstaged F1 harness tests; it is not a clean C1-only checkout count. See the latest entries in RELEASE_EVIDENCE.md and AGENT_LEDGER.md for attribution and limitations.
+
+Current routing is GPT-6 Astra orchestration, actual agy `gemini-3.8-flash-high` primary workers, and GPT-5.6 Terra independent review/backup. No local model or new Sol/Luna/GLM dispatches. The C2 approval-preview contract is now frozen after actual Gemini planning and Terra review; C2 UI, D Recovery, E remaining Review journeys, F final benchmark evidence, and G release hardening remain required. Protected `docs/benchmark-results.json` remains unchanged and unstaged; F1 harness changes are a separate candidate. No push or private-vault sync has occurred.
+
 Objective: complete genuinely required remaining P0 work, preserve local-first owner authority, and stop only with accurate evidence or a documented permitted stopping condition.
 
 Starting revision: c691cf724d6be6c24cb54347baa22d90613dcdfe; accepted A0 revision: 8568929; F0 fixture checkpoint c938a60; A1 accepted at 0be566d; B1 accepted at a5cb6d2; C0 accepted in this checkpoint; branch main.
@@ -16,7 +24,7 @@ Starting revision: c691cf724d6be6c24cb54347baa22d90613dcdfe; accepted A0 revisio
 | A0          | Context   | Full payload hash and selected-assistant exact owner preview contract | Terra           | Sol / Astra | context/schema/daemon/Node+browser clients; focused tests                      | initial assignments | PASS at 8568929                        |
 | A1          | Context   | Exact owner Context Passport UI                                       | Terra           | Sol / Luna  | apps/web, browser tests/gate                                                   | A0                  | PASS: root verify and Sol final review |
 | B           | Activity  | Receipts and activity owner UI                                        | Terra           | Sol         | apps/web + Activity browser evidence                                           | A                   | PASS: B1 accepted                      |
-| C           | Handoff   | Authoring, approval, history UI                                       | Terra / GLM 5.2 | Sol         | C0: existing loader/protocol/worker + independent test; later files per packet | B                   | PARTIAL: C0 PASS; next C1              |
+| C           | Handoff   | Authoring, approval, history UI                                       | Terra / GLM 5.2 | Sol         | C0: existing loader/protocol/worker + independent test; later files per packet | B                   | PARTIAL: C0 PASS; candidate C1 blocked |
 | D           | Recovery  | Portable, backup, restore, transaction UI                             | Terra           | Sol         | TBD                                                                            | initial audit       | pending                                |
 | E           | Review    | Implement evidence-backed missing review journeys                     | Terra           | Sol         | TBD                                                                            | initial audit       | pending                                |
 | F           | Benchmark | Intentional evidence update and deterministic fixture policy          | Terra           | Sol         | scripts/benchmark.ts, fixtures; Astra owns package.json                        | initial audit       | pending                                |
@@ -24,7 +32,7 @@ Starting revision: c691cf724d6be6c24cb54347baa22d90613dcdfe; accepted A0 revisio
 
 Acceptance: focused tests, actual diff inspection, independent review, regression verification, accurate durable docs, exact staged files and local checkpoint per accepted slice. No push.
 
-Current checkpoint accepts C0 strict owner Handoff storage reads on B1 source base a5cb6d295f6e481a91f625ce0e54bd26890806de. Root verify686/686, independent15/15, accessibility26/26, all browser/built gates and ten identical artifacts passed. Next executable task is C1 contract review and bounded owner lifecycle/API/client work, after the requested usage pause. Full C and P0/MVP remain incomplete. No push.
+Historical checkpoint accepts C0 strict owner Handoff storage reads on B1 source base a5cb6d295f6e481a91f625ce0e54bd26890806de. Root verify686/686, independent15/15, accessibility26/26, all browser/built gates and ten identical artifacts passed. Next executable task is C1 contract review and bounded owner lifecycle/API/client work, after the requested usage pause. Full C and P0/MVP remain incomplete. No push.
 
 ## Current B0e contract and writer task
 
@@ -157,3 +165,42 @@ History supports arbitrary retained baselines only with contiguous retained vers
 Exact C1 resume: review the Luna owner-Handoff map and its unapproved route/replay-DTO proposals first, then define a bounded owner writer plus Authority projections, followed by HTTP/schema/API-client/browser-client work and independent review. C1 lifecycle/API/client+UI is next; D recovery/backup, E review gaps, F benchmark policy, and G hardening remain required. P0/MVP are NOT COMPLETE.
 
 Final checkpoint usage reading: 86% of the weekly account window used, 14% remaining. No hard limit or reset redemption. The current bounded C0 slice is verified; preserve the exact next C1 packet and take the requested clean usage pause. Earlier83% readings above remain historical.
+
+## C1 candidate implementation and capacity blocker (2026-09-05)
+
+### Status and verified candidate boundary
+
+- Revision: Uncommitted candidates on accepted HEAD `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0 only). P0/MVP NOT COMPLETE.
+- Implementation scope:
+  - C1A: Legacy writer (Terra fallback after GLM 5.2 timeout, Luna writer faults 6 pass, root ancestor binding integration).
+  - C1B: Strict owner read API, schema, Node & browser clients (GLM 5.2 Authority edits corrected for 429 quota, GLM 5.3 client work, native Luna cursor compact encoding fix).
+  - C1C: Durable owner create, revise, approve, status mutations, and strict HTTP/clients (Gemini 3.8 Flash-high primary mutations, schema, clients, HTTP, security tests, backup compat).
+- Root full verification (`work/resume-c1-verify-frozen.log`):
+  - Exit 0: 848/848 unique tests, 26/26 a11y, typecheck, lint, format, production build, smoke (web/daemon/cli/api/mcp/backuprestore/worker).
+  - Browser gates: Review 5, Policy 5, Context 25, Activity 25 passed (axe 0, unknown routes 0). Context 8 expected assistant receipts; Activity zero owner read receipt/audit/activity deltas.
+  - No C2 Handoff UI gate exists yet.
+  - These PASSes represent a PRE-CAPACITY-FIX candidate, NOT final C1 acceptance.
+
+### BLOCKER: capacity review and remediation plan
+
+- An independent native GPT-5.6 Terra read-only capacity review confirmed:
+  - Writer at 1024 current files can publish a 1025th file.
+  - New, replacement, or history raw 8 MiB or worker 8 MiB + 64 KiB output growth can make previously readable owner storage unavailable.
+- Active capacity task: `resume-agy-handoff-capacity` assigned to Gemini 3.8 Flash-high.
+- Capacity requirement: The writer MUST reject BEFORE any filesystem change, preserving exact no-op, no autoprune, and no CAS claim.
+- Mandatory gate: Terra independent review/tests + root verification after freeze required before any checkpoint. No fake accepted hash or new commit.
+
+### Storage and backup compatibility
+
+- Current handoffs live at root `handoffs/*.json`; history at root `history/handoffs/*.vN.json` (do NOT use invented `handoffs/current` or `handoffs/history`).
+- Durable mutation outcome registry: `audit/handoff-mutations.jsonl`, bounded and inspected as excluded registry alongside memory/assistant outcomes; not included in backup 1.
+- Backup compatibility passed 27/27 including ownerCreateHandoff then createBackup. Full Handoff backup inclusion and restore remain Phase D.
+
+### Next execution sequence
+
+1. Complete capacity fix rejection logic before writer fs changes.
+2. Independent Terra capacity review and test verification.
+3. Root freeze verification (exit 0).
+4. C2 authoritative owner approval preview: read-only exact current version/hash + target policy/ref gates metadata (client estimate insufficient).
+5. C2 Handoff UI wizard, history, diff, and lifecycle gates (inheriting SignalPatchbay, 5 actual modes: light, dark, high contrast, reduced transparency, reduced motion; no `allowedMemoryTypes` requirement).
+6. Phase D (Recovery/backup), Phase E (Review history gaps), Phase F (benchmark canonical evidence), Phase G (full release hardening).

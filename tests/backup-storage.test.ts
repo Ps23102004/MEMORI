@@ -22,6 +22,7 @@ import {
   type AccessReceiptV1,
   type AssistantPolicyV1,
   type MemoryRecordV1,
+  type OwnerHandoffCreateRequest,
 } from "@memori/schema";
 import {
   MAX_AUDIT_LOG_FILE_BYTES,
@@ -590,7 +591,7 @@ describe(
       }
     });
 
-    it("backs up a vault with either or both runtime mutation registries", () => {
+    it("backs up a vault with any combination of excluded runtime mutation registries", () => {
       const registryRows = (): Record<string, unknown>[] => [
         {
           mutationId: "mut_registry_probe",
@@ -602,12 +603,19 @@ describe(
           appliedAt: isoNow(),
           tokenPath: "SECRET_BACKUP_REGISTRY_TOKENPATH",
           credentialRotated: true,
+          handoffId: "SECRET_HANDOFF_ID_PROBE",
         },
       ];
       for (const names of [
         ["mutations.jsonl"],
         ["assistant-mutations.jsonl"],
+        ["handoff-mutations.jsonl"],
         ["mutations.jsonl", "assistant-mutations.jsonl"],
+        [
+          "mutations.jsonl",
+          "assistant-mutations.jsonl",
+          "handoff-mutations.jsonl",
+        ],
       ] as const) {
         const f = fixture();
         try {
@@ -638,6 +646,7 @@ describe(
           assert.ok(!bytes.includes("SECRET_BACKUP_REGISTRY_TOKENPATH"));
           assert.ok(!bytes.includes("mut_registry_probe"));
           assert.ok(!bytes.includes("credentialRotated"));
+          assert.ok(!bytes.includes("SECRET_HANDOFF_ID_PROBE"));
           const publication = createLocalBackup(f.root, "registries.mbak");
           assert.eq(publication.vaultId, VAULT_ID);
         } finally {
@@ -694,6 +703,7 @@ describe(
         for (const name of [
           "mutations.jsonl",
           "assistant-mutations.jsonl",
+          "handoff-mutations.jsonl",
         ] as const) {
           const target = path.join(vaultPaths(f.root).audit, name);
           fs.writeFileSync(target, "", "utf8");
@@ -716,12 +726,32 @@ describe(
             path.join(vaultPaths(f.root).audit, "mutations.jsonl"),
           );
         },
+        (f) => {
+          const sentinel = path.join(f.base, "registry-sentinel");
+          fs.writeFileSync(sentinel, sentinelValue, "utf8");
+          fs.symlinkSync(
+            sentinel,
+            path.join(vaultPaths(f.root).audit, "handoff-mutations.jsonl"),
+          );
+        },
         (f) =>
           fs.mkdirSync(
             path.join(vaultPaths(f.root).audit, "assistant-mutations.jsonl"),
           ),
+        (f) =>
+          fs.mkdirSync(
+            path.join(vaultPaths(f.root).audit, "handoff-mutations.jsonl"),
+          ),
         (f) => {
           const target = path.join(vaultPaths(f.root).audit, "mutations.jsonl");
+          fs.writeFileSync(target, "{}\n", "utf8");
+          fs.truncateSync(target, MAX_AUDIT_LOG_FILE_BYTES + 1);
+        },
+        (f) => {
+          const target = path.join(
+            vaultPaths(f.root).audit,
+            "handoff-mutations.jsonl",
+          );
           fs.writeFileSync(target, "{}\n", "utf8");
           fs.truncateSync(target, MAX_AUDIT_LOG_FILE_BYTES + 1);
         },
@@ -733,9 +763,23 @@ describe(
           fs.writeFileSync(target, "{}\n", "utf8");
           fs.linkSync(target, path.join(f.base, "hardlink-partner"));
         },
+        (f) => {
+          const target = path.join(
+            vaultPaths(f.root).audit,
+            "handoff-mutations.jsonl",
+          );
+          fs.writeFileSync(target, "{}\n", "utf8");
+          fs.linkSync(target, path.join(f.base, "hardlink-partner-handoff"));
+        },
         (f) =>
           fs.writeFileSync(
             path.join(vaultPaths(f.root).audit, "mutations.jsonl.link"),
+            "{}\n",
+            "utf8",
+          ),
+        (f) =>
+          fs.writeFileSync(
+            path.join(vaultPaths(f.root).audit, "handoff-mutations.jsonl.link"),
             "{}\n",
             "utf8",
           ),
@@ -743,6 +787,7 @@ describe(
           for (const name of [
             "mutations.jsonl",
             "assistant-mutations.jsonl",
+            "handoff-mutations.jsonl",
           ] as const)
             fs.writeFileSync(
               path.join(vaultPaths(f.root).audit, name),
@@ -771,17 +816,17 @@ describe(
     });
 
     it("rejects a replaced registry or changed audit inventory at revalidation", () => {
-      const registryPath = (f: Fixture): string =>
-        path.join(vaultPaths(f.root).audit, "mutations.jsonl");
+      const registryPath = (f: Fixture, name = "mutations.jsonl"): string =>
+        path.join(vaultPaths(f.root).audit, name);
       const mutate = (
         f: Fixture,
         onSecondStat: (target: string) => void,
+        target = registryPath(f),
       ): void => {
         const mutableFs = createRequire(import.meta.url)("node:fs") as {
           lstatSync: typeof fs.lstatSync;
         };
         const originalLstat = mutableFs.lstatSync;
-        const target = registryPath(f);
         let stats = 0;
         mutableFs.lstatSync = ((
           candidate: fs.PathLike,
@@ -807,6 +852,22 @@ describe(
         mutate(replaced, (target) => fs.appendFileSync(target, " "));
       } finally {
         cleanup(replaced);
+      }
+
+      const replacedHandoff = fixture();
+      try {
+        const handoffTarget = registryPath(
+          replacedHandoff,
+          "handoff-mutations.jsonl",
+        );
+        fs.writeFileSync(handoffTarget, "{}\n", "utf8");
+        mutate(
+          replacedHandoff,
+          (target) => fs.appendFileSync(target, " "),
+          handoffTarget,
+        );
+      } finally {
+        cleanup(replacedHandoff);
       }
 
       const inventory = fixture();
@@ -1434,6 +1495,83 @@ describe(
           query: "reopened",
           purpose: "review",
         });
+      } finally {
+        fs.rmSync(base, { recursive: true, force: true });
+      }
+    });
+
+    it("backs up cleanly after ownerCreateHandoff writes handoff-mutations.jsonl without claiming full handoff backup", async () => {
+      const base = fs.mkdtempSync(
+        path.join(os.tmpdir(), "memori-authority-handoff-backup-"),
+      );
+      const root = path.join(base, "live vault handoff");
+      try {
+        const authority = new Authority({
+          root,
+          vaultId: VAULT_ID,
+          createIfMissing: true,
+          now: isoNow,
+        });
+        authority.open();
+        const value = record("mem_authority_handoff");
+        await authority.createDurableRecord(value);
+
+        const createReq: OwnerHandoffCreateRequest = {
+          mutationId: "mut_handoff_integration_1",
+          draft: {
+            projectId: "project_alpha",
+            title: "Handoff Integration Plan",
+            goal: "Verify backup storage compatibility after handoff mutation",
+            currentState: "Draft created",
+            completed: ["Draft created"],
+            decisions: [],
+            openTasks: [{ text: "Verify backup loading", status: "todo" }],
+            blockers: [],
+            constraints: ["Strict audit boundary"],
+            failedApproaches: [],
+            relevantFiles: [],
+            nextRecommendedAction: "Load vault backup",
+            memoryIds: [],
+            tokenBudget: 500,
+          },
+        };
+        const mutationResult = await authority.ownerCreateHandoff(
+          OWNER,
+          createReq,
+        );
+        assert.eq(mutationResult.status, "committed");
+
+        const handoffLog = path.join(
+          vaultPaths(root).audit,
+          "handoff-mutations.jsonl",
+        );
+        assert.ok(fs.existsSync(handoffLog));
+
+        // Prior to the fix, loadVaultBackup failed here with invalid_audit.
+        // With the fix, loadVaultBackup successfully loads the vault.
+        const loaded = loadVaultBackup(root);
+        assert.eq(loaded.manifest.vaultId, VAULT_ID);
+        assert.ok(loaded.records.some((r) => r.id === "mem_authority_handoff"));
+
+        // Truthful: the bundle preserves backup/1 format and excludes the handoff mutation registry
+        const serialized = Buffer.from(serializeBackupFile(loaded)).toString(
+          "utf8",
+        );
+        assert.ok(!serialized.includes("mut_handoff_integration_1"));
+        assert.ok(!serialized.includes("Handoff Integration Plan"));
+
+        // Authority-level backup publication also succeeds
+        const publication = await authority.createBackup(
+          OWNER,
+          "handoff-compatible.mbak",
+        );
+        assert.eq(publication.filename, "handoff-compatible.mbak");
+        assert.eq(publication.vaultId, VAULT_ID);
+
+        const inspected = inspectLocalBackup(root, "handoff-compatible.mbak");
+        if (inspected === undefined)
+          throw new Error("published backup inspection missing");
+        assert.eq(inspected.fileHash, publication.fileHash);
       } finally {
         fs.rmSync(base, { recursive: true, force: true });
       }

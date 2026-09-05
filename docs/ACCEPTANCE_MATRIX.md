@@ -1,6 +1,14 @@
 # MEMORI Acceptance Matrix
 
-## Active completion mission — accepted C0 owner Handoff storage reads
+## Active resumed status — 2026-09-05
+
+This checkpoint accepts C1 owner Handoff reads, durable create/revise/approve/status, atomic version history, and pre-publication capacity admission. Parent checkpoint is `873d5a6fac8ddd9cba3d5187f9aa0172fe451466` (C0); Context UI and Activity UI remain accepted. P0/MVP are not complete.
+
+Native GPT-5.6 Terra independently accepted the corrected capacity guard: primary capacity 9/9, independent padded-history 1/1, C0 security 15/15, writer/fault 10/10, and typecheck PASS. It now charges physical archive bytes and rejects before any publication changes. Root final verification after the correction passed 858/858 unique working-tree tests, 26/26 a11y, typecheck, lint, format, build, built smoke, and existing Review/Policy/Context/Activity browser gates. The total includes separate unstaged F1 harness tests; it is not a clean C1-only checkout count. See the latest entries in RELEASE_EVIDENCE.md and AGENT_LEDGER.md for attribution and limitations.
+
+Current routing is GPT-6 Astra orchestration, actual agy `gemini-3.8-flash-high` primary workers, and GPT-5.6 Terra independent review/backup. No local model or new Sol/Luna/GLM dispatches. The C2 approval-preview contract is now frozen after actual Gemini planning and Terra review; C2 UI, D Recovery, E remaining Review journeys, F final benchmark evidence, and G release hardening remain required. Protected `docs/benchmark-results.json` remains unchanged and unstaged; F1 harness changes are a separate candidate. No push or private-vault sync has occurred.
+
+## Historical completion mission — accepted C0 owner Handoff storage reads
 
 Mission baseline `c691cf724d6be6c24cb54347baa22d90613dcdfe`; source base `a5cb6d295f6e481a91f625ce0e54bd26890806de` on `main` already accepts B1 Activity UI. This checkpoint accepts C0 storage reads only. A/B and F0 remain accepted; full Handoff phase C and P0/MVP remain incomplete.
 
@@ -146,7 +154,7 @@ Recent invocation ledger is recorded in `AGENT_LEDGER.md`: Terra implementation 
 
 **B1 is ACCEPTED in this documentation checkpoint.** The source base is `867946487b176e6a5fc5c02aaab4921c62e8a3b8`; no accepted B1 commit hash exists yet. C0 storage/read is a prepared contract only, not implemented. C–G remain pending.
 
-## Active completion mission — C0 strict owner storage/read checkpoint (2026-09-05)
+## Historical completion mission — C0 strict owner storage/read checkpoint (2026-09-05)
 
 | Area                          | Status       | Evidence / boundary                                                                                                                                                            |
 | ----------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -159,3 +167,15 @@ Recent invocation ledger is recorded in `AGENT_LEDGER.md`: Terra implementation 
 | P0/MVP                        | NOT COMPLETE | D recovery/backup, E review gaps, F benchmark policy, and G hardening remain required.                                                                                         |
 
 Reads have no refresh, receipt/event writes, or mutation side effects. C0 makes no full-history, cross-process atomicity, or undetectable-ABA claim; large valid sources may be unavailable under the retained caps.
+
+## C1 candidate acceptance and capacity review status (2026-09-05)
+
+| Requirement / Surface                   | Candidate Status | Candidate Truth & Verification Evidence                                                                                                                                                                                                                    | Blocker / Evidence Still Required                                                                                                                              |
+| --------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1A Legacy Writer                       | CANDIDATE PASS   | Implemented with Terra fallback after GLM 5.2 timeout; Luna independent 6-fault suite PASS; root ancestor binding integration completed.                                                                                                                   | Terra capacity review blocker; must reject BEFORE filesystem mutations when capacity limits would be exceeded.                                                 |
+| C1B Strict Owner Read API & Clients     | CANDIDATE PASS   | Four owner GET routes, strict DTO schemas, and Node + browser client methods implemented and verified; native Luna compact encoding fix.                                                                                                                   | Integration with final capacity-safe writer and root freeze verification.                                                                                      |
+| C1C Durable Owner Mutations & Lifecycle | CANDIDATE PASS   | Owner create, revise, approve, and status mutations with durable outcome registry `audit/handoff-mutations.jsonl` (excluded from backup 1); implemented by Gemini 3.8 Flash-high via agy file tools; root full verify 848/848 exit 0.                      | Pre-capacity-fix candidate only. Native Terra independent capacity review confirms file/size growth hazard. Blocker remediation `resume-agy-handoff-capacity`. |
+| C2 Handoff UI Wizard & Gates            | PENDING          | Inherits SignalPatchbay, 5 actual modes (light, dark, high contrast, reduced transparency, reduced motion); canonical gate has no `allowedMemoryTypes` requirement.                                                                                        | Requires accepted capacity-fixed checkpoint first; authoritative owner approval preview (exact version/hash + target policy/ref metadata) needed before UI.    |
+| Backup Compatibility                    | PASS             | 27/27 suites pass including actual `ownerCreateHandoff` then `createBackup`; `audit/handoff-mutations.jsonl` inspected and excluded alongside memory/assistant outcome registries; handoffs at `handoffs/*.json`, history at `history/handoffs/*.vN.json`. | Full Handoff backup inclusion and restore remain Phase D.                                                                                                      |
+| F1 Retrieval Benchmark Harness          | SYNTHETIC PASS   | 247 pre-deletion candidates, 244 live records, 61 queries, digest `ee31cc5fe6fa0c76a4594f2b0ee0dce4eed897831c41b2c5f2aeb768c040eaa8`, 9 floors zero, probes true; dirty docs hash preserved.                                                               | Real vault E2E tombstone verification; transport, auth, and audit floors unmeasured; whole Phase F/G pending.                                                  |
+| Full P0 / MVP                           | NOT COMPLETE     | A, B, and C0 previously accepted at HEAD `873d5a6fac8ddd9cba3d5187f9aa0172fe451466`. 848/848 verify exit 0 is candidate pre-capacity-fix evidence.                                                                                                         | Capacity blocker fix, Terra independent review, freeze verification, C2 UI, Phase D recovery, Phase E review gaps, Phase F evidence, Phase G release.          |

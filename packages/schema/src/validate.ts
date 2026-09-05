@@ -1,9 +1,11 @@
 import { contentHashOf } from "./hashing.ts";
+import { validateHandoffCapsule } from "./handoff.ts";
 import {
   SENSITIVITY_RANK,
   type AccessReceiptV1,
   type AssistPolicyScope,
   type AssistantPolicyV1,
+  type HandoffCapsuleV1,
   type MemoryRecordV1,
   type MemoryProposalV1,
   type MemoryType,
@@ -32,6 +34,12 @@ import type {
   OwnerMemoryMutationResult,
   OwnerMemoryMutationStatusResult,
   OwnerMemoryMutationStatusValue,
+  OwnerHandoffDetailResult,
+  OwnerHandoffHistoryRequest,
+  OwnerHandoffHistoryResult,
+  OwnerHandoffListRequest,
+  OwnerHandoffListResult,
+  OwnerHandoffVersionResult,
   OwnerActivityFilters,
   OwnerActivityListResult,
   OwnerActivityDetailResult,
@@ -2954,6 +2962,506 @@ export function validateOwnerMemoryHistoryResult(
   }
   if (Buffer.byteLength(serialized, "utf8") > 256 * 1024)
     throw new SchemaError("historyResult", "exceeds maximum byte length");
+}
+
+// ---- Owner handoff read validators (C1B-OWNER-HANDOFF-READ-SCHEMA) -------
+
+export const MAX_OWNER_HANDOFF_LIST_BYTES = 512 * 1024;
+export const MAX_OWNER_HANDOFF_DETAIL_BYTES = 512 * 1024;
+export const MAX_OWNER_HANDOFF_HISTORY_BYTES = 512 * 1024;
+export const MAX_OWNER_HANDOFF_VERSION_BYTES = 512 * 1024;
+export const MAX_OWNER_HANDOFF_REQUEST_BYTES = 4 * 1024;
+
+const OWNER_HANDOFF_STATUSES = [
+  "draft",
+  "approved",
+  "consumed",
+  "superseded",
+  "expired",
+] as const;
+const HANDOFF_LIST_REQUEST_OPTIONAL = [
+  "query",
+  "status",
+  "projectId",
+  "limit",
+  "cursor",
+] as const;
+const OPAQUE_ASCII_CURSOR = /^[\x21-\x7e]{1,512}$/;
+
+// Handoff capsule titles are bounded by UTF-16 code units in the owning
+// capsule validator. Keep summary/history projections semantically identical;
+// their enclosing response validators still enforce UTF-8 byte caps.
+function ownerHandoffTitle(value: unknown, field: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 512 ||
+    value.includes("\0")
+  )
+    throw new SchemaError(field, "must be a bounded string");
+  return value;
+}
+
+/** Server-issued pagination token; opaque, bounded, printable ASCII only. */
+function opaqueCursor(value: unknown, field: string): string {
+  const cursor = boundedText(value, field, 512, false);
+  if (!OPAQUE_ASCII_CURSOR.test(cursor))
+    throw new SchemaError(field, "must be bounded printable ASCII");
+  return cursor;
+}
+
+function nextCursorIffTruncated(
+  root: JsonObject,
+  field: string,
+  truncated: boolean,
+): void {
+  if (truncated && !Object.hasOwn(root, "nextCursor"))
+    throw new SchemaError(
+      `${field}.nextCursor`,
+      "must be present when truncated",
+    );
+  if (!truncated && Object.hasOwn(root, "nextCursor"))
+    throw new SchemaError(
+      `${field}.nextCursor`,
+      "must be absent when not truncated",
+    );
+}
+
+export function validateOwnerHandoffListRequest(
+  value: unknown,
+): asserts value is OwnerHandoffListRequest {
+  const root = objectAt(value, "handoffListRequest");
+  exactKeys(root, [], HANDOFF_LIST_REQUEST_OPTIONAL, "handoffListRequest");
+  rejectPresentUndefined(
+    root,
+    HANDOFF_LIST_REQUEST_OPTIONAL,
+    "handoffListRequest",
+  );
+  if (Object.hasOwn(root, "query"))
+    boundedText(root.query, "handoffListRequest.query", 256, false);
+  if (Object.hasOwn(root, "status"))
+    member(root.status, OWNER_HANDOFF_STATUSES, "handoffListRequest.status");
+  if (Object.hasOwn(root, "projectId"))
+    safeResourceId(root.projectId, "handoffListRequest.projectId", 128);
+  if (Object.hasOwn(root, "limit"))
+    positiveInteger(root.limit, "handoffListRequest.limit", 100);
+  if (Object.hasOwn(root, "cursor"))
+    opaqueCursor(root.cursor, "handoffListRequest.cursor");
+  serializedBytes(root, "handoffListRequest", MAX_OWNER_HANDOFF_REQUEST_BYTES);
+}
+
+/** Validate one list summary row and return its ordering identity. */
+function ownerHandoffSummary(
+  value: unknown,
+  field: string,
+): { id: string; version: number } {
+  const summary = objectAt(value, field);
+  exactKeys(
+    summary,
+    [
+      "id",
+      "version",
+      "projectId",
+      "title",
+      "status",
+      "tokenBudget",
+      "createdAt",
+      "updatedAt",
+      "contentHash",
+    ],
+    ["targetAssistantId", "expiresAt"],
+    field,
+  );
+  rejectPresentUndefined(summary, ["targetAssistantId", "expiresAt"], field);
+  const id = safeResourceId(summary.id, `${field}.id`);
+  positiveInteger(summary.version, `${field}.version`, Number.MAX_SAFE_INTEGER);
+  safeResourceId(summary.projectId, `${field}.projectId`, 128);
+  ownerHandoffTitle(summary.title, `${field}.title`);
+  member(summary.status, OWNER_HANDOFF_STATUSES, `${field}.status`);
+  positiveInteger(summary.tokenBudget, `${field}.tokenBudget`, 20_000);
+  canonicalIso(summary.createdAt, `${field}.createdAt`);
+  canonicalIso(summary.updatedAt, `${field}.updatedAt`);
+  if (
+    typeof summary.contentHash !== "string" ||
+    !LOWER_HEX_64.test(summary.contentHash)
+  )
+    throw new SchemaError(
+      `${field}.contentHash`,
+      "must be lowercase hex sha256",
+    );
+  if (Object.hasOwn(summary, "targetAssistantId"))
+    safeResourceId(summary.targetAssistantId, `${field}.targetAssistantId`, 64);
+  if (Object.hasOwn(summary, "expiresAt"))
+    canonicalIso(summary.expiresAt, `${field}.expiresAt`);
+  return { id, version: summary.version as number };
+}
+
+export function validateOwnerHandoffListResult(
+  value: unknown,
+): asserts value is OwnerHandoffListResult {
+  const root = objectAt(value, "handoffListResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "total",
+      "truncated",
+      "contentIncluded",
+      "handoffs",
+    ],
+    ["nextCursor"],
+    "handoffListResult",
+  );
+  rejectPresentUndefined(root, ["nextCursor"], "handoffListResult");
+  if (root.kind !== "owner_handoff_list")
+    throw new SchemaError(
+      "handoffListResult.kind",
+      "must be owner_handoff_list",
+    );
+  if (root.schema !== "memori-owner-handoffs/1")
+    throw new SchemaError(
+      "handoffListResult.schema",
+      "must be memori-owner-handoffs/1",
+    );
+  safeResourceId(root.vaultId, "handoffListResult.vaultId", 128);
+  boundedText(
+    root.vaultRevision,
+    "handoffListResult.vaultRevision",
+    128,
+    false,
+  );
+  nonNegativeInteger(root.total, "handoffListResult.total", 2_147_483_647);
+  if (typeof root.truncated !== "boolean")
+    throw new SchemaError("handoffListResult.truncated", "must be a boolean");
+  if (root.contentIncluded !== false)
+    throw new SchemaError("handoffListResult.contentIncluded", "must be false");
+  const rows = arrayAt(root.handoffs, "handoffListResult.handoffs", 100);
+  let previousId = "";
+  for (const [index, entry] of rows.entries()) {
+    const summary = ownerHandoffSummary(
+      entry,
+      `handoffListResult.handoffs[${index}]`,
+    );
+    if (index > 0 && !(previousId < summary.id))
+      throw new SchemaError(
+        `handoffListResult.handoffs[${index}]`,
+        "must be ordered by ascending handoff id",
+      );
+    previousId = summary.id;
+  }
+  if (
+    rows.length > (root.total as number) ||
+    (root.truncated &&
+      (rows.length === 0 || rows.length >= (root.total as number)))
+  )
+    throw new SchemaError(
+      "handoffListResult.truncated",
+      "must reflect unshown handoffs",
+    );
+  nextCursorIffTruncated(root, "handoffListResult", root.truncated === true);
+  if (Object.hasOwn(root, "nextCursor"))
+    opaqueCursor(root.nextCursor, "handoffListResult.nextCursor");
+  serializedBytes(root, "handoffListResult", MAX_OWNER_HANDOFF_LIST_BYTES);
+}
+
+export function validateOwnerHandoffDetailResult(
+  value: unknown,
+): asserts value is OwnerHandoffDetailResult {
+  const root = objectAt(value, "handoffDetailResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "handoff",
+      "contentIncluded",
+    ],
+    [],
+    "handoffDetailResult",
+  );
+  if (root.kind !== "owner_handoff_detail")
+    throw new SchemaError(
+      "handoffDetailResult.kind",
+      "must be owner_handoff_detail",
+    );
+  if (root.schema !== "memori-owner-handoff-detail/1")
+    throw new SchemaError(
+      "handoffDetailResult.schema",
+      "must be memori-owner-handoff-detail/1",
+    );
+  safeResourceId(root.vaultId, "handoffDetailResult.vaultId", 128);
+  boundedText(
+    root.vaultRevision,
+    "handoffDetailResult.vaultRevision",
+    128,
+    false,
+  );
+  try {
+    validateHandoffCapsule(root.handoff);
+  } catch {
+    throw new SchemaError(
+      "handoffDetailResult.handoff",
+      "must be a valid handoff capsule",
+    );
+  }
+  if (root.contentIncluded !== true)
+    throw new SchemaError(
+      "handoffDetailResult.contentIncluded",
+      "must be true",
+    );
+  serializedBytes(root, "handoffDetailResult", MAX_OWNER_HANDOFF_DETAIL_BYTES);
+}
+
+export function validateOwnerHandoffHistoryRequest(
+  value: unknown,
+): asserts value is OwnerHandoffHistoryRequest {
+  const root = objectAt(value, "handoffHistoryRequest");
+  exactKeys(root, [], ["limit", "cursor"], "handoffHistoryRequest");
+  rejectPresentUndefined(root, ["limit", "cursor"], "handoffHistoryRequest");
+  if (Object.hasOwn(root, "limit"))
+    positiveInteger(root.limit, "handoffHistoryRequest.limit", 100);
+  if (Object.hasOwn(root, "cursor"))
+    opaqueCursor(root.cursor, "handoffHistoryRequest.cursor");
+  serializedBytes(
+    root,
+    "handoffHistoryRequest",
+    MAX_OWNER_HANDOFF_REQUEST_BYTES,
+  );
+}
+
+export function validateOwnerHandoffHistoryResult(
+  value: unknown,
+): asserts value is OwnerHandoffHistoryResult {
+  const root = objectAt(value, "handoffHistoryResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "handoffId",
+      "currentVersion",
+      "earliestRetainedVersion",
+      "continuity",
+      "total",
+      "truncated",
+      "versions",
+      "contentIncluded",
+    ],
+    ["nextCursor"],
+    "handoffHistoryResult",
+  );
+  rejectPresentUndefined(root, ["nextCursor"], "handoffHistoryResult");
+  if (root.kind !== "owner_handoff_history")
+    throw new SchemaError(
+      "handoffHistoryResult.kind",
+      "must be owner_handoff_history",
+    );
+  if (root.schema !== "memori-owner-handoff-history/1")
+    throw new SchemaError(
+      "handoffHistoryResult.schema",
+      "must be memori-owner-handoff-history/1",
+    );
+  safeResourceId(root.vaultId, "handoffHistoryResult.vaultId", 128);
+  boundedText(
+    root.vaultRevision,
+    "handoffHistoryResult.vaultRevision",
+    128,
+    false,
+  );
+  safeResourceId(root.handoffId, "handoffHistoryResult.handoffId", 128);
+  positiveInteger(
+    root.currentVersion,
+    "handoffHistoryResult.currentVersion",
+    Number.MAX_SAFE_INTEGER,
+  );
+  positiveInteger(
+    root.earliestRetainedVersion,
+    "handoffHistoryResult.earliestRetainedVersion",
+    Number.MAX_SAFE_INTEGER,
+  );
+  const currentVersion = root.currentVersion as number;
+  const earliestRetained = root.earliestRetainedVersion as number;
+  if (earliestRetained > currentVersion)
+    throw new SchemaError(
+      "handoffHistoryResult.earliestRetainedVersion",
+      "must not exceed currentVersion",
+    );
+  if (root.continuity !== "contiguous_from_earliest_retained")
+    throw new SchemaError(
+      "handoffHistoryResult.continuity",
+      "must be contiguous_from_earliest_retained",
+    );
+  nonNegativeInteger(root.total, "handoffHistoryResult.total", 2_147_483_647);
+  if (typeof root.truncated !== "boolean")
+    throw new SchemaError(
+      "handoffHistoryResult.truncated",
+      "must be a boolean",
+    );
+  if (root.contentIncluded !== false)
+    throw new SchemaError(
+      "handoffHistoryResult.contentIncluded",
+      "must be false",
+    );
+  const retainedSpan = currentVersion - earliestRetained + 1;
+  if ((root.total as number) !== retainedSpan)
+    throw new SchemaError(
+      "handoffHistoryResult.total",
+      "must match the contiguous retained span including current",
+    );
+
+  const versions = arrayAt(root.versions, "handoffHistoryResult.versions", 100);
+  if (versions.length === 0)
+    throw new SchemaError(
+      "handoffHistoryResult.versions",
+      "must include the current version",
+    );
+  const seen = new Set<number>();
+  let previousVersion: number | undefined;
+  let firstVersion = 0;
+  let currentMarked = false;
+  for (const [index, item] of versions.entries()) {
+    const field = `handoffHistoryResult.versions[${index}]`;
+    const v = objectAt(item, field);
+    exactKeys(
+      v,
+      ["version", "status", "title", "updatedAt", "contentHash", "isCurrent"],
+      [],
+      field,
+    );
+    positiveInteger(v.version, `${field}.version`, Number.MAX_SAFE_INTEGER);
+    const version = v.version as number;
+    if (seen.has(version))
+      throw new SchemaError(`${field}.version`, "must be unique");
+    seen.add(version);
+    if (previousVersion !== undefined && version !== previousVersion - 1)
+      throw new SchemaError(
+        `${field}.version`,
+        "must be contiguous descending versions",
+      );
+    previousVersion = version;
+    if (index === 0) firstVersion = version;
+    if (version < earliestRetained || version > currentVersion)
+      throw new SchemaError(
+        `${field}.version`,
+        "must lie within the retained span",
+      );
+    member(v.status, OWNER_HANDOFF_STATUSES, `${field}.status`);
+    ownerHandoffTitle(v.title, `${field}.title`);
+    canonicalIso(v.updatedAt, `${field}.updatedAt`);
+    if (typeof v.contentHash !== "string" || !LOWER_HEX_64.test(v.contentHash))
+      throw new SchemaError(
+        `${field}.contentHash`,
+        "must be lowercase hex sha256",
+      );
+    if (typeof v.isCurrent !== "boolean")
+      throw new SchemaError(`${field}.isCurrent`, "must be a boolean");
+    if (v.isCurrent) {
+      if (index !== 0)
+        throw new SchemaError(
+          `${field}.isCurrent`,
+          "must only mark the first row",
+        );
+      if (version !== currentVersion)
+        throw new SchemaError(
+          `${field}.isCurrent`,
+          "must mark the current version",
+        );
+      currentMarked = true;
+    }
+  }
+  if (firstVersion === currentVersion && !currentMarked)
+    throw new SchemaError(
+      "handoffHistoryResult.versions[0].isCurrent",
+      "must mark the current version when included",
+    );
+  if (root.truncated !== (previousVersion as number) > earliestRetained)
+    throw new SchemaError(
+      "handoffHistoryResult.truncated",
+      "must reflect unshown versions",
+    );
+  nextCursorIffTruncated(root, "handoffHistoryResult", root.truncated === true);
+  if (Object.hasOwn(root, "nextCursor"))
+    opaqueCursor(root.nextCursor, "handoffHistoryResult.nextCursor");
+  serializedBytes(
+    root,
+    "handoffHistoryResult",
+    MAX_OWNER_HANDOFF_HISTORY_BYTES,
+  );
+}
+
+export function validateOwnerHandoffVersionResult(
+  value: unknown,
+): asserts value is OwnerHandoffVersionResult {
+  const root = objectAt(value, "handoffVersionResult");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "handoffId",
+      "version",
+      "handoff",
+      "contentIncluded",
+    ],
+    [],
+    "handoffVersionResult",
+  );
+  if (root.kind !== "owner_handoff_version")
+    throw new SchemaError(
+      "handoffVersionResult.kind",
+      "must be owner_handoff_version",
+    );
+  if (root.schema !== "memori-owner-handoff-version/1")
+    throw new SchemaError(
+      "handoffVersionResult.schema",
+      "must be memori-owner-handoff-version/1",
+    );
+  safeResourceId(root.vaultId, "handoffVersionResult.vaultId", 128);
+  boundedText(
+    root.vaultRevision,
+    "handoffVersionResult.vaultRevision",
+    128,
+    false,
+  );
+  safeResourceId(root.handoffId, "handoffVersionResult.handoffId", 128);
+  positiveInteger(
+    root.version,
+    "handoffVersionResult.version",
+    Number.MAX_SAFE_INTEGER,
+  );
+  let capsule: HandoffCapsuleV1;
+  try {
+    capsule = validateHandoffCapsule(root.handoff);
+  } catch {
+    throw new SchemaError(
+      "handoffVersionResult.handoff",
+      "must be a valid handoff capsule",
+    );
+  }
+  if (capsule.id !== root.handoffId || capsule.version !== root.version)
+    throw new SchemaError(
+      "handoffVersionResult.handoff",
+      "must match the requested handoff identity and version",
+    );
+  if (root.contentIncluded !== true)
+    throw new SchemaError(
+      "handoffVersionResult.contentIncluded",
+      "must be true",
+    );
+  serializedBytes(
+    root,
+    "handoffVersionResult",
+    MAX_OWNER_HANDOFF_VERSION_BYTES,
+  );
 }
 
 // ---- Owner assistant profile validators (P0-POLICY-UI-A) -----------------

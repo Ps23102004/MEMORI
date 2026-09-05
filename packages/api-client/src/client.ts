@@ -26,6 +26,16 @@ import {
   validateOwnerOperationalActivityListResult,
   validateOwnerOperationalActivityDetailResult,
   validateOwnerActivityFilters,
+  validateOwnerHandoffListRequest,
+  validateOwnerHandoffListResult,
+  validateOwnerHandoffDetailResult,
+  validateOwnerHandoffHistoryRequest,
+  validateOwnerHandoffHistoryResult,
+  validateOwnerHandoffVersionResult,
+  validateOwnerHandoffCreateRequest,
+  validateOwnerHandoffMutateRequest,
+  validateOwnerHandoffMutationResult,
+  validateOwnerHandoffMutationStatusResult,
   verifyMemoryRecordHash,
   MAX_MEMORY_RECORD_BYTES,
   type AccessReceiptV1,
@@ -62,6 +72,18 @@ import {
   type OwnerActivityDetailResult,
   type OwnerOperationalActivityListResult,
   type OwnerOperationalActivityDetailResult,
+  type OwnerHandoffListRequest,
+  type OwnerHandoffListResult,
+  type OwnerHandoffDetailResult,
+  type OwnerHandoffHistoryRequest,
+  type OwnerHandoffHistoryResult,
+  type OwnerHandoffVersionResult,
+  type OwnerHandoffCreateRequest,
+  type OwnerHandoffMutateRequest,
+  type OwnerHandoffMutationResult,
+  type OwnerHandoffMutationStatusResult,
+  type OwnerHandoffOperation,
+  type OwnerHandoffDraft,
 } from "@memori/schema";
 import {
   type BackupFileRequest,
@@ -129,6 +151,21 @@ export const OWNER_ASSISTANT_STATUS_RESPONSE_BYTES = 64 * 1024;
 export const OWNER_ASSISTANT_CONFIG_RESPONSE_BYTES = 64 * 1024;
 export const OWNER_ASSISTANT_CONNECTION_RESPONSE_BYTES = 64 * 1024;
 export const OWNER_ASSISTANT_SIMULATION_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_HANDOFF_LIST_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_HANDOFF_DETAIL_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_HANDOFF_HISTORY_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_HANDOFF_VERSION_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_HANDOFF_MUTATION_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_HANDOFF_MUTATION_STATUS_RESPONSE_BYTES = 512 * 1024;
+
+export type {
+  OwnerHandoffCreateRequest,
+  OwnerHandoffMutateRequest,
+  OwnerHandoffMutationResult,
+  OwnerHandoffMutationStatusResult,
+  OwnerHandoffOperation,
+  OwnerHandoffDraft,
+};
 
 /** Credential files are deliberately tiny; this bounds reads during races. */
 export const MAX_TOKEN_FILE_BYTES = 8 * 1024;
@@ -1388,6 +1425,228 @@ function ownerMemoryHistoryResult(
     return fail("invalid_response", "memory identifier mismatch");
   }
   return payload;
+}
+
+// ---- Owner handoff reads (C1B) ---------------------------------------------
+// GET-only projections over the frozen OwnerHandoff wire contract. Requests
+// are normalized and validated locally before any fetch; responses are
+// re-validated by the schema validators plus request-identity and page
+// boundary checks the wire cannot express on its own.
+
+function ownerHandoffIdForRequest(value: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 128 ||
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(value)
+  )
+    return fail("invalid_client_options", "handoff identifier is invalid");
+  const lower = value.toLowerCase();
+  if (
+    PORTABLE_RESERVED_IDS.has(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower) ||
+    lower.startsWith("tmp") ||
+    lower.startsWith("temp") ||
+    lower.endsWith("tmp") ||
+    lower.endsWith("temp")
+  )
+    return fail("invalid_client_options", "handoff identifier is invalid");
+  return value;
+}
+
+/**
+ * Validates the bounded list request locally and pins one explicit page size,
+ * mirroring the memory search wire request. Returns the serialized query.
+ */
+function ownerHandoffListWireRequest(
+  request: OwnerHandoffListRequest | undefined,
+): { limit: number; cursor?: string; query: string } {
+  const normalized = request === undefined ? {} : request;
+  try {
+    validateOwnerHandoffListRequest(normalized);
+  } catch {
+    return fail("invalid_client_options", "handoff list request is invalid");
+  }
+  const params = new URLSearchParams();
+  if (normalized.query !== undefined) params.set("query", normalized.query);
+  if (normalized.status !== undefined) params.set("status", normalized.status);
+  if (normalized.projectId !== undefined)
+    params.set("projectId", normalized.projectId);
+  const limit = normalized.limit ?? 50;
+  params.set("limit", String(limit));
+  if (normalized.cursor !== undefined) params.set("cursor", normalized.cursor);
+  return {
+    limit,
+    ...(normalized.cursor === undefined ? {} : { cursor: normalized.cursor }),
+    query: params.toString(),
+  };
+}
+
+function ownerHandoffHistoryWireRequest(
+  request: OwnerHandoffHistoryRequest | undefined,
+): { limit: number; cursor?: string; query: string } {
+  const normalized = request === undefined ? {} : request;
+  try {
+    validateOwnerHandoffHistoryRequest(normalized);
+  } catch {
+    return fail("invalid_client_options", "handoff history request is invalid");
+  }
+  const params = new URLSearchParams();
+  const limit = normalized.limit ?? 50;
+  params.set("limit", String(limit));
+  if (normalized.cursor !== undefined) params.set("cursor", normalized.cursor);
+  return {
+    limit,
+    ...(normalized.cursor === undefined ? {} : { cursor: normalized.cursor }),
+    query: params.toString(),
+  };
+}
+
+function ownerHandoffListResult(
+  requested: { limit: number },
+  payload: unknown,
+): OwnerHandoffListResult {
+  try {
+    validateOwnerHandoffListResult(payload);
+  } catch {
+    return fail("invalid_response", "handoff list response is invalid");
+  }
+  if (payload.handoffs.length > requested.limit)
+    return fail("invalid_response", "handoff list response is invalid");
+  return payload;
+}
+
+function ownerHandoffDetailResult(
+  expectedHandoffId: string,
+  payload: unknown,
+): OwnerHandoffDetailResult {
+  try {
+    validateOwnerHandoffDetailResult(payload);
+  } catch {
+    return fail("invalid_response", "handoff detail response is invalid");
+  }
+  if (payload.handoff.id !== expectedHandoffId)
+    return fail("invalid_response", "handoff detail response is invalid");
+  return payload;
+}
+
+function ownerHandoffHistoryResult(
+  expectedHandoffId: string,
+  requested: { limit: number; cursor?: string },
+  payload: unknown,
+): OwnerHandoffHistoryResult {
+  try {
+    validateOwnerHandoffHistoryResult(payload);
+  } catch {
+    return fail("invalid_response", "handoff history response is invalid");
+  }
+  if (
+    payload.handoffId !== expectedHandoffId ||
+    payload.versions.length > requested.limit ||
+    // The initial (cursor-free) page must start at the current version.
+    (requested.cursor === undefined &&
+      payload.versions[0]?.version !== payload.currentVersion)
+  )
+    return fail("invalid_response", "handoff history response is invalid");
+  return payload;
+}
+
+function ownerHandoffVersionResult(
+  expectedHandoffId: string,
+  expectedVersion: number,
+  payload: unknown,
+): OwnerHandoffVersionResult {
+  try {
+    validateOwnerHandoffVersionResult(payload);
+  } catch {
+    return fail("invalid_response", "handoff version response is invalid");
+  }
+  if (
+    payload.handoffId !== expectedHandoffId ||
+    payload.version !== expectedVersion
+  )
+    return fail("invalid_response", "handoff version response is invalid");
+  return payload;
+}
+
+function ownerHandoffMutationIdForRequest(value: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 128 ||
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$/.test(value)
+  )
+    return fail("invalid_client_options", "mutation identifier is invalid");
+  const lower = value.toLowerCase();
+  if (
+    PORTABLE_RESERVED_IDS.has(lower) ||
+    /^(?:com|lpt)[1-9]$/.test(lower) ||
+    lower.startsWith("tmp") ||
+    lower.startsWith("temp") ||
+    lower.endsWith("tmp") ||
+    lower.endsWith("temp")
+  )
+    return fail("invalid_client_options", "mutation identifier is invalid");
+  return value;
+}
+
+function ownerHandoffMutationPayload(
+  expectedMutationId: string,
+  expectedOperation: OwnerHandoffOperation,
+  expectedHandoffId: string | undefined,
+  expectedNextVersion: number | undefined,
+  payload: unknown,
+): OwnerHandoffMutationResult {
+  try {
+    validateOwnerHandoffMutationResult(payload);
+  } catch {
+    return fail("invalid_response", "handoff mutation response is invalid");
+  }
+  const result = payload as OwnerHandoffMutationResult;
+  if (result.mutationId !== expectedMutationId) {
+    return fail("invalid_response", "mutation identifier mismatch");
+  }
+  if (result.operation !== expectedOperation) {
+    return fail("invalid_response", "mutation operation mismatch");
+  }
+  if (
+    expectedHandoffId !== undefined &&
+    result.handoffId !== expectedHandoffId
+  ) {
+    return fail("invalid_response", "handoff identifier mismatch");
+  }
+  if (
+    expectedOperation === "create" &&
+    !result.replay &&
+    result.version !== 1
+  ) {
+    return fail("invalid_response", "handoff initial version mismatch");
+  }
+  if (
+    expectedOperation !== "create" &&
+    !result.replay &&
+    expectedNextVersion !== undefined &&
+    result.version !== expectedNextVersion
+  ) {
+    return fail("invalid_response", "handoff expected next version mismatch");
+  }
+  return result;
+}
+
+function ownerHandoffMutationStatusResult(
+  expectedMutationId: string,
+  payload: unknown,
+): OwnerHandoffMutationStatusResult {
+  try {
+    validateOwnerHandoffMutationStatusResult(payload);
+  } catch {
+    return fail("invalid_response", "handoff mutation status is invalid");
+  }
+  const result = payload as OwnerHandoffMutationStatusResult;
+  if (result.mutationId !== expectedMutationId) {
+    return fail("invalid_response", "mutation identifier mismatch");
+  }
+  return result;
 }
 
 function ownerProposalIdForRequest(value: string): string {
@@ -2955,5 +3214,220 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
       options,
     );
     return portableOutcomeStatus(payload);
+  }
+
+  /** Owner-only bounded handoff list; summaries never carry capsule content. */
+  async listHandoffs(
+    input: OwnerHandoffListRequest = {},
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffListResult> {
+    const wire = ownerHandoffListWireRequest(input);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/handoffs${wire.query ? `?${wire.query}` : ""}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_HANDOFF_LIST_RESPONSE_BYTES),
+    );
+    return ownerHandoffListResult(wire, payload);
+  }
+
+  /** Owner-only disclosure of the current validated handoff capsule. */
+  async handoffDetail(
+    handoffId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffDetailResult> {
+    const id = ownerHandoffIdForRequest(handoffId);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/handoffs/${encodeURIComponent(id)}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_HANDOFF_DETAIL_RESPONSE_BYTES),
+    );
+    return ownerHandoffDetailResult(id, payload);
+  }
+
+  /** Owner-only content-free handoff version history, newest first. */
+  async handoffHistory(
+    handoffId: string,
+    input: OwnerHandoffHistoryRequest = {},
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffHistoryResult> {
+    const id = ownerHandoffIdForRequest(handoffId);
+    const wire = ownerHandoffHistoryWireRequest(input);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/handoffs/${encodeURIComponent(id)}/history?${wire.query}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_HANDOFF_HISTORY_RESPONSE_BYTES),
+    );
+    return ownerHandoffHistoryResult(id, wire, payload);
+  }
+
+  /** Owner-only disclosure of one retained handoff version capsule. */
+  async handoffVersion(
+    handoffId: string,
+    version: number,
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffVersionResult> {
+    const id = ownerHandoffIdForRequest(handoffId);
+    if (
+      typeof version !== "number" ||
+      !Number.isSafeInteger(version) ||
+      version < 1
+    )
+      return fail("invalid_client_options", "handoff version is invalid");
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/handoffs/${encodeURIComponent(id)}/versions/${version}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_HANDOFF_VERSION_RESPONSE_BYTES),
+    );
+    return ownerHandoffVersionResult(id, version, payload);
+  }
+
+  /** Owner-only creation of a new draft handoff capsule under deterministic identity. */
+  async createHandoff(
+    request: OwnerHandoffCreateRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffMutationResult> {
+    try {
+      validateOwnerHandoffCreateRequest(request);
+    } catch {
+      return fail(
+        "invalid_client_options",
+        "handoff create request is invalid",
+      );
+    }
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/owner/handoffs",
+      request,
+      options,
+      "record",
+      true,
+      Math.min(this.maxResponseBytes, OWNER_HANDOFF_MUTATION_RESPONSE_BYTES),
+    );
+    try {
+      return ownerHandoffMutationPayload(
+        request.mutationId,
+        "create",
+        undefined,
+        undefined,
+        payload,
+      );
+    } catch (error) {
+      if (
+        error instanceof MemoriClientError &&
+        error.code === "invalid_response"
+      ) {
+        return fail("outcome_unknown", "daemon mutation outcome is unknown");
+      }
+      throw error;
+    }
+  }
+
+  ownerCreateHandoff(
+    request: OwnerHandoffCreateRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffMutationResult> {
+    return this.createHandoff(request, options);
+  }
+
+  /** Owner-only revision or approval of an existing handoff capsule with dual version/hash guards. */
+  async mutateHandoff(
+    handoffId: string,
+    request: OwnerHandoffMutateRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffMutationResult> {
+    const id = ownerHandoffIdForRequest(handoffId);
+    try {
+      validateOwnerHandoffMutateRequest(request);
+    } catch {
+      return fail(
+        "invalid_client_options",
+        "handoff mutation request is invalid",
+      );
+    }
+    if (request.expectedVersion >= Number.MAX_SAFE_INTEGER) {
+      return fail(
+        "invalid_client_options",
+        "handoff mutation request is invalid",
+      );
+    }
+    const expectedNextVersion = request.expectedVersion + 1;
+    const payload = await this.request<unknown>(
+      "POST",
+      `/v1/owner/handoffs/${encodeURIComponent(id)}/mutations`,
+      request,
+      options,
+      "record",
+      true,
+      Math.min(this.maxResponseBytes, OWNER_HANDOFF_MUTATION_RESPONSE_BYTES),
+    );
+    try {
+      return ownerHandoffMutationPayload(
+        request.mutationId,
+        request.operation,
+        id,
+        expectedNextVersion,
+        payload,
+      );
+    } catch (error) {
+      if (
+        error instanceof MemoriClientError &&
+        error.code === "invalid_response"
+      ) {
+        return fail("outcome_unknown", "daemon mutation outcome is unknown");
+      }
+      throw error;
+    }
+  }
+
+  ownerMutateHandoff(
+    handoffId: string,
+    request: OwnerHandoffMutateRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffMutationResult> {
+    return this.mutateHandoff(handoffId, request, options);
+  }
+
+  /** Owner-only query for historical committed handoff mutation outcome. */
+  async handoffMutationStatus(
+    mutationId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffMutationStatusResult> {
+    const id = ownerHandoffMutationIdForRequest(mutationId);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/handoff-mutations/${encodeURIComponent(id)}`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(
+        this.maxResponseBytes,
+        OWNER_HANDOFF_MUTATION_STATUS_RESPONSE_BYTES,
+      ),
+    );
+    return ownerHandoffMutationStatusResult(id, payload);
+  }
+
+  ownerHandoffMutationStatus(
+    mutationId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffMutationStatusResult> {
+    return this.handoffMutationStatus(mutationId, options);
   }
 }
