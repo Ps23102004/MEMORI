@@ -1,6 +1,6 @@
 # MEMORI release evidence
 
-Latest accepted gate: B0e observed operational events. Root verify 671/671, accessibility 26/26, independent Sol 33/33, all existing browser gates, and ten identical artifacts across two builds. Evidence: release-evidence/operational-events/. P0/MVP remain incomplete; older entries below are historical.
+Latest accepted gate: B1 Activity UI. Root verify 671/671 unique tests and 26/26 accessibility, all required browser gates, native Sol independent review, and a second-build 10/10 artifact path/size/SHA match are accepted. Evidence: `release-evidence/activity-ui/` plus projectless work logs. Deep browser fixtures do not establish real-backend operation integration; P0/MVP remains incomplete and older entries below are historical.
 
 Baseline recorded 2026-09-05T01:40:11.708211+00:00.
 
@@ -12,7 +12,7 @@ Baseline recorded 2026-09-05T01:40:11.708211+00:00.
 - Fresh unit/integration/security/a11y counts: NOT RUN.
 - Fresh E2E journeys, exact route counters, five viewports/screenshots: NOT RUN.
 - Fresh benchmark/MCP/process cleanup/build manifests/SHA comparisons/leak scans: NOT RUN.
-- Current P0 acceptance: NOT COMPLETE; audit pending.
+- Current P0 acceptance: NOT COMPLETE; C–G remain pending.
 - Residual risks: unimplemented owner workflows and unverified release criteria must be established by initial workers.
 
 ## Baseline verification — 2026-09-05T01:47:38.163633+00:00
@@ -143,3 +143,13 @@ Export, import, backup, restore and proven pending recovery observe only durable
 Substantial implementation came from actual fresh Terra and Sol CLI workers, with independent native/fresh Sol tests. Astra made small integration corrections, reviewed diffs and ran final gates. Luna completed runtime/continuity and Activity/Handoff mapping. Four selected `agy --model gemini-3.8-flash-high` static reviews have completed; no independent backend identity echo or runtime PASS is attributed to them. Earlier actual GLM and prime-agent Qwen work remains credited. Latest GLM5.3 review hit provider quota, with explicit Sol fallback. Latest root RAM pressure was normal; Qwen remains unloaded and no user service/cache was changed.
 
 **P0/MVP NOT COMPLETE.** Next: B1 Activity UI, C Handoff authoring/history/approval, D Recovery UI, E remaining Review history/refresh, F benchmark harness/artifact policy, G final hardening. The protected benchmark SHA remains `487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37` and stays unstaged until its dedicated slice. Quarantine is untouched. Local checkpoint only; no push. Separate private vault target is still unknown, so repo/output notes do not claim vault synchronization.
+
+- Historical B1 continuity record (2026-09-05): this earlier note predates the completed native Sol browser gate and root verification. It remains historical; the current B1 release evidence is recorded below. No push; protected benchmark SHA and separate vault status remain unchanged/unknown.
+
+### B1 Activity evidence update (2026-09-05)
+
+Native Sol final browser evidence records 25 cells (5 viewports × 5 actual modes), Axe 0, unknown routes 0, 23 deep cases, 63 list GETs, 10 detail GETs, zero writes, zero unknown Activity routes, zero unavailable-vault requests, 0 real-daemon receipt/audit/activity deltas around direct owner reads, 11 screenshots, and completed cleanup. It proves the browser/UI gate; deep list/detail cases use synthetic intercepted fixtures and are not real-backend operation integration. Terra’s source corrections passed typecheck and web build. The prior sandbox-blocked Sol launch is historical and rejected, not contradictory evidence.
+
+Recent model ledger: Terra 07:17:01 implementation (`index.html`, `main.ts`, `styles.css`, typecheck/build PASS); Sol 07:21:21 browser launch rejected before page creation; Terra 07:26:08 correction (`main.ts`, typecheck/build/raw Prettier/diff PASS); Sol 07:35:20 review CHANGES_REQUIRED on four defects; Luna 07:35:52 edited seven docs; Terra 07:37:13 pagination (`main.ts`, formatting/typecheck/build/diff PASS); Terra 07:47:45 mobile nav (`styles.css`, build/targeted checks/diff PASS); AGY Gemini 3.8 Flash High 07:50:12 static Handoff review (two incorrect claims rejected); Terra 08:05:27 terminal guard (`main.ts`, formatting/typecheck/build/diff PASS); Qwen 07:19:05 fixture audit rejected for invalid fixture kinds, identities, and relationships, then unloaded. GLM 5.3 quota fallback remains Sol. Root observed pressure 1, swap 1890.25 MiB, `models[]` empty.
+
+**B1 is accepted in this checkpoint.** Root recorded actual `pnpm verify` exit 0 and deterministic double-build equality for all 10 artifacts. The accepted B1 commit hash does not yet exist; exact staging/local commit awaits root final review. P0/MVP, C/D/E/F/G, private vault synchronization, and history completeness remain unclaimed.

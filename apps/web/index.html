@@ -45,6 +45,9 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         <a id="assistant-nav" class="nav-locked" href="#assistant-profiles"
           >Assistants · locked</a
         >
+        <a id="activity-nav" class="nav-locked" href="#activity-section"
+          >Activity · locked</a
+        >
         <a
           id="context-passport-nav"
           class="nav-locked"
@@ -1896,6 +1899,179 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
               </div>
             </form>
           </div>
+        </div>
+      </section>
+
+      <section
+        id="activity-section"
+        class="activity-section"
+        aria-labelledby="activity-title"
+        data-activity-state="locked"
+      >
+        <header class="review-heading">
+          <div>
+            <h2 id="activity-title">Activity and access receipts</h2>
+            <p>
+              Limited history; sources have different retained windows.
+              Selecting a row reads its current source without creating a
+              receipt.
+            </p>
+          </div>
+          <a class="review-boundary" href="#assistant-profiles"
+            >Owner preview lives in Context Passport</a
+          >
+        </header>
+        <div
+          id="activity-status"
+          class="review-status"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          <span class="review-status-shape" aria-hidden="true"></span>
+          <div>
+            <h3>Owner session required</h3>
+            <p>
+              Unlock the private owner session, then open Activity to load
+              retained sources.
+            </p>
+          </div>
+        </div>
+        <form id="activity-filters" class="activity-filters" novalidate>
+          <div class="activity-filter-grid">
+            <label
+              >Kind<select id="activity-kind">
+                <option value="">All retained sources</option>
+                <option value="receipt">Access receipt</option>
+                <option value="audit_event">Audit event</option>
+                <option value="portable_export">Portable export</option>
+                <option value="portable_import">Portable import</option>
+                <option value="backup_artifact">Backup artifact</option>
+                <option value="isolated_restore">Isolated restore</option>
+                <option value="owner_memory_mutation">Memory mutation</option>
+                <option value="owner_assistant_mutation">
+                  Assistant mutation
+                </option>
+                <option value="operational_event">Operational event</option>
+              </select></label
+            >
+            <label
+              >Assistant ID<input
+                id="activity-assistant"
+                maxlength="128"
+                autocomplete="off"
+            /></label>
+            <label
+              >Receipt operation<select id="activity-operation">
+                <option value="">All receipt operations</option>
+                <option value="search">Search</option>
+                <option value="preview">Assistant preview</option>
+                <option value="deliver">Assistant delivery</option>
+                <option value="read_handoff">Read handoff</option>
+              </select></label
+            >
+            <label
+              >Project ID<input
+                id="activity-project"
+                maxlength="128"
+                autocomplete="off"
+            /></label>
+            <label
+              >Policy version<input
+                id="activity-policy-version"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+            /></label>
+            <label
+              >From <input id="activity-from" type="datetime-local" /><span
+                class="activity-timezone"
+              ></span
+            ></label>
+            <label
+              >To <input id="activity-to" type="datetime-local" /><span
+                class="activity-timezone"
+              ></span
+            ></label>
+            <label
+              >Mutation operation<select id="activity-mutation-operation">
+                <option value="">All mutations</option>
+                <option value="create">Create</option>
+                <option value="update">Update</option>
+                <option value="supersede">Supersede</option>
+                <option value="expire">Expire</option>
+                <option value="delete">Delete</option>
+                <option value="enable">Enable</option>
+                <option value="disable">Disable</option>
+                <option value="set_expiry">Set expiry</option>
+                <option value="rotate_credential">Rotate credential</option>
+              </select></label
+            >
+            <label
+              >Event type<input
+                id="activity-event-type"
+                maxlength="128"
+                autocomplete="off"
+            /></label>
+          </div>
+          <p id="activity-filter-note" class="activity-filter-note">
+            Dates are interpreted in your local timezone and sent as UTC.
+          </p>
+          <div class="activity-filter-actions">
+            <button id="activity-refresh" type="submit">Refresh activity</button
+            ><button id="activity-clear" type="button">Clear filters</button>
+          </div>
+        </form>
+        <p id="activity-coverage" class="activity-coverage">
+          No retained-source coverage loaded.
+        </p>
+        <div class="review-workspace activity-workspace">
+          <section
+            id="activity-list-region"
+            class="review-queue"
+            aria-labelledby="activity-list-title"
+            aria-busy="false"
+          >
+            <div class="review-pane-heading">
+              <div>
+                <h3 id="activity-list-title">Retained activity</h3>
+                <p id="activity-list-meta">No owner data loaded</p>
+              </div>
+              <div class="activity-page-actions">
+                <button id="activity-page-back" type="button" disabled>
+                  Previous page</button
+                ><button id="activity-page-next" type="button" disabled>
+                  Next page
+                </button>
+              </div>
+            </div>
+            <ul id="activity-list" aria-label="Retained owner activity"></ul>
+          </section>
+          <article
+            id="activity-detail"
+            class="proposal-detail-panel"
+            aria-labelledby="activity-detail-title"
+            aria-busy="false"
+            tabindex="-1"
+          >
+            <div class="review-pane-heading">
+              <div>
+                <h3 id="activity-detail-title" tabindex="-1">
+                  Activity detail
+                </h3>
+                <p id="activity-detail-meta">No activity selected</p>
+              </div>
+              <button id="activity-detail-back" type="button" hidden>
+                Back to activity
+              </button>
+            </div>
+            <div id="activity-detail-content" class="proposal-detail-content">
+              <p class="review-placeholder">
+                Select a retained row to inspect its current detail.
+              </p>
+            </div>
+          </article>
         </div>
       </section>
     </main>

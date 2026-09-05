@@ -528,9 +528,10 @@ async function runAssistantLightPhase(page, viewport, shots) {
   const label = viewport.label;
   if (viewport.width <= 820) {
     assert(
-      !(await page.locator("#assistant-nav").isVisible()),
-      `${label} top-rail navigation stayed visible on the compact layout`,
+      await page.locator("#assistant-nav").isVisible(),
+      `${label} primary navigation missing on the compact layout`,
     );
+    await page.locator("#assistant-nav").click();
     await page.locator("#assistant-title").scrollIntoViewIfNeeded();
     assert(
       await page.locator("#assistant-title").isVisible(),
@@ -1164,8 +1165,9 @@ async function assertOwnerStorageIsClean(page, daemonUrl, ownerToken, label) {
   );
   assert(surface.session.length === 0, `${label} sessionStorage was not empty`);
   assert(
-    surface.search === "" && surface.hash === "",
-    `${label} document location carries state`,
+    surface.search === "" &&
+      (surface.hash === "" || surface.hash === "#assistant-profiles"),
+    `${label} document location carries unexpected state`,
   );
 }
 

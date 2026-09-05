@@ -714,9 +714,10 @@ async function runMemoryLightPhase(page, viewport, shots) {
   const label = viewport.label;
   if (viewport.width <= 820) {
     assert(
-      !(await page.locator("#memory-nav").isVisible()),
-      `${label} top-rail navigation stayed visible on the compact layout`,
+      await page.locator("#memory-nav").isVisible(),
+      `${label} primary navigation missing on the compact layout`,
     );
+    await page.locator("#memory-nav").click();
     await page.locator("#library-title").scrollIntoViewIfNeeded();
     assert(
       await page.locator("#library-title").isVisible(),
@@ -1344,7 +1345,7 @@ async function runViewport(
           "Bounded owner read in progress",
         );
         assert(
-          (await page.locator(".review-queue").isVisible()) ===
+          (await page.locator("#review-inbox .review-queue").isVisible()) ===
             viewport.width > 820,
           `${viewport.label} queue visibility did not match the responsive contract`,
         );
@@ -1418,7 +1419,7 @@ async function runViewport(
     );
     if (viewport.width <= 820) {
       assert(
-        !(await page.locator(".review-queue").isVisible()),
+        !(await page.locator("#review-inbox .review-queue").isVisible()),
         `${viewport.label} queue stayed visible`,
       );
       assert(
@@ -1432,7 +1433,7 @@ async function runViewport(
 
     await page.getByRole("button", { name: "Back to proposal queue" }).click();
     assert(
-      await page.locator(".review-queue").isVisible(),
+      await page.locator("#review-inbox .review-queue").isVisible(),
       `${viewport.label} queue not restored`,
     );
     assert(

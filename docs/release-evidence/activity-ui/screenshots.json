@@ -1,0 +1,136 @@
+{
+  "description": "Changed synthetic regression captures from accepted B1 full verify. Actual five-mode proof is in Context/Activity case records; legacy Review/Policy high-contrast filenames alone do not prove mode activation.",
+  "count": 26,
+  "files": [
+    {
+      "path": "docs/screenshots/web-activity/activity-desktop-detail.png",
+      "bytes": 517287,
+      "sha256": "3ccf574ce64bc8c27c1a894aa4abfdb966cc7487e06478ba7aa7fd937cc99b28"
+    },
+    {
+      "path": "docs/screenshots/web-activity/activity-desktop-filters.png",
+      "bytes": 508854,
+      "sha256": "79f640ca217110e5ea12568b103c337754e22f8a63c85c40cae76832956a4e6c"
+    },
+    {
+      "path": "docs/screenshots/web-activity/activity-list-1024x768-light.png",
+      "bytes": 504250,
+      "sha256": "3820ea581efdd827c5c5ec29cde9d4e4080952f51191e7ab240299c0c097a1b9"
+    },
+    {
+      "path": "docs/screenshots/web-activity/activity-list-390x844-light.png",
+      "bytes": 429905,
+      "sha256": "421d8826d65625bb16b1c716bf48a071e789d3170e7d0ea75cc81a583685914c"
+    },
+    {
+      "path": "docs/screenshots/web-activity/activity-mode-dark.png",
+      "bytes": 503629,
+      "sha256": "a04d5f4581e2341955d13d62e719c7b7087a174ba25c4bab29ed58be5a517b23"
+    },
+    {
+      "path": "docs/screenshots/web-activity/activity-mode-high-contrast.png",
+      "bytes": 385544,
+      "sha256": "9ecbcfa4ddf9b6f25a072bc032ba954b25532fd266aa102daafaf5fc7e8a5400"
+    },
+    {
+      "path": "docs/screenshots/web-activity/activity-mode-light.png",
+      "bytes": 507270,
+      "sha256": "82834727b6b701691fc92c02c995272e69770d61fb71a984d3d4cbd158ebcb1a"
+    },
+    {
+      "path": "docs/screenshots/web-activity/activity-mode-reduced-motion.png",
+      "bytes": 506506,
+      "sha256": "07e4c01a2fba49e38542bb03e083fc4a9be5e2262855aae4b07eac0c75325741"
+    },
+    {
+      "path": "docs/screenshots/web-activity/activity-mode-reduced-transparency.png",
+      "bytes": 503071,
+      "sha256": "8ce1acf73e95e35c7e184ec9a4e3d945fd67aa6ecb8e35cf91140a81bb1f7783"
+    },
+    {
+      "path": "docs/screenshots/web-activity/activity-section-1440x900.png",
+      "bytes": 193791,
+      "sha256": "3b1f1fe981187402d97f1e51f7bc1053abb512547c27757dad0b49d3d1a92b4a"
+    },
+    {
+      "path": "docs/screenshots/web-activity/activity-section-detail-1024x768.png",
+      "bytes": 114190,
+      "sha256": "e2aee624f623896405b469da04a09abe568f1c4dd9d84d290bf57b232ffa3792"
+    },
+    {
+      "path": "docs/screenshots/web-context/web-context-desktop-output.png",
+      "bytes": 106854,
+      "sha256": "65ae01fb9b34dd70d7b7790f98b563a56cd600f75d9627f5777fb83f235581f8"
+    },
+    {
+      "path": "docs/screenshots/web-context/web-context-mobile-output.png",
+      "bytes": 86888,
+      "sha256": "49fed7bd8aac4f967616d378c2ac3e1f18fb415f0275851625ad1fa323194a4c"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-dark-memory-library.png",
+      "bytes": 103886,
+      "sha256": "11cad2e458e8071203ad8b4c2cda473e2360532b4c822dfc03a80d6e46112bec"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-desktop-detail-history.png",
+      "bytes": 99312,
+      "sha256": "9d5240ae201b112f0b70b648dd4dc83db18a54b98090c3b117008b14a928820e"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-desktop-memory-detail.png",
+      "bytes": 100319,
+      "sha256": "bc42de142cd83309a82cd97e9939c9a1003b343261b7c6809511df5c429a6607"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-high-contrast-memory-library.png",
+      "bytes": 87547,
+      "sha256": "735d07775e70f0af4938ecab48b6bbf348861851d88f27fa620e93ae65b10514"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-mobile-memory-detail.png",
+      "bytes": 52662,
+      "sha256": "64182191c7ac4481bf1f0e2170f972e0b73f2aa5582d94fab897f4137ba49242"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-mobile-memory-library.png",
+      "bytes": 55964,
+      "sha256": "a16822e2db6f684c940f0b1b0352b1ad59b4279926a6f3b067c4366f7da0d7e0"
+    },
+    {
+      "path": "docs/screenshots/web-f1c/web-f1c-mobile-quick-capture.png",
+      "bytes": 37296,
+      "sha256": "669e2fdaa566b92fc322d9092f320c5a45ba78f6fc77c85d53c23de56447d76b"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-dark-assistant-library.png",
+      "bytes": 81042,
+      "sha256": "334330afb20159cd5803cc8e5b61224882512ced46a2e3bee114e4101500de18"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-config.png",
+      "bytes": 142336,
+      "sha256": "f8e34dae62be5ab29e1774f0230eaeb6f7726881c2741bba8dfb0ad2ee0bba5a"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-desktop-connection-test.png",
+      "bytes": 110458,
+      "sha256": "a4c86807cb3c0319e7e07d368a3177cab27b6f546c5fa40c4a516a5ab1b2f837"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-high-contrast-assistant-library.png",
+      "bytes": 82068,
+      "sha256": "5aa4dc5bc4c372f49dc7c89f709588699bfa4391db1f6cb937c8c5bdc837af98"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-mobile-assistant-detail.png",
+      "bytes": 58451,
+      "sha256": "a30cabce8b8b2705b7ea738e37b833c2df22ff0f4bcc57bf53ad05ac04791703"
+    },
+    {
+      "path": "docs/screenshots/web-policy/web-policy-mobile-assistant-list.png",
+      "bytes": 62957,
+      "sha256": "4836e77d6eb820b836c31d21d85ac3374cfcc8fbb3d849b28ff387d372a6a58b"
+    }
+  ]
+}

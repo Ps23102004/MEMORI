@@ -1,0 +1,101 @@
+{
+  "slice": "B1 owner Activity and receipt UI",
+  "sourceBase": "867946487b176e6a5fc5c02aaab4921c62e8a3b8",
+  "recordedAt": "2026-09-05T08:39:59.180602+00:00",
+  "command": "pnpm verify",
+  "exitCode": 0,
+  "uniqueTests": 671,
+  "accessibilityTests": 26,
+  "checks": [
+    "typecheck",
+    "lint",
+    "format:check",
+    "build",
+    "test",
+    "test:a11y",
+    "production smoke",
+    "web-review",
+    "web-policy",
+    "web-context",
+    "web-activity"
+  ],
+  "summaryLines": [
+    "[ran 671/671 in filter=all]",
+    "[ran 26/26 in filter=a11y]",
+    "built artifact e2e passed: web daemon cli api mcp backup-restore workers",
+    "web review e2e passed: viewports=5 axeSeriousCritical=0 axeAll=0 reviewRoutes=23 memoryListReads=18 memoryDetailReads=14 memoryHistoryReads=1 memoryCreates=2 memoryMutations=5 memoryMutationStatusReads=1 memoryCsrfCeremonies=25",
+    "web policy e2e passed: viewports=5 journey=1024x768 axeSeriousCritical=0 reviewRoutesIncluded=false assistantListReads=9 assistantDetailReads=11 assistantCreates=1 assistantMutations=8 assistantMutationStatusReads=1 assistantConfigReads=1 assistantConnectionTests=3 assistantSimulations=1 assistantCsrfCeremonies=13"
+  ],
+  "doubleBuild": {
+    "command": "pnpm build",
+    "exitCode": 0,
+    "equal": true,
+    "artifactCount": 10,
+    "manifests": ["build-1.json", "build-2.json"]
+  },
+  "logs": [
+    {
+      "path": "/Users/parthsingh/Documents/Codex/2026-09-04/files-pasted-by-the-user-memori/work/activity-ui-verify.log",
+      "bytes": 71626,
+      "sha256": "226c2dfacf0566cf51063d983a682974b01dca53b8614be724c5e80a69f05695"
+    },
+    {
+      "path": "/Users/parthsingh/Documents/Codex/2026-09-04/files-pasted-by-the-user-memori/work/activity-ui-build-2.log",
+      "bytes": 1340,
+      "sha256": "f040c95d12719a318a30e5f8089c2c8a2684f2e81a5734c50b5c2a2b8b13bd21"
+    }
+  ],
+  "sourceFiles": [
+    {
+      "path": "apps/web/index.html",
+      "bytes": 76652,
+      "sha256": "78c63e1fc0d41ceedd4ee0e26819745a501ee3dd16ec21454b7cf1e43983dac3"
+    },
+    {
+      "path": "apps/web/src/main.ts",
+      "bytes": 210080,
+      "sha256": "c756b82b3eeb6c872262c3f3679ea049128f6dd3c7723820f18cc1c73f8107f1"
+    },
+    {
+      "path": "apps/web/src/styles.css",
+      "bytes": 50370,
+      "sha256": "3b75629cf992c089b51071c4ffbc3b4cb882594382a2e47c0a1123186dd580f1"
+    },
+    {
+      "path": "package.json",
+      "bytes": 2811,
+      "sha256": "46d59e85c71338415736f348b31342e936a9317fba5ef6b089f67e5e1d508893"
+    },
+    {
+      "path": "scripts/web-activity-e2e.mjs",
+      "bytes": 48901,
+      "sha256": "8179eac2fde7971000d9ea487919d9a7904aa7b7bb0d55edee6dc9d3a78029d2"
+    },
+    {
+      "path": "scripts/web-review-e2e.mjs",
+      "bytes": 59860,
+      "sha256": "1eca3b5057274729621de158032fa583440f7c6b6a05ce0c80ce9323eff6e79c"
+    },
+    {
+      "path": "scripts/web-policy-e2e.mjs",
+      "bytes": 44576,
+      "sha256": "953230922ad1f5c2b9a2593f88c357a57516069e216e9f8312a229dbefcfdf27"
+    },
+    {
+      "path": "scripts/web-context-e2e.mjs",
+      "bytes": 36531,
+      "sha256": "178f58f6c3bf078b43c4cc42bc008d8e3e3dc517c13d14f856e7c3fd63e07fe5"
+    }
+  ],
+  "review": "Independent native gpt-5.6-sol browser gate PASS; fresh Terra production corrections; root final integration/verification.",
+  "boundaries": [
+    "Deep Activity UI cases use synthetic intercepted fixtures.",
+    "Real daemon proof is direct owner-read before/after receipt, audit and Activity deltas of zero.",
+    "C\u2013G remain required; P0/MVP not complete."
+  ],
+  "priorRootFailuresResolved": [
+    "Review queue selector scoped to Review Inbox after new Activity queue introduced.",
+    "Review/Policy compact-navigation tests now assert and click accessible mobile navigation.",
+    "Policy URL privacy check permits only empty or static #assistant-profiles fragment; query remains empty."
+  ]
+}

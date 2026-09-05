@@ -35,6 +35,9 @@ import {
   type BrowserOwnerAssistantConnectionTestResult,
   type BrowserOwnerAssistantSimulationResult,
   type BrowserOwnerAssistantContextPreviewResult,
+  type BrowserOwnerActivityFilters,
+  type BrowserOwnerOperationalActivityList,
+  type BrowserOwnerOperationalActivityDetail,
 } from "@memori/api-client/browser-owner";
 
 import { classifyHealthRecord } from "./health-state.js";
@@ -134,6 +137,7 @@ const ownerSessionSummary = required<HTMLElement>("#owner-session-summary");
 const ownerSessionStatus = required<HTMLElement>("#owner-session-status");
 const ownerWorkflowSession = required<HTMLElement>("#owner-workflow-session");
 const reviewNav = required<HTMLAnchorElement>("#review-nav");
+const activityNav = required<HTMLAnchorElement>("#activity-nav");
 const reviewInbox = required<HTMLElement>("#review-inbox");
 const reviewStatus = required<HTMLElement>("#review-status");
 const reviewStatusTitle = required<HTMLElement>("#review-status-title");
@@ -2918,6 +2922,7 @@ function settleOwnerAuthenticationRejection(
   clearReviewInbox("authentication-rejected");
   clearMemoryLibrary("authentication-rejected");
   clearAssistantProfiles("authentication-rejected");
+  clearActivity("authentication-rejected");
   ownerSession = undefined;
   clearOwnerCloseListener();
   renderOwnerState("authentication-rejected");
@@ -2937,6 +2942,9 @@ function lockOwnerSession(state: OwnerSessionState = "locked"): void {
     state === "authentication-rejected" ? "authentication-rejected" : "locked",
   );
   clearAssistantProfiles(
+    state === "authentication-rejected" ? "authentication-rejected" : "locked",
+  );
+  clearActivity(
     state === "authentication-rejected" ? "authentication-rejected" : "locked",
   );
   ownerSession = undefined;
@@ -3114,6 +3122,7 @@ async function openOwnerSession(): Promise<void> {
 
   activeOwnerRequest?.abort();
   clearReviewInbox("locked");
+  clearActivity("locked");
   ownerSession?.close();
   clearOwnerCloseListener();
   ownerSession = undefined;
@@ -3141,6 +3150,7 @@ async function openOwnerSession(): Promise<void> {
 
   const session = result.value.session;
   ownerSession = session;
+  activityVaultAvailable = result.value.status.vault.available;
   ownerSessionCloseUnsubscribe = session.onClose(() => {
     if (ownerSession !== session) return;
     const restoreOwnerFocus =
@@ -3151,6 +3161,7 @@ async function openOwnerSession(): Promise<void> {
     clearReviewInbox("locked");
     clearMemoryLibrary("locked");
     clearAssistantProfiles("locked");
+    clearActivity("locked");
     ownerSession = undefined;
     ownerSessionCloseUnsubscribe = undefined;
     renderOwnerState("locked");
@@ -3165,6 +3176,7 @@ async function openOwnerSession(): Promise<void> {
     clearReviewInbox("vault-unavailable");
     clearMemoryLibrary("vault-unavailable");
     clearAssistantProfiles("vault-unavailable");
+    clearActivity("vault-unavailable");
   }
   ownerLock.focus({ preventScroll: true });
 }
@@ -3959,7 +3971,9 @@ async function submitAssistantPolicy(event: Event): Promise<void> {
   }
   const scopes: BrowserOwnerAssistantScope[] = checkedValues(
     asPolicyScopes,
-  ).map((kind) => ({ kind: kind as BrowserOwnerAssistantScope["kind"] }));
+  ).map((kind) => ({
+    kind: kind as BrowserOwnerAssistantScope["kind"],
+  }));
   const projectInput = asPolicyProject.value.trim();
   purgeAssistantContextPreview();
   const mutationId = generateMutationId();
@@ -5099,3 +5113,735 @@ function discardAssistantDetail(): void {
 }
 
 wireAssistantControls();
+
+type ActivityRow = BrowserOwnerOperationalActivityList["activities"][number];
+type ActivityPage = {
+  filters: BrowserOwnerActivityFilters;
+  result: BrowserOwnerOperationalActivityList;
+};
+type ActivitySelection = {
+  kind: ActivityRow["kind"];
+  id: string;
+  pageChainId: symbol;
+  page: ActivityPage;
+  row: ActivityRow;
+  button: HTMLButtonElement;
+};
+
+const ACTIVITY_PAGE_LIMIT = 25;
+const activitySection = required<HTMLElement>("#activity-section");
+const activityStatus = required<HTMLElement>("#activity-status");
+const activityFilters = required<HTMLFormElement>("#activity-filters");
+const activityKind = required<HTMLSelectElement>("#activity-kind");
+const activityAssistant = required<HTMLInputElement>("#activity-assistant");
+const activityOperation = required<HTMLSelectElement>("#activity-operation");
+const activityProject = required<HTMLInputElement>("#activity-project");
+const activityPolicyVersion = required<HTMLInputElement>(
+  "#activity-policy-version",
+);
+const activityFrom = required<HTMLInputElement>("#activity-from");
+const activityTo = required<HTMLInputElement>("#activity-to");
+const activityMutationOperation = required<HTMLSelectElement>(
+  "#activity-mutation-operation",
+);
+const activityEventType = required<HTMLInputElement>("#activity-event-type");
+const activityFilterNote = required<HTMLElement>("#activity-filter-note");
+const activityRefresh = required<HTMLButtonElement>("#activity-refresh");
+const activityClear = required<HTMLButtonElement>("#activity-clear");
+const activityListRegion = required<HTMLElement>("#activity-list-region");
+const activityList = required<HTMLUListElement>("#activity-list");
+const activityListMeta = required<HTMLElement>("#activity-list-meta");
+const activityPageBack = required<HTMLButtonElement>("#activity-page-back");
+const activityPageNext = required<HTMLButtonElement>("#activity-page-next");
+const activityDetail = required<HTMLElement>("#activity-detail");
+const activityDetailTitle = required<HTMLElement>("#activity-detail-title");
+const activityDetailMeta = required<HTMLElement>("#activity-detail-meta");
+const activityDetailContent = required<HTMLElement>("#activity-detail-content");
+const activityDetailBack = required<HTMLButtonElement>("#activity-detail-back");
+const activityCoverage = required<HTMLElement>("#activity-coverage");
+
+let activityEpoch = 0;
+let activityListEpoch = 0;
+let activityChainId: symbol | undefined;
+let activityContinuationRefreshRequired = false;
+let activityPages: ActivityPage[] = [];
+let activityPageIndex = 0;
+let activitySelection: ActivitySelection | undefined;
+let activeActivityListRequest: AbortController | undefined;
+let activeActivityDetailRequest: AbortController | undefined;
+let activityLoaded = false;
+let activityVaultAvailable = false;
+
+function activityFailureCopy(code?: string): string {
+  if (code === "authentication_rejected")
+    return "Owner authentication was rejected. The session has been locked.";
+  if (code === "timeout")
+    return "The bounded Activity read timed out. Refresh explicitly to try again.";
+  if (code === "unreachable_or_origin_not_configured")
+    return "Activity could not reach the local daemon or configured origin.";
+  if (code === "response_too_large")
+    return "The Activity response exceeded its safe size limit and was refused.";
+  if (code === "malformed_response")
+    return "The Activity response could not be verified and was refused.";
+  if (code === "request_rejected" || code === "http_error")
+    return "The daemon rejected this Activity read.";
+  if (code === "invalid_options")
+    return "Check the Activity filters and refresh again.";
+  return "Activity is unavailable until the owner session is ready.";
+}
+
+function setActivityStatus(state: string, title: string, detail: string): void {
+  activitySection.dataset.activityState = state;
+  activityStatus.dataset.reviewState = state;
+  const heading = activityStatus.querySelector("h3");
+  const paragraph = activityStatus.querySelector("p");
+  if (heading) heading.textContent = title;
+  if (paragraph) paragraph.textContent = detail;
+  activityStatus.setAttribute("aria-busy", String(state === "loading"));
+  activityNav.classList.toggle(
+    "nav-locked",
+    state === "locked" || state === "vault-unavailable",
+  );
+  activityNav.textContent =
+    state === "ready" || state === "empty"
+      ? "Activity"
+      : state === "loading"
+        ? "Activity · loading"
+        : state === "locked"
+          ? "Activity · locked"
+          : "Activity · refresh";
+}
+
+function clearActivityDetail(restoreFocus = false): void {
+  const previous = activitySelection?.button;
+  activityEpoch += 1;
+  activeActivityDetailRequest?.abort();
+  activeActivityDetailRequest = undefined;
+  activitySelection?.button.removeAttribute("aria-current");
+  activitySelection = undefined;
+  activityDetail.dataset.detailState = "idle";
+  activityDetail.setAttribute("aria-busy", "false");
+  activityDetailTitle.textContent = "Activity detail";
+  activityDetailMeta.textContent = "No activity selected";
+  activityDetailContent.replaceChildren(
+    textElement(
+      "p",
+      "review-placeholder",
+      "Select a retained row to inspect its current detail.",
+    ),
+  );
+  activityDetailBack.hidden = true;
+  if (restoreFocus && previous?.isConnected)
+    previous.focus({ preventScroll: true });
+}
+
+function setActivityListBusy(busy: boolean): void {
+  activityListRegion.setAttribute("aria-busy", String(busy));
+}
+
+function updateActivityPageControls(nextDisabled = false): void {
+  const page = activityPages[activityPageIndex];
+  const busy = activeActivityListRequest !== undefined;
+  activityPageBack.disabled = busy || activityPageIndex === 0;
+  activityPageNext.disabled =
+    busy ||
+    nextDisabled ||
+    activityContinuationRefreshRequired ||
+    !page?.result.nextCursor;
+  for (const row of activityList.querySelectorAll<HTMLButtonElement>("button"))
+    row.disabled = busy;
+}
+
+/**
+ * Make every existing Activity result non-authoritative without changing the
+ * current filter inputs. This is deliberately separate from clearActivity(),
+ * which is a lifecycle purge and resets the form.
+ */
+function invalidateActivityResults(): void {
+  activityEpoch += 1;
+  activityListEpoch += 1;
+  activeActivityListRequest?.abort();
+  activeActivityDetailRequest?.abort();
+  activeActivityListRequest = undefined;
+  activeActivityDetailRequest = undefined;
+  activityChainId = undefined;
+  activityContinuationRefreshRequired = false;
+  activityPages = [];
+  activityPageIndex = 0;
+  activityLoaded = false;
+  setActivityListBusy(false);
+  activityList.replaceChildren();
+  activityListMeta.textContent = "No activity loaded for these filters.";
+  activityCoverage.textContent = "No retained-source coverage loaded.";
+  clearActivityDetail();
+  updateActivityPageControls();
+}
+
+function resetActivityFilters(): void {
+  activityFilters.reset();
+  updateActivityFilterAvailability();
+}
+
+function clearActivity(state = "locked"): void {
+  activityVaultAvailable = false;
+  invalidateActivityResults();
+  resetActivityFilters();
+  activityListMeta.textContent = "No owner data loaded";
+  for (const control of activityFilters.querySelectorAll<
+    HTMLInputElement | HTMLSelectElement | HTMLButtonElement
+  >("input, select, button"))
+    control.disabled = state === "locked" || state === "vault-unavailable";
+  setActivityStatus(
+    state,
+    state === "vault-unavailable"
+      ? "Vault unavailable"
+      : "Owner session required",
+    state === "vault-unavailable"
+      ? "Activity was not requested because the owner status reports the vault unavailable."
+      : "Unlock the private owner session, then open Activity to load retained sources.",
+  );
+  updateActivityPageControls();
+}
+
+function updateActivityFilterAvailability(): void {
+  activityMutationOperation.disabled =
+    ownerSession === undefined ||
+    ownerSession.closed ||
+    !activityVaultAvailable;
+  activityFilterNote.textContent =
+    "Dates are interpreted in your local timezone and sent as UTC.";
+}
+
+function localDateToUtc(value: string): string | undefined {
+  if (!value) return undefined;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return undefined;
+  const date = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+  );
+  if (
+    date.getFullYear() !== Number(match[1]) ||
+    date.getMonth() !== Number(match[2]) - 1 ||
+    date.getDate() !== Number(match[3]) ||
+    date.getHours() !== Number(match[4]) ||
+    date.getMinutes() !== Number(match[5])
+  )
+    return undefined;
+  return date.toISOString();
+}
+
+function activityRequestFilters(): BrowserOwnerActivityFilters | undefined {
+  const from = localDateToUtc(activityFrom.value);
+  const to = localDateToUtc(activityTo.value);
+  if (
+    (activityFrom.value && !from) ||
+    (activityTo.value && !to) ||
+    (from && to && from > to)
+  ) {
+    const detail = "Enter valid local dates with From no later than To.";
+    activityFilterNote.textContent = detail;
+    setActivityStatus(
+      "validation-error",
+      "Activity filters need attention",
+      detail,
+    );
+    return undefined;
+  }
+  const policy = activityPolicyVersion.value
+    ? Number(activityPolicyVersion.value)
+    : undefined;
+  if (policy !== undefined && (!Number.isSafeInteger(policy) || policy < 1)) {
+    const detail = "Policy version must be a positive whole number.";
+    activityFilterNote.textContent = detail;
+    setActivityStatus(
+      "validation-error",
+      "Activity filters need attention",
+      detail,
+    );
+    return undefined;
+  }
+  const kind = activityKind.value || undefined;
+  const mutationOperation = activityMutationOperation.value || undefined;
+  const filters: BrowserOwnerActivityFilters = {
+    includeOperational: true,
+    limit: ACTIVITY_PAGE_LIMIT,
+  };
+  if (kind) filters.kind = kind as BrowserOwnerActivityFilters["kind"];
+  if (activityAssistant.value.trim())
+    filters.assistantId = activityAssistant.value.trim();
+  if (activityOperation.value)
+    filters.operation =
+      activityOperation.value as BrowserOwnerActivityFilters["operation"];
+  if (activityProject.value.trim())
+    filters.projectId = activityProject.value.trim();
+  if (policy !== undefined) filters.policyVersion = policy;
+  if (from) filters.from = from;
+  if (to) filters.to = to;
+  if (mutationOperation)
+    filters.mutationOperation =
+      mutationOperation as BrowserOwnerActivityFilters["mutationOperation"];
+  if (activityEventType.value.trim())
+    filters.eventType = activityEventType.value.trim();
+  return filters;
+}
+
+function sameActivityQuery(
+  a: BrowserOwnerActivityFilters,
+  b: BrowserOwnerActivityFilters,
+): boolean {
+  const withoutCursor = (value: BrowserOwnerActivityFilters) => {
+    const { cursor: _cursor, ...query } = value;
+    return query;
+  };
+  return exactDtoEqual(withoutCursor(a), withoutCursor(b));
+}
+
+function renderActivityCoverage(page: ActivityPage): void {
+  const coverage = page.result.coverage;
+  const restore =
+    coverage.isolatedRestore.scope === "unavailable"
+      ? "Restore: unavailable."
+      : `Restore: current prepared registry ${coverage.isolatedRestore.registry}, up to ${String(coverage.isolatedRestore.planLimit)} current plans.`;
+  activityCoverage.textContent = `Retained Activity history is limited, not complete. Receipts: ${String(coverage.receipts.capturedCount)} captured in a bounded log (up to ${String(coverage.receipts.entryLimit)} entries, ${String(coverage.receipts.byteLimit)} bytes). Audit events: ${String(coverage.auditEvents.capturedCount)} captured in a bounded log (up to ${String(coverage.auditEvents.entryLimit)} entries, ${String(coverage.auditEvents.byteLimit)} bytes). Exports: ${String(coverage.portableExport.limit)} recent recorded attempts. Imports: ${String(coverage.portableImport.recentLimit)} recent checkpoints plus ${String(coverage.portableImport.pendingLimit)} pending journal. Backups: current artifacts; storage ${coverage.backupArtifact.directory}; up to ${String(coverage.backupArtifact.artifactLimit)} artifacts and ${String(coverage.backupArtifact.aggregateByteLimit)} bytes total. ${restore} Memory mutations: ${String(coverage.ownerMemoryMutation.limit)} recent durable outcomes. Assistant mutations: ${String(coverage.ownerAssistantMutation.limit)} recent durable outcomes.`;
+}
+
+function activityTime(row: ActivityRow): string {
+  if ("timestamp" in row) return `Recorded ${row.timestamp}`;
+  if ("observedAt" in row) return `Observed ${row.observedAt}`;
+  if ("appliedAt" in row) return `Applied ${row.appliedAt}`;
+  if (row.kind === "portable_export")
+    return `Recorded attempt ${row.preparedAt}`;
+  if (row.kind === "portable_import")
+    return "preparedAt" in row
+      ? `Prepared ${row.preparedAt}`
+      : "Time unavailable";
+  return "Time unavailable";
+}
+
+function activityLabel(row: ActivityRow): string {
+  if (row.kind === "receipt")
+    return row.operation === "preview"
+      ? "Assistant preview"
+      : row.operation === "deliver"
+        ? "Assistant delivery"
+        : readableToken(row.operation);
+  if (row.kind === "audit_event") return readableToken(row.eventType);
+  if (row.kind === "operational_event")
+    return `${readableToken(row.operationKind)} · ${readableToken(row.state)}`;
+  if ("operation" in row)
+    return `${readableToken(row.operation)} · ${readableToken(row.status)}`;
+  if ("state" in row)
+    return `${readableToken(row.kind)} · ${readableToken(row.state)}`;
+  if ("status" in row)
+    return `${readableToken(row.kind)} · ${readableToken(row.status)}`;
+  return readableToken(row.kind);
+}
+
+function renderActivityPage(): void {
+  const page = activityPages[activityPageIndex];
+  activityList.replaceChildren();
+  clearActivityDetail();
+  if (!page) return;
+  for (const row of page.result.activities) {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "memory-row activity-row";
+    button.dataset.activityKind = row.kind;
+    button.dataset.activityId = row.id;
+    const header = document.createElement("div");
+    header.className = "memory-row-header";
+    header.append(
+      textElement("span", "memory-row-title", activityLabel(row)),
+      textElement("span", "memory-row-badge", readableToken(row.kind)),
+    );
+    button.append(
+      header,
+      textElement("span", "memory-row-meta", activityTime(row)),
+    );
+    button.addEventListener("click", () => {
+      void loadActivityDetail(row, page, button);
+    });
+    li.append(button);
+    activityList.append(li);
+  }
+  activityListMeta.textContent = page.result.activities.length
+    ? `Page ${String(activityPageIndex + 1)} · ${String(page.result.activities.length)} retained record${page.result.activities.length === 1 ? "" : "s"} · vault revision ${page.result.vaultRevision}`
+    : "No matching activity in the retained sources.";
+  updateActivityPageControls();
+  renderActivityCoverage(page);
+}
+
+async function loadActivityPage(next = false): Promise<void> {
+  const session = ownerSession;
+  if (!session || session.closed || !activityVaultAvailable) {
+    clearActivity(activityVaultAvailable ? "locked" : "vault-unavailable");
+    return;
+  }
+  if (!next) invalidateActivityResults();
+  const baseFilters = activityRequestFilters();
+  if (!baseFilters) return;
+  const current = activityPages[activityPageIndex];
+  if (next && (!current?.result.nextCursor || !activityChainId)) return;
+  if (next && activityContinuationRefreshRequired) return;
+  const cached = next ? activityPages[activityPageIndex + 1] : undefined;
+  if (
+    next &&
+    cached &&
+    sameActivityQuery(current!.filters, baseFilters) &&
+    cached.filters.cursor === current!.result.nextCursor
+  ) {
+    clearActivityDetail();
+    activityPageIndex += 1;
+    renderActivityPage();
+    return;
+  }
+  const prior = current;
+  const filters = next
+    ? { ...baseFilters, cursor: prior!.result.nextCursor }
+    : baseFilters;
+  clearActivityDetail();
+  const epoch = ++activityListEpoch;
+  activeActivityListRequest?.abort();
+  const request = new AbortController();
+  activeActivityListRequest = request;
+  if (!next) {
+    activityChainId = Symbol("activity-page-chain");
+  }
+  setActivityListBusy(true);
+  updateActivityPageControls();
+  setActivityStatus(
+    "loading",
+    "Loading retained activity",
+    "Reading a bounded retained-source snapshot.",
+  );
+  const result = await session.activityList(filters, {
+    signal: request.signal,
+  });
+  if (
+    !result.ok &&
+    result.error.code === "authentication_rejected" &&
+    settleOwnerAuthenticationRejection(session)
+  )
+    return;
+  if (
+    activeActivityListRequest !== request ||
+    activityListEpoch !== epoch ||
+    ownerSession !== session ||
+    session.closed
+  )
+    return;
+  activeActivityListRequest = undefined;
+  setActivityListBusy(false);
+  if (!result.ok) {
+    if (next) {
+      const needsRefresh =
+        result.error.code === "malformed_response" ||
+        result.error.code === "request_rejected" ||
+        result.error.code === "http_error";
+      if (needsRefresh) activityContinuationRefreshRequired = true;
+      updateActivityPageControls(needsRefresh);
+      setActivityStatus(
+        "refresh-required",
+        "Next page unavailable",
+        needsRefresh
+          ? `${activityFailureCopy(result.error.code)} Refresh activity to begin a new retained-source snapshot.`
+          : `${activityFailureCopy(result.error.code)} Retry Next page or Refresh activity.`,
+      );
+    } else {
+      activityPages = [];
+      activityList.replaceChildren();
+      activityCoverage.textContent = "No retained-source coverage loaded.";
+      updateActivityPageControls();
+      setActivityStatus(
+        "error",
+        "Activity not loaded",
+        activityFailureCopy(result.error.code),
+      );
+    }
+    return;
+  }
+  const value = result.value as BrowserOwnerOperationalActivityList;
+  if (!next) {
+    activityPages = [{ filters, result: value }];
+    activityPageIndex = 0;
+  } else {
+    const first = activityPages[0];
+    if (
+      !first ||
+      !sameActivityQuery(
+        first.result.normalizedFilters,
+        value.normalizedFilters,
+      ) ||
+      first.result.vaultId !== value.vaultId ||
+      first.result.vaultRevision !== value.vaultRevision ||
+      !exactDtoEqual(first.result.coverage, value.coverage) ||
+      filters.cursor !== prior!.result.nextCursor
+    ) {
+      activityContinuationRefreshRequired = true;
+      setActivityStatus(
+        "refresh-required",
+        "Activity changed; refresh the list",
+        "This continuation no longer matches the captured retained-source snapshot.",
+      );
+      updateActivityPageControls(true);
+      return;
+    }
+    activityPages.push({ filters, result: value });
+    activityPageIndex = activityPages.length - 1;
+  }
+  activityLoaded = true;
+  setActivityStatus(
+    value.activities.length ? "ready" : "empty",
+    value.activities.length
+      ? "Retained activity loaded"
+      : "No matching activity",
+    value.activities.length
+      ? "Select one row for a fresh current detail read."
+      : "No matching activity in the retained sources.",
+  );
+  renderActivityPage();
+}
+
+function exactDtoEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || left === null) return false;
+  if (typeof right !== "object" || right === null) return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (
+      !Array.isArray(left) ||
+      !Array.isArray(right) ||
+      left.length !== right.length
+    )
+      return false;
+    return left.every((value, index) => exactDtoEqual(value, right[index]));
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord).sort();
+  const rightKeys = Object.keys(rightRecord).sort();
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every(
+    (key, index) =>
+      key === rightKeys[index] &&
+      exactDtoEqual(leftRecord[key], rightRecord[key]),
+  );
+}
+
+function rowMatchesDetail(selected: ActivityRow, detail: ActivityRow): boolean {
+  if (selected.kind !== detail.kind || selected.id !== detail.id) return false;
+  if (selected.kind !== "receipt") return exactDtoEqual(selected, detail);
+  const selectedSummary = selected as unknown as Record<string, unknown>;
+  const enrichedDetail = detail as unknown as Record<string, unknown>;
+  return Object.keys(selectedSummary).every(
+    (key) =>
+      key in enrichedDetail &&
+      exactDtoEqual(selectedSummary[key], enrichedDetail[key]),
+  );
+}
+
+function renderActivityDetail(row: ActivityRow): void {
+  const facts = document.createElement("dl");
+  facts.className = "proposal-metadata activity-metadata";
+  const add = (term: string, value: unknown) => {
+    if (value !== undefined)
+      appendDefinition(
+        facts,
+        term,
+        typeof value === "string"
+          ? value
+          : typeof value === "number" || typeof value === "boolean"
+            ? String(value)
+            : JSON.stringify(value),
+      );
+  };
+  add("Kind", readableToken(row.kind));
+  add("Identifier", row.id);
+  add("Time", activityTime(row));
+  if (row.kind === "receipt") {
+    add("Purpose", row.declaredPurpose);
+    add("Payload hash", row.payloadHash);
+    add("Returned references", row.returnedRefs?.length ?? row.returnedCount);
+    add("Redacted", row.redactedCount);
+    add("Omitted", row.omittedCount);
+    add("Omission summary", row.omittedReasonCounts);
+    add("Estimated tokens", row.estimatedTokens);
+    add("Duration", `${String(row.durationMs)} ms`);
+    add("Policy", `${row.policyId} · v${String(row.policyVersion)}`);
+  } else if (row.kind === "audit_event") {
+    add("Event", row.eventType);
+    add("Actor", row.actor);
+    add("Status", row.status);
+    add(
+      "Duration",
+      row.durationMs === undefined ? undefined : `${String(row.durationMs)} ms`,
+    );
+    add("Counts", row.counts);
+  } else {
+    for (const [key, value] of Object.entries(row))
+      if (!["kind", "id"].includes(key)) add(readableToken(key), value);
+  }
+  activityDetailTitle.textContent = activityLabel(row);
+  activityDetailMeta.textContent =
+    "Fresh current detail read; it may differ from the retained list snapshot.";
+  activityDetailContent.replaceChildren(facts);
+  activityDetail.dataset.detailState = "ready";
+  activityDetail.setAttribute("aria-busy", "false");
+  activityDetailBack.hidden = false;
+}
+
+async function loadActivityDetail(
+  row: ActivityRow,
+  page: ActivityPage,
+  button: HTMLButtonElement,
+): Promise<void> {
+  const session = ownerSession;
+  const chain = activityChainId;
+  if (!session || session.closed || !chain) return;
+  const epoch = ++activityEpoch;
+  activeActivityDetailRequest?.abort();
+  const request = new AbortController();
+  activeActivityDetailRequest = request;
+  activitySelection?.button.removeAttribute("aria-current");
+  button.setAttribute("aria-current", "true");
+  activitySelection = {
+    kind: row.kind,
+    id: row.id,
+    pageChainId: chain,
+    page,
+    row,
+    button,
+  };
+  activityDetail.dataset.detailState = "loading";
+  activityDetail.setAttribute("aria-busy", "true");
+  activityDetailTitle.textContent = "Loading activity detail…";
+  activityDetailMeta.textContent = "Reading the selected current source";
+  activityDetailContent.replaceChildren(
+    textElement(
+      "p",
+      "review-placeholder",
+      "Loading authenticated activity detail…",
+    ),
+  );
+  activityDetailBack.hidden = false;
+  const result = await session.activityDetail(row.kind, row.id, {
+    signal: request.signal,
+  });
+  if (
+    !result.ok &&
+    result.error.code === "authentication_rejected" &&
+    settleOwnerAuthenticationRejection(session)
+  )
+    return;
+  if (
+    activeActivityDetailRequest !== request ||
+    activityEpoch !== epoch ||
+    ownerSession !== session ||
+    session.closed ||
+    activityChainId !== chain ||
+    activitySelection?.kind !== row.kind ||
+    activitySelection?.id !== row.id ||
+    activitySelection.page !== page
+  )
+    return;
+  activeActivityDetailRequest = undefined;
+  if (!result.ok) {
+    activityDetail.dataset.detailState = "error";
+    activityDetail.setAttribute("aria-busy", "false");
+    activityDetailTitle.textContent = "Detail unavailable";
+    activityDetailMeta.textContent = "No current detail loaded";
+    activityDetailContent.replaceChildren(
+      textElement(
+        "p",
+        "review-placeholder",
+        activityFailureCopy(result.error.code),
+      ),
+    );
+    return;
+  }
+  const detail = (result.value as BrowserOwnerOperationalActivityDetail)
+    .activity as ActivityRow;
+  if (
+    result.value.vaultId !== page.result.vaultId ||
+    result.value.vaultRevision !== page.result.vaultRevision ||
+    !rowMatchesDetail(row, detail)
+  ) {
+    activityDetail.dataset.detailState = "stale";
+    activityDetail.setAttribute("aria-busy", "false");
+    activityDetailTitle.textContent = "Activity changed; refresh the list";
+    activityDetailMeta.textContent =
+      "The current source no longer matches this retained snapshot";
+    const refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.className = "activity-detail-refresh";
+    refresh.textContent = "Refresh activity";
+    refresh.addEventListener("click", () => void loadActivityPage());
+    activityDetailContent.replaceChildren(
+      textElement(
+        "p",
+        "review-placeholder",
+        "Refresh activity before selecting this row again.",
+      ),
+      refresh,
+    );
+    return;
+  }
+  renderActivityDetail(detail);
+}
+
+activityNav.addEventListener("click", () => {
+  if (ownerSession && !ownerSession.closed && activityVaultAvailable) {
+    for (const control of activityFilters.querySelectorAll<
+      HTMLInputElement | HTMLSelectElement | HTMLButtonElement
+    >("input, select, button"))
+      control.disabled = false;
+    updateActivityFilterAvailability();
+    if (!activityLoaded) void loadActivityPage();
+  }
+});
+activityFilters.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void loadActivityPage();
+});
+activityClear.addEventListener("click", () => {
+  resetActivityFilters();
+  if (ownerSession && !ownerSession.closed && activityVaultAvailable)
+    void loadActivityPage();
+});
+for (const control of [
+  activityKind,
+  activityAssistant,
+  activityOperation,
+  activityProject,
+  activityPolicyVersion,
+  activityFrom,
+  activityTo,
+  activityMutationOperation,
+  activityEventType,
+])
+  control.addEventListener("change", () => {
+    updateActivityFilterAvailability();
+    if (ownerSession && !ownerSession.closed && activityVaultAvailable)
+      void loadActivityPage();
+  });
+activityPageBack.addEventListener("click", () => {
+  if (activityPageIndex > 0) {
+    activityPageIndex -= 1;
+    renderActivityPage();
+  }
+});
+activityPageNext.addEventListener("click", () => {
+  void loadActivityPage(true);
+});
+activityDetailBack.addEventListener("click", () => clearActivityDetail(true));
+activityDetail.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && activitySelection) {
+    event.preventDefault();
+    clearActivityDetail(true);
+  }
+});
+clearActivity();
