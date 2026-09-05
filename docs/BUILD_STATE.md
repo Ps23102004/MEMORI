@@ -1,10 +1,10 @@
 # Build State
 
-## Current authoritative joint UI checkpoint — 2026-09-05
+## Current authoritative final F/G checkpoint — 2026-09-05
 
-Final build state: C2, D2, E, Policy, Context, and Activity UI gates pass in the joint checkpoint. C2 is 25 cells + 36 synthetic cases with cleanup and Axe 0; D2 is 25 + 8; E covers five viewports and two lineage journeys. Source 976/976, a11y 26/26, typecheck, lint, format, built smoke, and deterministic ten-artifact double-build comparison pass. Durable evidence is under `docs/release-evidence/ui-final/`; visual review is adjudicated PASS.
+Final build state: C2, D2, E, Policy, Context, and Activity UI gates pass in the joint checkpoint. C2 is 25 cells + 36 synthetic cases with cleanup and Axe 0; D2 is 25 + 8; E covers five viewports and two lineage journeys. Source 977/977, a11y 26/26, typecheck, lint, format, built smoke, and deterministic ten-artifact double-build comparison pass. Durable evidence is under `release-evidence/ui-final/`; visual review is adjudicated PASS.
 
-F/G remain pending dedicated security scenarios and benchmark publication. This document does not claim measured traversal, identity-spoof, or leakage floors. Root owns staging/commit; no runtime mutation or vault sync is implied.
+F is accepted by the scoped security-scenario report and composite benchmark result; named violating scenarios observed is 0, not a byte-level leakage count. The pure transport/log floor remains NOT_MEASURED. G validation passes; final record/checkpoint and monitor closure remain. Root owns staging/commit; no runtime mutation or private-vault sync is implied.
 
 ## Historical superseded status — 2026-09-05T20:24Z
 

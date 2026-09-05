@@ -417,6 +417,25 @@ describe("owner assistant exact Context Passport preview", () => {
           403,
           "assistant tokens cannot access owner preview",
         );
+        const auditDirectory = path.join(root, "audit");
+        const auditFiles = fs.readdirSync(auditDirectory, {
+          withFileTypes: true,
+        });
+        assert.ok(
+          auditFiles.length > 0 && auditFiles.every((entry) => entry.isFile()),
+        );
+        for (const entry of auditFiles) {
+          const bytes = fs.readFileSync(path.join(auditDirectory, entry.name));
+          for (const canary of [
+            "CONTEXT_EXACT_MARKER",
+            ownerToken,
+            assistantToken,
+          ])
+            assert.ok(
+              !bytes.includes(Buffer.from(canary)),
+              "audit log contains a raw memory or credential canary",
+            );
+        }
       } finally {
         if (daemon !== undefined) await daemon.stop();
         fs.rmSync(base, { recursive: true, force: true });

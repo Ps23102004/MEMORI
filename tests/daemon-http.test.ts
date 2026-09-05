@@ -3553,3 +3553,85 @@ describe(
   },
   ["integration", "security"],
 );
+
+it(
+  "rejects direct HTTP import traversal and symlink candidates without changing the vault",
+  async () => {
+    const f = await portableFixture();
+    try {
+      const record = makeMemory({
+        vaultId: f.authority.manifest.vaultId,
+        canonicalText: "data",
+      });
+      await f.authority.createDurableRecord(record);
+
+      const preview = await request(
+        f.daemon,
+        "POST",
+        "/v1/admin/portable/export/preview",
+        auth(f.ownerToken),
+        JSON.stringify({ filename: "outside.mem" }),
+      );
+      assert.eq(preview.status, 200);
+      const plan = jsonBody(preview);
+      const commit = await request(
+        f.daemon,
+        "POST",
+        "/v1/admin/portable/export/commit",
+        auth(f.ownerToken),
+        JSON.stringify({
+          filename: "outside.mem",
+          planHash: plan.planHash,
+          sourceHash: plan.sourceHash,
+          destinationHash: plan.destinationHash,
+          secretReviewApproved: true,
+        }),
+      );
+      assert.eq(commit.status, 200);
+
+      const outsideFile = path.join(f.outbox, "outside.mem");
+      const outsideBytes = fs.readFileSync(outsideFile);
+
+      if (process.platform !== "win32") {
+        fs.symlinkSync(outsideFile, path.join(f.inbox, "linked.mem"));
+      }
+
+      const inboxEntries = fs.readdirSync(f.inbox).sort();
+      const outboxEntries = fs.readdirSync(f.outbox).sort();
+      const vaultRevision = f.authority.vaultRevision;
+
+      const attacks = [
+        outsideFile,
+        "../portable outbox/outside.mem",
+        "../../escape.mem",
+      ];
+      if (process.platform !== "win32") attacks.push("linked.mem");
+
+      for (const filename of attacks) {
+        const attack = await request(
+          f.daemon,
+          "POST",
+          "/v1/admin/portable/import/preview",
+          auth(f.ownerToken),
+          JSON.stringify({ filename }),
+        );
+        assert.eq(attack.status, 400);
+        assert.eq(
+          (jsonBody(attack).error as { message?: unknown } | undefined)
+            ?.message,
+          "request rejected",
+        );
+        assert.ok(!attack.body.toString("utf8").includes(filename));
+        assert.ok(!attack.body.toString("utf8").includes(f.root));
+        assert.ok(!attack.body.toString("utf8").includes(f.ownerToken));
+        assert.eq(fs.readFileSync(outsideFile), outsideBytes);
+        assert.eq(fs.readdirSync(f.inbox).sort(), inboxEntries);
+        assert.eq(fs.readdirSync(f.outbox).sort(), outboxEntries);
+        assert.eq(f.authority.vaultRevision, vaultRevision);
+      }
+    } finally {
+      await f.close();
+    }
+  },
+  ["integration", "security"],
+);

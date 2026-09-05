@@ -1,10 +1,10 @@
 # MEMORI Orchestration State
 
-## Current authoritative joint UI checkpoint — 2026-09-05
+## Current authoritative final F/G checkpoint — 2026-09-05
 
-Astra orchestrates; PrimeAgent SSD locals run serially; Gemini is supplementary; Terra handles bounded fixes; Luna owns runtime and continuity notes. D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`. C2, D2, E, Policy, Context, and Activity are accepted in the final joint UI checkpoint: C2 25 + 36 with cleanup/Axe 0, D2 25 + 8, E five viewports plus two lineage journeys. Source 976/976, a11y 26/26, typecheck/lint/format, built smoke, and ten-artifact double-build evidence pass. Final visual adjudication is PASS.
+Astra orchestrates; PrimeAgent SSD locals run serially; most work is local with Gemini supplementary; Terra handles bounded fixes; Luna owns runtime and continuity notes. D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`. C2, D2, E, Policy, Context, and Activity are accepted in the final joint UI checkpoint: C2 25 + 36 with cleanup/Axe 0, D2 25 + 8, E five viewports plus two lineage journeys. Source 977/977, a11y 26/26, typecheck/lint/format, built smoke, and ten-artifact double-build evidence pass. Final visual adjudication is PASS.
 
-F/G remain the active release work: dedicated security scenarios and final benchmark publication. Local Qwen traversal testing and the code-only Gemini Low report retry are active; no bypass or security-floor PASS is claimed. Historical superseded states remain below. No vault sync or push is claimed; root owns staging and commit.
+F is accepted by the scoped security report and composite benchmark result; named violating scenarios observed is 0, while the pure transport/log floor remains NOT_MEASURED. G validation is PASS; final record/checkpoint and monitor closure remain. Historical superseded states remain below. No private-vault sync or push is claimed; root owns staging and commit.
 
 ## Historical superseded status — 2026-09-05T20:24Z
 

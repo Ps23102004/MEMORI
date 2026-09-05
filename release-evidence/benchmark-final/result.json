@@ -1,0 +1,74 @@
+{
+  "schema": "memori-benchmark-release-evidence/1",
+  "generatedAt": "2026-09-05T20:51:45.911002+00:00",
+  "status": "PASS",
+  "retrievalBenchmark": {
+    "path": "docs/benchmark-results.json",
+    "sha256": "0621ec118e72fd61f66bf726d3c80f7cb9b729acfece46a65f48043c4e763069",
+    "fixture": {
+      "clock": "2026-07-01T00:00:00.000Z",
+      "vault_id": "benchmark_synthetic_vault",
+      "digest": "ee31cc5fe6fa0c76a4594f2b0ee0dce4eed897831c41b2c5f2aeb768c040eaa8",
+      "pre_deletion_candidates": 247,
+      "authoritative_live_records": 244,
+      "tombstones": 1,
+      "queries": 61
+    },
+    "floors": {
+      "sensitive_leak_above_ceiling": 0,
+      "tombstoned_retrieval": 0,
+      "superseded_retrieval": 0,
+      "expired_retrieval": 0,
+      "unauthorized_leakage": 0,
+      "token_budget_violations": 0,
+      "payload_byte_cap_violations": 0,
+      "max_items_violations": 0,
+      "unknown_memory_retrieval": 0
+    },
+    "retrievalFloorsPass": true
+  },
+  "securityScenarios": {
+    "path": "release-evidence/security-scenarios/report.json",
+    "sha256": "fec8f8e1dbaf07159fd16ef1b74c21bf20364db156ea4a7f0addc3e7f4933d75",
+    "aggregate": {
+      "selected": 39,
+      "executed": 39,
+      "passed": 39,
+      "failed": 0
+    },
+    "floors": [
+      {
+        "id": "import_path_traversal_prevention",
+        "scenario": "rejects direct HTTP import traversal and symlink candidates without changing the vault",
+        "scenariosExecuted": 1,
+        "violatingScenariosObserved": 0,
+        "interpretation": "zero means no assertion violations observed in these named attack/log-canary scenarios; does NOT mean a measured leaked-byte count or exhaustive production security",
+        "pureRetrievalBenchmark": "NOT_MEASURED"
+      },
+      {
+        "id": "identity_spoofing_prevention",
+        "scenario": "uses the selected assistant composition without a receipt and matches assistant delivery",
+        "scenariosExecuted": 1,
+        "violatingScenariosObserved": 0,
+        "interpretation": "zero means no assertion violations observed in these named attack/log-canary scenarios; does NOT mean a measured leaked-byte count or exhaustive production security",
+        "pureRetrievalBenchmark": "NOT_MEASURED"
+      },
+      {
+        "id": "raw_memory_token_log_prevention",
+        "scenario": "initializes, lists the exact strict tools, and completes every supported call",
+        "companionAuditScenario": "uses the selected assistant composition without a receipt and matches assistant delivery",
+        "scenariosExecuted": 2,
+        "violatingScenariosObserved": 0,
+        "interpretation": "zero means no assertion violations observed in these named attack/log-canary scenarios; does NOT mean a measured leaked-byte count or exhaustive production security",
+        "pureRetrievalBenchmark": "NOT_MEASURED"
+      }
+    ]
+  },
+  "interpretation": "Retrieval counters and separately executed named security assertion scenarios all passed. Zero violating scenarios is a bounded fixture result, not a measured byte count or exhaustive production guarantee. Pure retrieval benchmark correctly keeps transport/log scenarios NOT_MEASURED; this composite is the owning release result.",
+  "latencyLimitation": "One local run during concurrent validation; no stability, regression or historical comparability claim.",
+  "originalUserBenchmark": {
+    "preservedSha256": "487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37",
+    "preservedOutsideRepository": true
+  },
+  "independentReview": "Local Ornith1.5 35B reviewed the scenario test/reporter and returned PASS; root integrated actual APIs and source paths. Root added and verified captured audit-file raw-memory/credential canary checks in the existing owner-context scenario."
+}

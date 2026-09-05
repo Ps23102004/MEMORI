@@ -1,0 +1,56 @@
+{
+  "schema": "memori-security-scenario-evidence/1",
+  "kind": "scoped_assertion_scenarios",
+  "generatedAt": "2026-09-05T20:50:32.672Z",
+  "environment": {
+    "node": "v22.23.1",
+    "platform": "darwin",
+    "arch": "arm64"
+  },
+  "sourceHashes": {
+    "scripts/security-scenario-evidence.mjs": "ac1eaa4ac4152823ab3baeb2cf5411118c5f4295c7a6a7a610dd58fa93c1234a",
+    "tests/daemon-http.test.ts": "391bfe227de33cc6648835e702e662b34e1dd92620b47a27224fce06101f5c41",
+    "tests/owner-context-preview.test.ts": "412b909f0a32e1b471c195038b9d342518dcae7c94631b012da4ed9a139cf753",
+    "tests/mcp-bridge.test.ts": "b83cbab5db98202f2e8d188824190fab4ae5fc2ff7cb0e8ae7ddf2a038d36815",
+    "packages/testkit/src/index.ts": "046a89e13be94c64d886d228817742b6546d0a4887b8ef677ecbe90b66f5f7b9",
+    "apps/daemon/src/http.ts": "7749724eadc7da649c56cb23f85329bc4757a19f1b70f50ca13e5dcdbdaf54d3",
+    "apps/daemon/src/authority.ts": "e635f3d348929261667b9aaed42f5f954522284cba8b22885fc4ae07bb905731"
+  },
+  "executionHashes": {
+    "stdoutSha256": "f37f1985fd323fb29e8c5b5c9cfbbfb1a136a45ebb54dc4e17ac852245968895",
+    "stderrSha256": "f99bc42cd1580d4b2cb7e5c23e06374483295c150900dca11e10356b89d5a471"
+  },
+  "aggregate": {
+    "selected": 39,
+    "executed": 39,
+    "passed": 39,
+    "failed": 0
+  },
+  "floor": [
+    {
+      "id": "import_path_traversal_prevention",
+      "scenario": "rejects direct HTTP import traversal and symlink candidates without changing the vault",
+      "scenariosExecuted": 1,
+      "violatingScenariosObserved": 0,
+      "interpretation": "zero means no assertion violations observed in these named attack/log-canary scenarios; does NOT mean a measured leaked-byte count or exhaustive production security",
+      "pureRetrievalBenchmark": "NOT_MEASURED"
+    },
+    {
+      "id": "identity_spoofing_prevention",
+      "scenario": "uses the selected assistant composition without a receipt and matches assistant delivery",
+      "scenariosExecuted": 1,
+      "violatingScenariosObserved": 0,
+      "interpretation": "zero means no assertion violations observed in these named attack/log-canary scenarios; does NOT mean a measured leaked-byte count or exhaustive production security",
+      "pureRetrievalBenchmark": "NOT_MEASURED"
+    },
+    {
+      "id": "raw_memory_token_log_prevention",
+      "scenario": "initializes, lists the exact strict tools, and completes every supported call",
+      "companionAuditScenario": "uses the selected assistant composition without a receipt and matches assistant delivery",
+      "scenariosExecuted": 2,
+      "violatingScenariosObserved": 0,
+      "interpretation": "zero means no assertion violations observed in these named attack/log-canary scenarios; does NOT mean a measured leaked-byte count or exhaustive production security",
+      "pureRetrievalBenchmark": "NOT_MEASURED"
+    }
+  ]
+}

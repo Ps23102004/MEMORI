@@ -1,10 +1,10 @@
 # MEMORI execution plan
 
-## Current authoritative joint UI checkpoint — 2026-09-05
+## Current authoritative final F/G checkpoint — 2026-09-05
 
-D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`. C2, D2, E, Policy, Context, and Activity are accepted in the final joint UI checkpoint. C2 is 25 cells + 36 synthetic cases with cleanup and Axe 0; D2 is 25 cells + 8 synthetic cases; E is five viewports plus two desktop/mobile lineage journeys. Source 976/976, a11y 26/26, typecheck, lint, format, built smoke, and the ten-artifact deterministic double build all pass. Final UI evidence is in `docs/release-evidence/ui-final/`.
+D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`; current UI checkpoint is `5ae3613` pending full-hash resolution. C2, D2, E, Policy, Context, and Activity are accepted in the final joint UI checkpoint. C2 is 25 cells + 36 synthetic cases with cleanup and Axe 0; D2 is 25 + 8; E is five viewports plus two desktop/mobile lineage journeys. Source 977/977, a11y 26/26, typecheck, lint, format, built smoke, and the ten-artifact deterministic double build all pass. Final UI evidence is in `release-evidence/ui-final/`.
 
-Remaining plan is F/G: dedicated security-scenario evidence for path traversal, identity spoofing, and raw-memory/token/log leakage, followed by final benchmark publication and release hardening. Do not infer measured security floors from the source-suite result. Root owns staging and commit of the exact checkpoint files; no push or vault sync is claimed.
+F is accepted from the scoped security-scenario report and composite benchmark result; its named scenario count is zero, not a byte-level leakage measurement. The transport/log benchmark floor remains NOT_MEASURED. G validation is PASS; only final record/checkpoint and monitor closure remain. Root owns staging/commit; no push or private-vault sync is claimed.
 
 ## Historical superseded status — 2026-09-05T20:24Z
 

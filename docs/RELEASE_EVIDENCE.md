@@ -1,10 +1,10 @@
 # MEMORI release evidence
 
-## Current authoritative joint UI checkpoint — 2026-09-05
+## Current authoritative final F/G checkpoint — 2026-09-05
 
-The final joint UI checkpoint is accepted for C2, D2, E, Policy, Context, and Activity. C2 passed 25 cells + 36 synthetic cases with cleanup complete and Axe 0; D2 passed 25 + 8; E passed five viewports plus two desktop/mobile lineage journeys. Source tests are 976/976, a11y 26/26, typecheck/lint/format pass, built smoke passes, and the ten-artifact deterministic double-build comparison passes. Evidence is durable under `docs/release-evidence/ui-final/`. Visual adjudication is PASS with corrected `--surface`, verified scroll/focus endpoints, and no clipping defect.
+The final joint UI checkpoint is accepted for C2, D2, E, Policy, Context, and Activity. C2 passed 25 cells + 36 synthetic cases with cleanup complete and Axe 0; D2 passed 25 + 8; E passed five viewports plus two desktop/mobile lineage journeys. Source tests are 977/977 (`work/g-full-tests-final.log`), a11y 26/26, typecheck/lint/format pass, built smoke passes, and the ten-artifact deterministic double-build comparison passes. Evidence is durable under `release-evidence/ui-final/`. Visual adjudication is PASS with corrected `--surface`, verified scroll/focus endpoints, and no clipping defect.
 
-F/G are not release-complete: the dedicated security-scenario report and final benchmark publication remain. The three benchmark security floors remain unmeasured until their defined harness metrics are published. No vault synchronization is claimed.
+F is release-accepted by `release-evidence/security-scenarios/report.json` and composite `release-evidence/benchmark-final/result.json`: 39 scoped security assertions pass and named violating scenarios observed is 0. The zero is assertion-scoped, not a leaked-byte count or exhaustive production claim; the pure transport/log benchmark floor remains NOT_MEASURED. G validation is PASS, with final record/checkpoint and monitor closure pending. No private-vault synchronization is claimed.
 
 ## Historical superseded release status — 2026-09-05T20:24Z
 

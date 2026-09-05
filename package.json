@@ -41,7 +41,9 @@
     "test:e2e:web-handoff:update-evidence": "node scripts/web-handoff-e2e.mjs --update-evidence",
     "test:e2e:web-recovery": "pnpm --filter @memori/daemon build && pnpm --filter @memori/web build && pnpm test:e2e:web-recovery:built",
     "test:e2e:web-recovery:built": "node scripts/web-recovery-e2e.mjs",
-    "test:e2e:web-recovery:update-evidence": "node scripts/web-recovery-e2e.mjs --update-evidence"
+    "test:e2e:web-recovery:update-evidence": "node scripts/web-recovery-e2e.mjs --update-evidence",
+    "test:security:scenarios": "node scripts/security-scenario-evidence.mjs",
+    "test:security:scenarios:update-evidence": "node scripts/security-scenario-evidence.mjs --update-evidence"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",

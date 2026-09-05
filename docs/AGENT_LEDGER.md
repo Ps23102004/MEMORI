@@ -1,10 +1,10 @@
 # MEMORI agent ledger
 
-## Current authoritative joint UI checkpoint — 2026-09-05
+## Current authoritative final F/G checkpoint — 2026-09-05
 
-Routing remains Astra orchestration, serial PrimeAgent SSD locals, supplementary Gemini, Terra bounded fixes, and Luna runtime/notes. The final joint UI checkpoint accepts C2 (25 + 36, cleanup complete, Axe 0), D2 (25 + 8), E (five viewports and two lineage journeys), Policy, Context, and Activity. Final evidence is `docs/release-evidence/ui-final/`; source 976/976, a11y 26/26, typecheck/lint/format, built smoke, and deterministic ten-artifact double-build checks pass. Visual adjudication PASS includes corrected surface token and keyboard/scroll proof.
+Routing remains Astra orchestration, serial PrimeAgent SSD locals, most implementation through local workers plus Gemini, Terra bounded fixes, and Luna runtime/notes. The final joint UI checkpoint accepts C2 (25 + 36, cleanup complete, Axe 0), D2 (25 + 8), E (five viewports and two lineage journeys), Policy, Context, and Activity. Final evidence is `release-evidence/ui-final/`; source 977/977, a11y 26/26, typecheck/lint/format, built smoke, and deterministic ten-artifact double-build checks pass. Visual adjudication PASS includes corrected surface token and keyboard/scroll proof.
 
-F/G remain pending dedicated security scenarios and benchmark publication. Local Qwen traversal testing and a code-only Gemini Low report retry are active; no security-floor PASS or numeric leakage claim is assigned. Historical worker failures and superseded gate states below remain unchanged.
+F is accepted by `release-evidence/security-scenarios/report.json` and the owning `release-evidence/benchmark-final/result.json`; 39 scoped assertions include audit canaries and named violating scenarios observed 0. This does not mean zero leaked bytes or exhaustive production-log coverage; the pure transport/log floor remains NOT_MEASURED. G validation passes, while final checkpoint/record and monitor closure remain. Historical worker failures and superseded states remain unchanged.
 
 ## Historical superseded status — 2026-09-05T20:24Z
 

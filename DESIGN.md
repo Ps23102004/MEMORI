@@ -95,7 +95,7 @@ components:
 
 Signal Patchbay and the Meter Bridge Operate composition remain the design world. The accepted product now extends that world across owner proposal decisions, explicit selected comparison, Memory Library CRUD/history/supersession, Assistant Profiles and Policy Editor, Context Passport, Activity, Handoffs, and Recovery. These surfaces expose only accepted owner contracts and explicit user actions; no assistant auto-approval or browser-side authority is implied.
 
-D2, E, Policy, Context, and Activity browser evidence are accepted in their stated scopes. C2 is accepted at the joint checkpoint with 25 cells + 36 synthetic cases, cleanup complete, and Axe 0. Final visual adjudication is PASS: the `--surface` correction is verified, keyboard/scroll focus ends at the recorded desktop and mobile endpoints, and no clipping defect remains. Durable final evidence is under `docs/release-evidence/ui-final/`. F/G security scenarios and final benchmark publication remain pending.
+D2, E, Policy, Context, and Activity browser evidence are accepted in their stated scopes. C2 is accepted at the joint checkpoint with 25 cells + 36 synthetic cases, cleanup complete, and Axe 0. Final visual adjudication is PASS: the `--surface` correction is verified, keyboard/scroll focus ends at the recorded desktop and mobile endpoints, and no clipping defect remains. Durable final evidence is under `release-evidence/ui-final/`. F/G security scenarios and final benchmark publication remain pending.
 
 ## Overview
 

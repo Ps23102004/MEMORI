@@ -1,18 +1,19 @@
 # MEMORI Acceptance Matrix
 
-## Current authoritative acceptance status — 2026-09-05
+## Current authoritative final acceptance status — 2026-09-05
 
-| Slice | Current evidence | State |
-| --- | --- | --- |
-| D1 | Accepted checkpoint `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781` | Accepted |
-| C2 | 25 cells + 36 synthetic cases, cleanup complete, Axe 0 | PASS |
-| D2 | 25 cells + 8 synthetic cases, cleanup verified | PASS |
-| E | Five viewports + two desktop/mobile lineage journeys | PASS |
-| Policy / Context / Activity | Final joint UI checkpoint evidence | PASS |
-| Full verification | 976/976, a11y 26/26, typecheck/lint/format, built smoke, double-build comparison | PASS |
-| F/G | Dedicated security scenarios and final benchmark publication | Pending |
+| Slice                       | Current evidence                                                                                          | State                                                 |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| D1                          | Accepted checkpoint `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`                                            | Accepted                                              |
+| C2                          | 25 cells + 36 synthetic cases, cleanup complete, Axe 0                                                    | PASS                                                  |
+| D2                          | 25 cells + 8 synthetic cases, cleanup verified                                                            | PASS                                                  |
+| E                           | Five viewports + two desktop/mobile lineage journeys                                                      | PASS                                                  |
+| Policy / Context / Activity | Final joint UI checkpoint evidence                                                                        | PASS                                                  |
+| Full verification           | 977/977, a11y 26/26, typecheck/lint/format, built smoke, double-build comparison                          | PASS                                                  |
+| F                           | 39 scoped security assertions; composite benchmark result published; named violating scenarios observed 0 | PASS (scoped)                                         |
+| G                           | Final validation and release hardening                                                                    | PASS; final record/checkpoint/monitor closure pending |
 
-The authoritative UI evidence is under `docs/release-evidence/ui-final/`. The three benchmark security floors remain unmeasured until their dedicated metrics are published.
+The authoritative UI evidence is under `release-evidence/ui-final/`; F evidence is under `release-evidence/security-scenarios/` and `release-evidence/benchmark-final/`. The pure transport/log benchmark floor remains NOT_MEASURED; the scoped zero is not a leaked-byte or exhaustive production claim.
 
 ## Historical superseded acceptance status — 2026-09-05T20:24Z
 

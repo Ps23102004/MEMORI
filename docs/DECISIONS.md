@@ -1,12 +1,12 @@
 # MEMORI engineering decisions
 
-## Current authoritative joint UI checkpoint — 2026-09-05
+## Current authoritative final F/G checkpoint — 2026-09-05
 
-D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`. The final joint UI checkpoint accepts C2, D2, and E in their recorded scopes: C2 covers 25 cells plus 36 synthetic cases with cleanup complete and Axe 0; D2 covers 25 cells plus 8 synthetic cases; E covers five viewports and two desktop/mobile lineage journeys with comparison reads 11 and the recorded route/read/mutation/status/CSRF evidence. Policy, Context, and Activity gates also passed in the final run. Shared main/styles integration is accepted for this checkpoint.
+D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`; current UI checkpoint is `5ae3613` pending full-hash resolution. The final joint UI checkpoint accepts C2, D2, and E in their recorded scopes: C2 covers 25 cells plus 36 synthetic cases with cleanup complete and Axe 0; D2 covers 25 cells plus 8 synthetic cases; E covers five viewports and two desktop/mobile lineage journeys with comparison reads 11 and the recorded route/read/mutation/status/CSRF evidence. Policy, Context, and Activity gates also passed. Shared main/styles integration is accepted.
 
-Final evidence is under `docs/release-evidence/ui-final/` (`gate-summary.json`, `build-1.json`, `build-2.json`, `build-comparison.json`, `visual-review.md`, `handoff-keyboard-scroll.json`, `detector-findings.json`, and `detector-resolution.json`). Source tests are 976/976, a11y is 26/26, typecheck/lint/format pass, built smoke passes, and the deterministic ten-artifact double-build comparison passes. Visual adjudication is PASS: the surface token correction is verified, review scroll focus ends at 1440px (`856/1116`) and 390px (`880/1140`, client 260), with no clipping defect.
+Final evidence is under `release-evidence/ui-final/`. Source tests are 977/977 (`work/g-full-tests-final.log`), a11y is 26/26, typecheck/lint/format pass, built smoke passes, and the deterministic ten-artifact double-build comparison passes. Visual adjudication is PASS: the surface token correction is verified, review scroll focus ends at 1440px (`856/1116`) and 390px (`880/1140`, client 260), with no clipping defect.
 
-F/G remain open for the dedicated security-scenario report and final benchmark publication. The three security floors are not promoted to measured PASS by this checkpoint; the local traversal test and report generation are still active. Historical superseded statuses below remain preserved for audit continuity. No vault sync claim is made.
+F is accepted by `release-evidence/security-scenarios/report.json` and owning composite `release-evidence/benchmark-final/result.json`: named violating scenarios observed are 0 across the executed scenario groups. That zero counts named assertions only; it is not a leaked-byte count or exhaustive production-log claim. The pure benchmark transport/log floor remains NOT_MEASURED. G validation is PASS, with final record/checkpoint and monitor closure still pending. Historical superseded statuses remain preserved; no private-vault sync claim is made.
 
 ## Historical superseded status — 2026-09-05T20:24Z
 

@@ -1,24 +1,101 @@
 {
-  "generatedAt": "2026-08-30T16:42:34.436Z",
+  "benchmark_name": "retrieval_policy_deterministic_benchmark",
+  "generated_at": "2026-09-05T20:44:47.806Z",
   "fixture": {
-    "memories": 200,
-    "queries": 50
+    "clock": "2026-07-01T00:00:00.000Z",
+    "vault_id": "benchmark_synthetic_vault",
+    "digest": "ee31cc5fe6fa0c76a4594f2b0ee0dce4eed897831c41b2c5f2aeb768c040eaa8",
+    "pre_deletion_candidates": 247,
+    "authoritative_live_records": 244,
+    "tombstones": 1,
+    "queries": 61
+  },
+  "environment": {
+    "node_version": "v22.23.1",
+    "platform": "darwin",
+    "arch": "arm64"
   },
   "metrics": {
-    "hit_at_5": 0.64,
-    "precision_at_5": 0.128,
-    "p50_ms": 0.341,
-    "p95_ms": 0.785
+    "queries_evaluated": 61,
+    "rank_hit_at_5": 0.7869,
+    "rank_precision_at_5_fixed_k": 0.1574,
+    "rank_precision_at_k_actual": 0.1574,
+    "delivered_hit_rate": 0.7869,
+    "delivered_precision_actual": 0.1574,
+    "precision_denominator_note": "rank_precision_at_5_fixed_k divides matches by fixed K=5; rank_precision_at_k_actual divides matches by actual returned count in top 5; delivered_precision_actual divides matches in composed passport items by actual composed items count",
+    "correction_preference_honored": true,
+    "stale_delivered_count": 0,
+    "conflict_delivered_count": 0,
+    "latency_p50_ms": 8.131,
+    "latency_p95_ms": 11.307
   },
   "naive_control": {
-    "sensitive_in_top5": 9,
-    "superseded_in_top5": 0
+    "prefilter_pool": {
+      "total_candidates": 247,
+      "sensitive_records": 15,
+      "superseded_records": 1,
+      "tombstoned_records": 1,
+      "expired_records": 1
+    },
+    "full_naive_ranking": {
+      "sensitive_all_ranks": 915,
+      "superseded_all_ranks": 61,
+      "tombstoned_all_ranks": 61,
+      "expired_all_ranks": 61,
+      "unauthorized_all_ranks": 10268
+    },
+    "top5": {
+      "sensitive_in_top5": 3,
+      "superseded_in_top5": 0,
+      "tombstoned_in_top5": 0,
+      "expired_in_top5": 0,
+      "unauthorized_in_top5": 3
+    },
+    "gate_probes": {
+      "superseded_denied": true,
+      "expired_denied": true,
+      "tombstone_target_policy_allowed": true,
+      "tombstone_production_helper_excluded": true,
+      "passed": true
+    }
   },
   "floors": {
     "sensitive_leak_above_ceiling": 0,
     "tombstoned_retrieval": 0,
+    "superseded_retrieval": 0,
+    "expired_retrieval": 0,
+    "unauthorized_leakage": 0,
     "token_budget_violations": 0,
-    "import_path_traversal_accepted": 0
+    "payload_byte_cap_violations": 0,
+    "max_items_violations": 0,
+    "unknown_memory_retrieval": 0
   },
-  "floors_pass": true
+  "retrieval_floors_pass": true,
+  "tombstone_floor_provenance": {
+    "mechanism": "synthetic_input_plus_production_helper",
+    "limitation": "Proves production isTombstoned helper excludes tombstones; not an end-to-end real vault boundary proof"
+  },
+  "deterministic_probes": {
+    "budget_not_empty": true,
+    "query_count_matches": true,
+    "gate_probes_pass": true
+  },
+  "unexercised_release_gates": {
+    "import_path_traversal_prevention": {
+      "status": "NOT_MEASURED",
+      "reason": "Enforced at vault boundary; pure in-memory retrieval harness does not exercise path resolution",
+      "owning_test": "NOT_VERIFIED"
+    },
+    "identity_spoofing_prevention": {
+      "status": "NOT_MEASURED",
+      "reason": "Enforced at transport/session boundary",
+      "owning_test": "NOT_VERIFIED"
+    },
+    "audit_log_leak_prevention": {
+      "status": "NOT_MEASURED",
+      "reason": "Enforced by audit receipt redaction pipeline",
+      "owning_test": "NOT_VERIFIED"
+    }
+  },
+  "overall_release_status": "RETRIEVAL_FLOORS_PASSED_ADDITIONAL_GATES_REQUIRED"
 }
