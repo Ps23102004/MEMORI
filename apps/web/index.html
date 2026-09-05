@@ -45,6 +45,13 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         <a id="assistant-nav" class="nav-locked" href="#assistant-profiles"
           >Assistants · locked</a
         >
+        <a
+          id="context-passport-nav"
+          class="nav-locked"
+          href="#assistant-profiles"
+          aria-describedby="context-passport-nav-note"
+          >Context Passport · locked</a
+        >
         <button
           id="quick-capture-open"
           class="quick-capture-nav-btn"
@@ -1020,6 +1027,10 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         aria-labelledby="assistant-title"
         data-assistant-state="locked"
       >
+        <p id="context-passport-nav-note" class="sr-only">
+          Select an enabled assistant profile, then choose Compose Context
+          Passport.
+        </p>
         <header class="library-heading">
           <div>
             <h2 id="assistant-title">Assistant Profiles</h2>
@@ -1077,7 +1088,9 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
           >
             <div class="review-pane-heading">
               <div>
-                <h3 id="assistant-queue-title">Assistant profiles</h3>
+                <h3 id="assistant-queue-title" tabindex="-1">
+                  Assistant profile queue
+                </h3>
                 <p id="assistant-list-meta">No owner data loaded</p>
               </div>
               <button id="assistant-list-retry" type="button" hidden>
@@ -1127,6 +1140,9 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
               </button>
               <button id="assistant-simulate-btn" type="button">
                 Simulate retrieval
+              </button>
+              <button id="assistant-context-preview-btn" type="button">
+                Compose Context Passport
               </button>
               <button id="assistant-enable-disable-btn" type="button">
                 Disable assistant
@@ -1620,6 +1636,131 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
             <div id="assistant-simulate-view" class="assistant-sim-view">
               <p class="review-placeholder">No simulation result yet.</p>
             </div>
+          </div>
+        </div>
+
+        <div
+          id="assistant-context-preview-modal"
+          class="memory-modal"
+          hidden
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="assistant-context-preview-title"
+        >
+          <div
+            class="modal-backdrop"
+            id="assistant-context-preview-backdrop"
+          ></div>
+          <div class="modal-card context-passport-card" role="document">
+            <div class="modal-header">
+              <h3 id="assistant-context-preview-title">Context Passport</h3>
+              <button
+                id="assistant-context-preview-close"
+                type="button"
+                aria-label="Close Context Passport"
+              >
+                ✕
+              </button>
+            </div>
+            <form id="assistant-context-preview-form" novalidate>
+              <p class="form-hint">
+                Owner-only preview of the exact context assembled under this
+                profile’s policy. This does not deliver context to an assistant
+                and creates no receipt.
+              </p>
+              <p id="assistant-context-preview-profile" class="form-hint"></p>
+              <p
+                id="assistant-context-preview-status"
+                class="modal-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+              <div class="form-grid-2">
+                <div>
+                  <label for="as-context-query">Query</label>
+                  <input
+                    id="as-context-query"
+                    type="text"
+                    maxlength="8000"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+                <div>
+                  <label for="as-context-purpose">Purpose</label>
+                  <input
+                    id="as-context-purpose"
+                    type="text"
+                    maxlength="256"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+              </div>
+              <div class="form-grid-2">
+                <div>
+                  <label for="as-context-project">Project id (optional)</label>
+                  <input
+                    id="as-context-project"
+                    type="text"
+                    maxlength="128"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </div>
+                <div>
+                  <label for="as-context-budget"
+                    >Requested token budget (1–20000)</label
+                  >
+                  <input
+                    id="as-context-budget"
+                    type="number"
+                    min="1"
+                    max="20000"
+                    inputmode="numeric"
+                  />
+                </div>
+              </div>
+              <label class="check-control">
+                <input id="as-context-handoff" type="checkbox" />
+                <span>Include active handoff</span>
+              </label>
+              <div class="modal-actions">
+                <button id="as-context-submit" type="submit" class="btn-signal">
+                  Compose exact passport
+                </button>
+                <button id="as-context-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+            <section
+              class="context-passport-output"
+              aria-labelledby="assistant-context-preview-output-title"
+            >
+              <div class="review-pane-heading">
+                <div>
+                  <h4 id="assistant-context-preview-output-title">
+                    Exact assembled context
+                  </h4>
+                  <p>Preview only. No assistant delivery.</p>
+                </div>
+                <button
+                  id="assistant-context-preview-copy"
+                  type="button"
+                  disabled
+                >
+                  Copy exact Markdown
+                </button>
+              </div>
+              <div
+                id="assistant-context-preview-view"
+                class="assistant-context-preview-view"
+              >
+                <p class="review-placeholder">
+                  Compose a passport to inspect the server-assembled Markdown
+                  and structure.
+                </p>
+              </div>
+            </section>
           </div>
         </div>
 

@@ -2,7 +2,7 @@
 
 Mission started 2026-09-05T01:40:11.708211+00:00. Actual collaboration identifiers: GPT-6 Astra → gpt-6-astra; GPT-5.6 Sol → gpt-5.6-sol; GPT-5.6 Terra → gpt-5.6-terra; GPT-5.6 Luna → gpt-5.6-luna.
 
-## AGENT_UNAVAILABLE
+## Initial native-harness availability (corrected scope below)
 
 | Model        | Intended task                          | Failure                                      | Explicit fallback                                    | Reason               |
 | ------------ | -------------------------------------- | -------------------------------------------- | ---------------------------------------------------- | -------------------- |
@@ -11,7 +11,7 @@ Mission started 2026-09-05T01:40:11.708211+00:00. Actual collaboration identifie
 | Qwen 3.8 27B | INIT-ACCEPT and bounded tests          | Not exposed in callable collaboration roster | GPT-5.6 Terra via unavailable GLM 5.2                | User fallback matrix |
 | GLM 5 Turbo  | INIT-MAP and repository reconnaissance | Not exposed in callable collaboration roster | GPT-5.6 Luna                                         | User fallback matrix |
 
-Unsupported models have not been invoked; no output is attributed to them. Invocations will be recorded below with real IDs.
+At the time of these initial assignments the four models had not been invoked. This was a native collaboration roster limitation, not proof that local CLI routes were unavailable. The later wrapper discovery below corrects that incomplete investigation.
 
 ## Initial invocations — 2026-09-05T01:41:32.692690+00:00
 
@@ -79,3 +79,34 @@ Astra independent full working-tree regression541/541, typecheck/lint PASS. A0 a
 - F0 fixture code is independently accepted by Sol and root5/5, with full working-tree541/541 regression; stage as a separate fixture-only prerequisite checkpoint. This does not accept the benchmark harness/artifact/floors.
 - A1-GATE-COMPLETE / prior Terra worker explicitly reached context limit after partial direct HTTP denial/budget assertions. Browser denial/budget/handoff/delayed-response evidence remained absent. No PASS attributed; worker reports no child processes left.
 - /root/context_gate_finish / A1-GATE-FINAL / gpt-5.6-terra: actual fresh no-history invocation with exclusive existing gate + generated screenshot/evidence ownership. Finish browser deep scenarios and managed complete grid execution; root keeps builds/docs/commits. Status dispatched; review pending.
+
+## Local wrapper routing correction and visible roster — 2026-09-05T02:55:07.042918+00:00
+
+The user explicitly directed `glm` for GLM workers and `prime-agent` for the local model, and requested visible model names. Native subagent names now include the model when newly created; the user-facing Model-roster.md tab maps older generic names to actual models. The available collaboration API cannot rename existing subagents or register external CLI workers as native children.
+
+- `/root/gpt_5_6_luna_model_routes`, ROUTES-LOCAL, `gpt-5.6-luna`, researcher: actual invocation inspected installed wrapper/help and only safe model configuration fields; no credentials printed, no files/config changed. Confirmed `glm` uses Claude Code with z.ai and explicit `glm-5.3`, `glm-5.2`, `glm-5-turbo`; Prime supports explicit `lmstudio/qwen3.8:27b-mlx` through a local loopback endpoint. Prime's default is currently cloud GLM, so local calls pin provider/model. This supersedes the earlier implication that missing native IDs justified declaring CLI routes unavailable.
+- ROUTES-LOCAL follow-up, same Luna: verified `--tools ""` plus `--disallowed-tools 'mcp__*'` and restricted mode for supplied-excerpt GLM tasks. Prime calls disable tools/extensions/skills/context discovery. No global settings, installs, model downloads, or service shutdowns authorized or performed.
+- A1-FINISH first Sol review: CHANGES_REQUIRED for absent selected-profile identity and identical mobile form/output screenshots. Terra A1-FINISH-FIX added identity and distinct captures; unit284/284 and context grid25/25 reported. Sol A1-FINISH-VERDICT found identity still cleared by input invalidation; mobile evidence resolved. This is a real defect, not an accepted PASS. GLM5.2 assigned precise fix with no filesystem tools; root will integrate proposed patch and require browser evidence/review.
+- GLM52-A1-PROFILE-FIX, requested `glm-5.2` through `glm`, actual CLI exit0 with modelUsage `glm-5.2` (and `glm-5-turbo` for automatic title generation). Returned only an introductory sentence: result REJECTED as incomplete, no files changed/tests run. Explicit retry uses default permission mode with no tools; no permission bypass.
+- QWEN-A1-ACCEPT, requested `lmstudio/qwen3.8:27b-mlx` through Prime, actual stream identifies model `qwen3.8:27b-mlx`, provider `lmstudio`; bounded request timed out at240s without a completed answer. No result accepted, no files changed/tests run. Targeted stop reported no active session after timeout; no global Prime shutdown. Retry narrows to one supplied profile-invalidation regression with thinking off.
+- A1-DOCUMENT-BRIEF, same Luna, documenter responsibility: updated only existing apps/web/.impeccable/surfaces/apps-web.md from implemented composer. Harness cannot select the skill's packaged documenter agent type; actual Luna is disclosed. Global DESIGN/sidecar unchanged. Scoped formatter run; no tests needed for descriptive surface extension; root review pending.
+
+## External worker results — 2026-09-05T02:58 UTC
+
+- GLM52-A1-PROFILE-FIX retry, `glm-5.2` via glm, 02:52:55–02:54:55Z exit0: exact proposed main.ts and browser gate diff returned. Root integrated without changing logic: clear profile only on resetForm=true; assert identity after fills and composition. ModelUsage confirms glm-5.2; wrapper also invokes glm-5-turbo for session titles (not counted as a meaningful Turbo assignment). Worker ran no tests/tools. Root fullverify/review pending.
+- QWEN profile-audit retry, `qwen3.8:27b-mlx`, provider lmstudio via Prime, 02:54:00–02:57:24Z exit0: completed narrow supplied-code review confirms unconditional purge erases identity and existing pre-fill assertion misses it. Actual final answer accepted for this finding; no tools/edits/tests. Report's classification of an existing browser assertion as source-level was imprecise and is not accepted as a general conclusion about the browser suite.
+- GLM53-RELEASE-PLAN first attempt, `glm-5.3` via glm, 02:52:29–02:55:07Z exit0: incomplete planning/questions from historical excerpts and ambiguous common packet privacy line; no acceptance. Retry02:56:16–02:57:09Z completed concrete gates and B0 proposal. Useful release sequencing/benchmark/offline evidence findings accepted as planning input. Astra rejects receipt/event taxonomy conflation, disabled-assistant semantics applied to owner session, silent unknown-type skipping, and a breaking replacement of existing receipt contract. B0 architecture still requires actual schema inspection and Sol independent review; no model plan is implementation authority by itself.
+- GLMTURBO-ACTIVITY-MAP, `glm-5-turbo` via glm, 02:55:25–02:57:10Z exit0: actual dedicated supplied-code reconnaissance returned route/client map; ownerReceipts lacks a dedicated endpoint response byte bound unlike proposal clients. Accepted mapping within supplied scope only. Astra rejects claim that Activity must not read receipts (the no-append rule belongs to owner Context preview) and suggested outcome-sensitive mutation handling for read-only lists. No code/tests changed.
+- All four requested external model labels now have real completed meaningful results. GLM5.2 authorship is a bounded integrated bug fix, not a claim that it implemented the entire UI; substantial backend/UI/fixture/gate work was Terra. Native Astra/Sol/Terra/Luna remain as previously logged. Model availability and task quality are distinct.
+
+## RAM and continuity delegation
+
+Latest user requests Luna monitor RAM/local context/cache alongside competing Docker processes, maintain model/current/next/resume notes, and verify installed Antigravity/Gemini route without bypassing its approval controls. Actual LUNA-RAM-CONTINUITY follow-up assigned to gpt-5.6-luna; new heavy assignments paused pending initial inspection. Only clearly task-owned workers may be stopped after checkpoint; no global OS cache clearing, user-service kills, downloads, or model auto-installs. Exact vault target is not yet established, so continuity is saved in repository docs and task outputs until confirmed locally. A thread heartbeat `memori-runtime-watch` was created ACTIVE every5minutes for meaningful runtime changes and continuity, quiet when idle/unchanged; it must avoid duplicate Luna workers and pause when mission stops/completes. Gemini label/subscription access not yet verified or invoked.
+
+## A1 accepted integration
+
+Sol final A1-FINISH-VERDICT PASS after current source and regenerated desktop/mobile image inspection. Selected-profile persistence and distinct mobile evidence both resolved; no remaining material finding within assigned scope. Root fullverify exit0:542/542 unique tests,26/26a11y,all production/browser gates. Ten production artifacts match across two builds. A1 checkpoint authorized after exact diff/staging checks; overall P0 incomplete.
+
+Luna runtime snapshot:40% free memory,4.20GiB/5GiB swap used,throttled pages0. Docker VM configured16GiB,no running container stats returned; no user services/cache/global config changed. Gemini3.8 unavailable in live route list; exact advertised fallback antigravity/gemini-3.6-flash-high through omni/OmniRoute assigned bounded no-tools A1 purge review. CLI existence/listing is not a successful model invocation; result pending.
+
+Gemini fallback real dispatch: omni requested antigravity/gemini-3.6-flash-high at03:03:42–03:04:28Z; exit1, API400 unknown provider for model gemini-3.6-flash-high, empty modelUsage. This is a route failure, not a completed Gemini invocation/review. Luna investigating invocation-only correction; no global config/auth changes or approval bypass. Requested Gemini3.8 remains unavailable in model listing.

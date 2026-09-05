@@ -2,21 +2,26 @@
 
 ## Active completion mission (2026-09-04 start)
 
-Baseline `c691cf7` on `main`; root independently re-ran 525/525 tests. The current
-user request supersedes historical model-routing instructions below: Sol, Terra,
-and Luna are actually invoked; unavailable GLM/Qwen models use explicitly logged
-fallbacks. See AGENT_LEDGER.md, EXECUTION_PLAN.md, DECISIONS.md, and
-RELEASE_EVIDENCE.md. Historical checkpoint descriptions remain history.
+Baseline `c691cf7` on `main`; A0 accepted at `8568929`, F0 deterministic
+fixture prerequisite accepted at `c938a60`. A1 Context Passport composer is
+accepted in this checkpoint after Sol final PASS and root `pnpm verify` exit0:
+542/542 unique tests, 26/26 a11y, production artifact smoke, Review and Policy
+browser gates, and 25 populated Context viewport/mode cells with zero Axe issues.
+All ten production artifact path/size/SHA-256 entries match across two builds.
 
-A0 Context backend is accepted at this checkpoint: complete stable delivery hash,
-selected-assistant no-receipt owner preview, strict Node/browser response validation,
-and independent Sol final PASS. Root Context/owner/MCP focused tests passed 11/11.
-The working-tree regression passed 541/541 (includes separately uncheckpointed
-A1 UI and F0 fixtures); typecheck and existing pattern lint passed. A1 UI source
-passed review, but browser denial/budget/handoff/delayed-response evidence remains
-open. Activity, Handoff authoring, Recovery UI, review history, benchmark correction,
-and final release evidence remain required. P0 and MVP are NOT COMPLETE.
-The modified benchmark artifact remains protected and unstaged until its slice.
+Actual worker routes now include native Codex Sol/Terra/Luna, `glm` with explicit
+GLM5.3/5.2/Turbo, and Prime with local `lmstudio/qwen3.8:27b-mlx`. Generic old
+subagent names are mapped in the user-facing model roster; new names include the
+model. Incomplete initial CLI attempts and accepted retries are recorded in
+AGENT_LEDGER.md. Luna owns RAM/continuity monitoring and Antigravity/Gemini route
+discovery; requested Gemini3.8 is not advertised and is not claimed as used.
+Historical model-routing instructions below are superseded by current routing.
+
+Activity UI, Handoff authoring/review UI, Recovery UI, decision history gaps,
+benchmark harness/artifact correction and final P0 release evidence remain
+required. P0 and MVP are NOT COMPLETE. The benchmark artifact retains its initial
+modified bytes and stays unstaged until its dedicated slice. No push performed.
+See EXECUTION_PLAN.md for the exact next bounded B0 architecture packet.
 
 ## Current revision
 

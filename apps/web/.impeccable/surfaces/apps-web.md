@@ -58,6 +58,17 @@ related_targets: []
 - Appearance controls: native controls backed only by local presentation preferences
 - Approved comp: visual reference only, never shipped as a UI background or screenshot
 
+## Context Passport composer
+
+- Operate mode: Context Passport is an owner-only preview action inside the selected assistant profile detail. The profile must be enabled and unexpired; the button remains unavailable for a disabled or expired profile.
+- Authority context: the selected profile id, selected profile detail, current owner session, and current session epoch are the authority for a compose request. A profile change, owner lock, session close, mutation, refresh, or stale request invalidates the preview and aborts its in-flight request.
+- Inputs: query, purpose, optional project id, optional requested token budget, and an `Include active handoff` checkbox. The budget is validated as a positive whole number before submission.
+- Exact outputs: the server result renders policy id/version, effective query/purpose/project, requested/policy/effective budgets, estimated tokens, max items, UTF-8 bytes, truncation, budget-exceeded state, payload hash, active handoff id, canonical Markdown, included item text and section placement, structured inclusion rationale/score/sensitivity/verification/stale/conflict metadata when present, omission counts and omitted memory ids, and structured passport JSON.
+- Text boundary: Markdown, item text, rationale, metadata, and JSON are inserted as text or inert preformatted content. The composer is a preview only; it does not deliver context to an assistant or create a receipt. Copy exposes only the current canonical Markdown after the same session/profile/epoch checks.
+- Privacy purge: closing the modal, changing the selected profile or any compose input, losing owner authority, changing profile state, or clearing the owner session synchronously clears the rendered output, cached Markdown, selected profile association, session association, and copy state, and aborts the active request. Late results are ignored unless request, epoch, session, selected profile, and cached Markdown identity all still match.
+- Responsive and focus behavior: the composer uses the existing modal focus return path; both long Markdown and structured JSON are focusable, pre-wrapped, scrollable text regions. At 640px and below the card uses the viewport-width layout and the copy action expands to the available width.
+- Appearance: the composer inherits the incumbent Signal Patchbay/Meter Bridge surface, field, line, typography, focus, and button tokens. Existing light, dark, high-contrast, reduced-transparency, and reduced-motion behavior remains the source of truth; this extension introduces no new visual tokens.
+
 ## Required states
 
 - Loading

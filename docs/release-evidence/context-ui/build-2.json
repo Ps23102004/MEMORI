@@ -1,0 +1,57 @@
+{
+  "node": "v22.23.1",
+  "pnpm": "9.15.9",
+  "platform": "darwin",
+  "artifacts": [
+    {
+      "path": "apps/cli/dist/index.js",
+      "bytes": 184354,
+      "sha256": "9168c1c8ea51caa27b27629fb1091cf846be09432a27f1c8f8cba1c1f4869b17"
+    },
+    {
+      "path": "apps/daemon/dist/handoff-loader-worker.js",
+      "bytes": 20089,
+      "sha256": "101e8f80fbe10d18b6111647c92365a51295bedfac05fd5ccfbe9f5d77e49e93"
+    },
+    {
+      "path": "apps/daemon/dist/index.js",
+      "bytes": 1476776,
+      "sha256": "3a7437fc8aa4f2ee4636fd175715a68f8ba51fcc0fb79ef5ba91e22f35022854"
+    },
+    {
+      "path": "apps/daemon/dist/proposal-loader-worker.js",
+      "bytes": 18325,
+      "sha256": "18d36fdb91cc2e9fd70117d259ae75c3115a018b9d2cd22a14963cf8231e19ec"
+    },
+    {
+      "path": "apps/daemon/dist/related-record-loader-worker.js",
+      "bytes": 23029,
+      "sha256": "0d9a762e11bf380565ce74e7c3e7ec6b89db479d1c42b4e04600ee46a54bc72b"
+    },
+    {
+      "path": "apps/daemon/dist/server.js",
+      "bytes": 1475488,
+      "sha256": "65bd64bc0395b1cdf885529a1e1fc3eb912b60e4acf734b625738c14272dd323"
+    },
+    {
+      "path": "apps/mcp/dist/index.js",
+      "bytes": 1423936,
+      "sha256": "5ab0d973443e9b9478e23642f37983541492f22d20f5c468129900d53cdc18e2"
+    },
+    {
+      "path": "apps/web/dist/assets/index.css",
+      "bytes": 46764,
+      "sha256": "2e570750262ca1b1079c02405cf94c6e623dab0ba3e6f8750d9d64bd6479664d"
+    },
+    {
+      "path": "apps/web/dist/assets/index.js",
+      "bytes": 295938,
+      "sha256": "dad123737a2a17bc0d439b020a5901af933f240cd1395b62bb46ab6832eeed3e"
+    },
+    {
+      "path": "apps/web/dist/index.html",
+      "bytes": 69749,
+      "sha256": "550ae0a0441209e2272681431e533fecc27a0e08ec6a8f8d6ec6cbf72d7a9cfd"
+    }
+  ]
+}

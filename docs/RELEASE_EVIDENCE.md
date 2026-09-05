@@ -70,3 +70,17 @@ Context hash does not yet bind text; selected-assistant owner exact preview and 
 - A0:8568929, exact stable Context hash and owner preview contract accepted.
 - F0: fixture prerequisite accepted independently5/5; staged separately now. Benchmark harness/quality/security floors still unmeasured and original modified evidence remains untouched.
 - A1: source accepted, final browser verification incomplete; fresh worker continues after prior worker context limit.
+
+## A1 final acceptance — 2026-09-05 UTC
+
+- Terra implemented UI/browser gate; GLM5.2 authored final profile-label invalidation correction integrated by Astra; Qwen independently identified the narrow regression; Sol final independent finish verdict PASS, both material findings resolved. Luna documented the surface extension.
+- Root `pnpm verify` exit0 on final frozen source: typecheck, existing pattern lint, format, build, **542/542** unique tests, **26/26** a11y, built smoke and Review/Policy/Context browser gates. Log work/context-final-verify.log. Earlier attempts stopped at formatting failures and are not PASS.
+- Context:1440×900,1280×800,1024×768,390×844,360×800 × light,dark,actual highcontrast,reduced transparency,reduced motion =25 populated cells; zeroAxe and unknownroutes0. Ordinary cell csrf1/ownerPreview1/profileDetail1/profileList0; deep1024light csrf8/ownerPreview8/profileDetail4/profileList1. Eight expected assistant receipts; owner preview no new receipts. Machine record release-evidence/context-ui/browser-gate.json.
+- Deep cases: owner/HTTP/official-MCP/search exact parity; identity after edits/compose; disabled/expired refusal; effective budget clamp/whole-item trim; handoff target isolation; delayed input/Lock responses, clipboard resolve/reject currentness, closure/reset/policy refresh purge; browser storage/token exclusion. Evidence JSON emits only after daemon/browser/webserver cleanup in finally.
+- Review:5 viewports, axeSeriousCritical0/**axeAll0** after distinct queue landmark; reviewRoutes23,memoryListReads18,memoryDetailReads14,memoryHistoryReads1,memoryCreates2,memoryMutations5,memoryMutationStatusReads1,memoryCsrfCeremonies25.
+- Policy:5 viewports zeroAxe; deep assistantListReads9,assistantDetailReads11,assistantCreates1,assistantMutations8,assistantMutationStatusReads1,assistantConfigReads1,assistantConnectionTests3,assistantSimulations1,assistantCsrfCeremonies13; unexpected0.
+- Historical Review/Policy high-contrast filenames alone do not establish actual high-contrast enablement. New Context gate exercises real app mode. Regenerated old images are regression evidence, not upgraded historical mode claims.
+- Four unique Context PNGs: desktop/mobile form/output; paths/bytes/SHA in release-evidence/context-ui/screenshots.json. Sol visually inspected final images and confirmed identity/distinct captures.
+- Final verify build then independent `pnpm build` exit0: **10/10** exact path/byte/SHA matches in build-1.json/build-2.json. Nodev22.23.1,pnpm9.15.9,darwin. Built smoke starts web/daemon/CLI/API/MCP/backup-restore/workers and cleans up.
+- Protected benchmark SHA remains487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37 and unstaged. Quarantine untouched; no push.
+- Existing lint is a pattern scanner, not full recursive code lint. Activity/Handoff authoring/Recovery/decision history/benchmark/offline release evidence remain open. P0/MVP NOT COMPLETE.

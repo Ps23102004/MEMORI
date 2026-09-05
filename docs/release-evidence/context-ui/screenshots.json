@@ -1,0 +1,22 @@
+[
+  {
+    "path": "docs/screenshots/web-context/web-context-desktop-output.png",
+    "bytes": 105973,
+    "sha256": "91eb0a331cb083fe5bef692b0740f97e6e8cfc0fa76d52cd6d9ee76e721667a7"
+  },
+  {
+    "path": "docs/screenshots/web-context/web-context-desktop-preview.png",
+    "bytes": 64652,
+    "sha256": "9f7b6b324c98cf51cad3cab350fba9872a9401754525774aacd640a7afd6f47c"
+  },
+  {
+    "path": "docs/screenshots/web-context/web-context-mobile-output.png",
+    "bytes": 86456,
+    "sha256": "d22b755f08208699b1beb145be44206751eb0248e9a79122160a2bc2fd609e29"
+  },
+  {
+    "path": "docs/screenshots/web-context/web-context-mobile.png",
+    "bytes": 56043,
+    "sha256": "4f7e7b7155daaaba095d7c14abda39101ad35059e765ba23fa545379aee059dc"
+  }
+]

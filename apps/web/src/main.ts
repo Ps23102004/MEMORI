@@ -34,6 +34,7 @@ import {
   type BrowserOwnerAssistantConfigResult,
   type BrowserOwnerAssistantConnectionTestResult,
   type BrowserOwnerAssistantSimulationResult,
+  type BrowserOwnerAssistantContextPreviewResult,
 } from "@memori/api-client/browser-owner";
 
 import { classifyHealthRecord } from "./health-state.js";
@@ -224,10 +225,12 @@ const qcScopeId = required<HTMLInputElement>("#qc-scope-id");
 
 const assistantProfiles = required<HTMLElement>("#assistant-profiles");
 const assistantNav = required<HTMLAnchorElement>("#assistant-nav");
+const contextPassportNav = required<HTMLAnchorElement>("#context-passport-nav");
 const assistantStatus = required<HTMLElement>("#assistant-status");
 const assistantStatusTitle = required<HTMLElement>("#assistant-status-title");
 const assistantStatusDetail = required<HTMLElement>("#assistant-status-detail");
 const assistantListMeta = required<HTMLElement>("#assistant-list-meta");
+const assistantQueueTitle = required<HTMLElement>("#assistant-queue-title");
 const assistantListRetry = required<HTMLButtonElement>("#assistant-list-retry");
 const assistantList = required<HTMLUListElement>("#assistant-list");
 const assistantRefreshBtn = required<HTMLButtonElement>(
@@ -250,6 +253,9 @@ const assistantConfigBtn = required<HTMLButtonElement>("#assistant-config-btn");
 const assistantTestBtn = required<HTMLButtonElement>("#assistant-test-btn");
 const assistantSimulateBtn = required<HTMLButtonElement>(
   "#assistant-simulate-btn",
+);
+const assistantContextPreviewBtn = required<HTMLButtonElement>(
+  "#assistant-context-preview-btn",
 );
 const assistantEnableDisableBtn = required<HTMLButtonElement>(
   "#assistant-enable-disable-btn",
@@ -344,6 +350,37 @@ const asSimBudget = required<HTMLInputElement>("#as-sim-budget");
 const asSimHandoff = required<HTMLInputElement>("#as-sim-handoff");
 const asSimSubmit = required<HTMLButtonElement>("#as-sim-submit");
 const asSimCancel = required<HTMLButtonElement>("#as-sim-cancel");
+const assistantContextPreviewModal = required<HTMLElement>(
+  "#assistant-context-preview-modal",
+);
+const assistantContextPreviewClose = required<HTMLButtonElement>(
+  "#assistant-context-preview-close",
+);
+const assistantContextPreviewBackdrop = required<HTMLElement>(
+  "#assistant-context-preview-backdrop",
+);
+const assistantContextPreviewForm = required<HTMLFormElement>(
+  "#assistant-context-preview-form",
+);
+const assistantContextPreviewStatus = required<HTMLElement>(
+  "#assistant-context-preview-status",
+);
+const assistantContextPreviewProfile = required<HTMLElement>(
+  "#assistant-context-preview-profile",
+);
+const assistantContextPreviewView = required<HTMLElement>(
+  "#assistant-context-preview-view",
+);
+const assistantContextPreviewCopy = required<HTMLButtonElement>(
+  "#assistant-context-preview-copy",
+);
+const asContextQuery = required<HTMLInputElement>("#as-context-query");
+const asContextPurpose = required<HTMLInputElement>("#as-context-purpose");
+const asContextProject = required<HTMLInputElement>("#as-context-project");
+const asContextBudget = required<HTMLInputElement>("#as-context-budget");
+const asContextHandoff = required<HTMLInputElement>("#as-context-handoff");
+const asContextSubmit = required<HTMLButtonElement>("#as-context-submit");
+const asContextCancel = required<HTMLButtonElement>("#as-context-cancel");
 const assistantStateModal = required<HTMLElement>("#assistant-state-modal");
 const assistantStateClose = required<HTMLButtonElement>(
   "#assistant-state-close",
@@ -406,6 +443,11 @@ let selectedAssistantButton: HTMLButtonElement | undefined;
 let activeAssistantListRequest: AbortController | undefined;
 let activeAssistantDetailRequest: AbortController | undefined;
 let activeAssistantActionRequest: AbortController | undefined;
+let activeAssistantContextRequest: AbortController | undefined;
+let assistantContextEpoch = 0;
+let assistantContextMarkdown: string | undefined;
+let assistantContextAssistantId: string | undefined;
+let assistantContextSession: BrowserOwnerSession | undefined;
 let pendingAssistantStateAction: "enable" | "disable" | undefined;
 const ASSISTANT_SCOPE_KINDS: BrowserOwnerAssistantScope["kind"][] = [
   "global",
@@ -728,6 +770,7 @@ function renderOwnerState(
   libraryRefreshBtn.disabled = !unlocked;
   assistantCreateBtn.disabled = !unlocked;
   assistantRefreshBtn.disabled = !unlocked;
+  assistantContextPreviewBtn.disabled = !unlocked;
 
   if (unlocked) {
     memoryNav.classList.remove("nav-locked");
@@ -735,6 +778,13 @@ function renderOwnerState(
   } else {
     memoryNav.classList.add("nav-locked");
     memoryNav.textContent = "Memory Library · locked";
+  }
+  if (unlocked) {
+    contextPassportNav.classList.remove("nav-locked");
+    contextPassportNav.textContent = "Context Passport";
+  } else {
+    contextPassportNav.classList.add("nav-locked");
+    contextPassportNav.textContent = "Context Passport · locked";
   }
   if (unlocked) {
     assistantNav.classList.remove("nav-locked");
@@ -2366,6 +2416,9 @@ function openModal(modal: HTMLElement, focusTarget?: HTMLElement): void {
 
 function closeActiveModal(): void {
   if (activeModal === undefined) return;
+  if (activeModal === assistantContextPreviewModal) {
+    purgeAssistantContextPreview();
+  }
   activeModal.hidden = true;
   const returnTo = modalReturnFocus;
   activeModal = undefined;
@@ -3205,6 +3258,12 @@ reviewDetailBack.addEventListener("click", () => {
 });
 wireDecisionControls();
 wireMemoryLibraryControls();
+contextPassportNav.addEventListener("click", () => {
+  if (ownerSession === undefined || ownerSession.closed) return;
+  globalThis.setTimeout(() => {
+    assistantQueueTitle.focus({ preventScroll: true });
+  }, 0);
+});
 proposalDetailPanel.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || selectedProposalId === undefined) return;
   event.preventDefault();
@@ -3408,6 +3467,7 @@ function clearAssistantProfiles(state: AssistantLibraryState = "locked"): void {
   activeAssistantListRequest = undefined;
   activeAssistantDetailRequest = undefined;
   activeAssistantActionRequest = undefined;
+  purgeAssistantContextPreview();
   assistantListSnapshot = undefined;
   loadedAssistantProfiles = [];
   selectedAssistantId = undefined;
@@ -3517,6 +3577,7 @@ function renderAssistantList(): void {
 }
 
 async function loadAssistantList(keepAssistantId?: string): Promise<void> {
+  purgeAssistantContextPreview();
   const session = ownerSession;
   if (session === undefined || session.closed) {
     clearAssistantProfiles("locked");
@@ -3573,6 +3634,7 @@ function selectAssistant(
   summary: BrowserOwnerAssistantProfileSummary,
   button: HTMLButtonElement,
 ): void {
+  invalidateAssistantContextPreview();
   if (selectedAssistantButton !== undefined) {
     selectedAssistantButton.removeAttribute("aria-current");
   }
@@ -3899,6 +3961,7 @@ async function submitAssistantPolicy(event: Event): Promise<void> {
     asPolicyScopes,
   ).map((kind) => ({ kind: kind as BrowserOwnerAssistantScope["kind"] }));
   const projectInput = asPolicyProject.value.trim();
+  purgeAssistantContextPreview();
   const mutationId = generateMutationId();
   setModalBusy(asPolicySubmit, assistantPolicyStatus, true);
   const result = await session.mutateAssistantProfile(assistantId, {
@@ -3992,6 +4055,7 @@ async function submitAssistantState(event: Event): Promise<void> {
     clearAssistantProfiles("locked");
     return;
   }
+  purgeAssistantContextPreview();
   const mutationId = generateMutationId();
   setModalBusy(asStateSubmit, assistantStateStatus, true);
   const result = await session.mutateAssistantProfile(assistantId, {
@@ -4086,6 +4150,7 @@ async function submitAssistantExpiry(event: Event): Promise<void> {
     }
     expiresAt = new Date(raw).toISOString();
   }
+  purgeAssistantContextPreview();
   const mutationId = generateMutationId();
   setModalBusy(asExpirySubmit, assistantExpiryStatus, true);
   const result = await session.mutateAssistantProfile(assistantId, {
@@ -4153,6 +4218,7 @@ async function submitAssistantRotate(event: Event): Promise<void> {
     clearAssistantProfiles("locked");
     return;
   }
+  purgeAssistantContextPreview();
   const mutationId = generateMutationId();
   setModalBusy(asRotateSubmit, assistantRotateStatus, true);
   const result = await session.mutateAssistantProfile(assistantId, {
@@ -4511,6 +4577,372 @@ function renderAssistantSimulation(
   assistantSimulateView.appendChild(list);
 }
 
+function purgeAssistantContextPreview(resetForm = true): void {
+  assistantContextEpoch += 1;
+  activeAssistantContextRequest?.abort();
+  activeAssistantContextRequest = undefined;
+  assistantContextMarkdown = undefined;
+  assistantContextAssistantId = undefined;
+  assistantContextSession = undefined;
+  assistantContextPreviewCopy.disabled = true;
+  asContextSubmit.disabled = false;
+  if (resetForm) {
+    assistantContextPreviewForm.reset();
+    assistantContextPreviewProfile.textContent = "";
+  }
+  assistantContextPreviewStatus.textContent = "";
+  assistantContextPreviewStatus.removeAttribute("data-type");
+  assistantContextPreviewView.replaceChildren();
+}
+
+function invalidateAssistantContextPreview(): void {
+  purgeAssistantContextPreview(false);
+  assistantContextPreviewStatus.textContent =
+    "Preview inputs changed. Compose a new exact passport.";
+  assistantContextPreviewStatus.removeAttribute("data-type");
+  const p = document.createElement("p");
+  p.className = "review-placeholder";
+  p.textContent =
+    "The previous preview was cleared because its inputs changed.";
+  assistantContextPreviewView.appendChild(p);
+}
+
+function isCurrentAssistantContextPreview(
+  epoch: number,
+  session: BrowserOwnerSession,
+  assistantId: string,
+  markdown: string,
+): boolean {
+  return (
+    assistantContextEpoch === epoch &&
+    assistantContextSession === session &&
+    ownerSession === session &&
+    !session.closed &&
+    assistantContextAssistantId === assistantId &&
+    selectedAssistantId === assistantId &&
+    assistantContextMarkdown === markdown
+  );
+}
+
+function selectedAssistantCannotCompose(): boolean {
+  const summary = loadedAssistantProfiles.find(
+    (profile) => profile.assistantId === selectedAssistantId,
+  );
+  return selectedAssistantDetail?.enabled !== true || summary?.expired === true;
+}
+
+function appendContextRow(
+  parent: HTMLElement,
+  label: string,
+  value: string,
+): void {
+  const line = document.createElement("div");
+  line.className = "assistant-sim-line";
+  const name = document.createElement("span");
+  name.className = "assistant-policy-label";
+  name.textContent = label;
+  const content = document.createElement("span");
+  content.textContent = value;
+  line.append(name, content);
+  parent.appendChild(line);
+}
+
+interface ContextPassportItemExplanation {
+  section: string;
+  rationale: string;
+  score: number;
+  sensitivity: string;
+  verification: string;
+  stale: boolean;
+  conflict: boolean;
+}
+
+function contextPassportRecord(
+  value: unknown,
+): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return;
+  return value as Record<string, unknown>;
+}
+
+function contextPassportExplanations(
+  structure: unknown,
+): Map<string, ContextPassportItemExplanation> {
+  const root = contextPassportRecord(structure);
+  const items = root === undefined ? undefined : root.items;
+  if (!Array.isArray(items)) return new Map();
+  const explanations = new Map<string, ContextPassportItemExplanation>();
+  for (const item of items) {
+    const entry = contextPassportRecord(item);
+    const explanation =
+      entry === undefined
+        ? undefined
+        : contextPassportRecord(entry.explanation);
+    if (
+      entry === undefined ||
+      explanation === undefined ||
+      typeof entry.ref !== "string" ||
+      typeof entry.section !== "string" ||
+      typeof explanation.section !== "string" ||
+      explanation.section !== entry.section ||
+      typeof explanation.rationale !== "string" ||
+      typeof explanation.score !== "number" ||
+      !Number.isFinite(explanation.score) ||
+      typeof explanation.sensitivity !== "string" ||
+      typeof explanation.verification !== "string" ||
+      typeof explanation.stale !== "boolean" ||
+      typeof explanation.conflict !== "boolean"
+    )
+      continue;
+    explanations.set(entry.ref, {
+      section: explanation.section,
+      rationale: explanation.rationale,
+      score: explanation.score,
+      sensitivity: explanation.sensitivity,
+      verification: explanation.verification,
+      stale: explanation.stale,
+      conflict: explanation.conflict,
+    });
+  }
+  return explanations;
+}
+
+function renderAssistantContextPreview(
+  result: BrowserOwnerAssistantContextPreviewResult,
+): void {
+  assistantContextPreviewView.replaceChildren();
+  const summary = document.createElement("div");
+  summary.className = "assistant-sim-summary";
+  appendContextRow(
+    summary,
+    "Policy",
+    `${result.policyId} · v${result.policyVersion}`,
+  );
+  appendContextRow(
+    summary,
+    "Effective query",
+    result.effectiveQuery ?? "(none)",
+  );
+  appendContextRow(
+    summary,
+    "Effective purpose",
+    result.effectivePurpose ?? "(none)",
+  );
+  appendContextRow(
+    summary,
+    "Effective project",
+    result.effectiveProjectId ?? "(none)",
+  );
+  appendContextRow(
+    summary,
+    "Requested budget",
+    String(result.requestedTokenBudget ?? "policy default"),
+  );
+  appendContextRow(summary, "Policy budget", String(result.policyTokenBudget));
+  appendContextRow(
+    summary,
+    "Effective budget",
+    String(result.effectiveTokenBudget),
+  );
+  appendContextRow(
+    summary,
+    "Estimated tokens",
+    String(result.passport.estimatedTokens),
+  );
+  appendContextRow(summary, "Max items", String(result.maxItems));
+  appendContextRow(summary, "UTF-8 bytes", String(result.utf8Bytes));
+  appendContextRow(summary, "Truncated", result.truncated ? "yes" : "no");
+  appendContextRow(
+    summary,
+    "Budget exceeded",
+    result.passport.budgetExceeded ? "yes" : "no",
+  );
+  appendContextRow(summary, "Payload hash", result.passport.payloadHash);
+  appendContextRow(summary, "Active handoff", result.activeHandoffId ?? "none");
+  assistantContextPreviewView.appendChild(summary);
+
+  const markdownHeading = document.createElement("h5");
+  markdownHeading.textContent = "Canonical Markdown";
+  const markdown = document.createElement("pre");
+  markdown.className = "assistant-context-markdown";
+  markdown.tabIndex = 0;
+  markdown.setAttribute("aria-label", "Exact Context Passport Markdown");
+  markdown.textContent = result.passport.markdown;
+  assistantContextPreviewView.append(markdownHeading, markdown);
+
+  const itemsHeading = document.createElement("h5");
+  itemsHeading.textContent = `Included items (${result.passport.items.length})`;
+  const items = document.createElement("ul");
+  items.className = "assistant-sim-list";
+  const explanations = contextPassportExplanations(result.passport.structure);
+  for (const item of result.passport.items) {
+    const row = document.createElement("li");
+    row.className = "assistant-sim-item";
+    const placement = document.createElement("p");
+    placement.className = "assistant-context-inclusion-placement";
+    placement.textContent = `Included as ${item.ref} in the ${item.section} section: ${item.text}`;
+    row.appendChild(placement);
+    const explanation = explanations.get(item.ref);
+    if (explanation !== undefined && explanation.section === item.section) {
+      const rationale = document.createElement("p");
+      rationale.className = "assistant-context-inclusion-rationale";
+      rationale.textContent = `Rationale: ${explanation.rationale}`;
+      const metadata = document.createElement("p");
+      metadata.className = "assistant-context-inclusion-meta";
+      metadata.textContent =
+        `score: ${explanation.score} · sensitivity: ${explanation.sensitivity} · ` +
+        `verification: ${explanation.verification} · stale: ${explanation.stale ? "yes" : "no"} · ` +
+        `conflict: ${explanation.conflict ? "yes" : "no"}`;
+      row.append(rationale, metadata);
+    } else {
+      const unavailable = document.createElement("p");
+      unavailable.className = "assistant-context-inclusion-meta";
+      unavailable.textContent =
+        "Inclusion explanation was not available in the structured preview.";
+      row.appendChild(unavailable);
+    }
+    items.appendChild(row);
+  }
+  if (result.passport.items.length === 0) {
+    const row = document.createElement("li");
+    row.className = "assistant-sim-item";
+    row.textContent = "No items were included by the effective policy.";
+    items.appendChild(row);
+  }
+  assistantContextPreviewView.append(itemsHeading, items);
+
+  const omissions = document.createElement("p");
+  omissions.className = "assistant-context-omissions";
+  const reasons = Object.entries(result.omittedReasonCounts)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([reason, count]) => `${reason}=${count}`)
+    .join(", ");
+  omissions.textContent = `Omissions: ${reasons || "none"}. Omitted memory IDs: ${result.passport.omittedMemoryIds.join(", ") || "none"}.`;
+  assistantContextPreviewView.appendChild(omissions);
+
+  const structureHeading = document.createElement("h5");
+  structureHeading.textContent = "Structured passport JSON";
+  const structure = document.createElement("pre");
+  structure.className = "assistant-context-markdown";
+  structure.tabIndex = 0;
+  structure.setAttribute(
+    "aria-label",
+    "Exact Context Passport structured JSON",
+  );
+  structure.textContent = JSON.stringify(result.passport.structure, null, 2);
+  assistantContextPreviewView.append(structureHeading, structure);
+}
+
+async function submitAssistantContextPreview(event: Event): Promise<void> {
+  event.preventDefault();
+  const assistantId = selectedAssistantId;
+  const session = ownerSession;
+  if (session === undefined || session.closed || assistantId === undefined) {
+    clearAssistantProfiles("locked");
+    return;
+  }
+  if (selectedAssistantCannotCompose()) {
+    assistantContextPreviewStatus.dataset.type = "error";
+    assistantContextPreviewStatus.textContent =
+      "This profile is disabled or expired, so no Context Passport can be composed.";
+    return;
+  }
+  const budgetRaw = asContextBudget.value.trim();
+  const budget = budgetRaw.length > 0 ? Number(budgetRaw) : undefined;
+  if (budget !== undefined && !positiveSafeInteger(budget)) {
+    assistantContextPreviewStatus.dataset.type = "error";
+    assistantContextPreviewStatus.textContent =
+      "The requested token budget must be a positive whole number.";
+    return;
+  }
+  const epoch = assistantContextEpoch + 1;
+  assistantContextEpoch = epoch;
+  activeAssistantContextRequest?.abort();
+  const request = new AbortController();
+  activeAssistantContextRequest = request;
+  assistantContextMarkdown = undefined;
+  assistantContextPreviewCopy.disabled = true;
+  asContextSubmit.disabled = true;
+  assistantContextPreviewStatus.removeAttribute("data-type");
+  assistantContextPreviewStatus.textContent =
+    "Composing exact server-assembled passport…";
+  const result = await session.contextPreviewAssistant(
+    assistantId,
+    {
+      query: asContextQuery.value.trim() || undefined,
+      purpose: asContextPurpose.value.trim() || undefined,
+      projectId: asContextProject.value.trim() || undefined,
+      tokenBudget: budget,
+      includeActiveHandoff: asContextHandoff.checked || undefined,
+    },
+    { signal: request.signal },
+  );
+  if (
+    activeAssistantContextRequest !== request ||
+    assistantContextEpoch !== epoch ||
+    ownerSession !== session ||
+    session.closed ||
+    selectedAssistantId !== assistantId
+  )
+    return;
+  activeAssistantContextRequest = undefined;
+  asContextSubmit.disabled = false;
+  if (!result.ok) {
+    if (result.error.code === "authentication_rejected") {
+      lockOwnerSession("authentication-rejected");
+      return;
+    }
+    assistantContextPreviewStatus.dataset.type = "error";
+    assistantContextPreviewStatus.textContent = `Passport preview failed: ${result.error.message || result.error.code}`;
+    return;
+  }
+  assistantContextMarkdown = result.value.passport.markdown;
+  assistantContextAssistantId = assistantId;
+  assistantContextSession = session;
+  renderAssistantContextPreview(result.value);
+  assistantContextPreviewCopy.disabled = false;
+  assistantContextPreviewStatus.dataset.type = "ok";
+  assistantContextPreviewStatus.textContent =
+    "Exact Context Passport composed. It has not been delivered to an assistant.";
+}
+
+async function copyAssistantContextPreview(): Promise<void> {
+  const markdown = assistantContextMarkdown;
+  const epoch = assistantContextEpoch;
+  const session = assistantContextSession;
+  const assistantId = assistantContextAssistantId;
+  if (
+    markdown === undefined ||
+    session === undefined ||
+    assistantId === undefined ||
+    !isCurrentAssistantContextPreview(epoch, session, assistantId, markdown)
+  ) {
+    assistantContextPreviewCopy.disabled = true;
+    assistantContextPreviewStatus.dataset.type = "error";
+    assistantContextPreviewStatus.textContent =
+      "No current passport is available to copy.";
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(markdown);
+    if (
+      !isCurrentAssistantContextPreview(epoch, session, assistantId, markdown)
+    )
+      return;
+    assistantContextPreviewStatus.dataset.type = "ok";
+    assistantContextPreviewStatus.textContent =
+      "Exact canonical Markdown copied.";
+  } catch {
+    if (
+      !isCurrentAssistantContextPreview(epoch, session, assistantId, markdown)
+    )
+      return;
+    assistantContextPreviewStatus.dataset.type = "error";
+    assistantContextPreviewStatus.textContent =
+      "Clipboard copy failed. The exact Markdown remains visible for manual copy.";
+  }
+}
+
 function wireAssistantControls(): void {
   wireModal(
     assistantCreateModal,
@@ -4532,6 +4964,11 @@ function wireAssistantControls(): void {
     assistantSimulateModal,
     assistantSimulateClose,
     assistantSimulateBackdrop,
+  );
+  wireModal(
+    assistantContextPreviewModal,
+    assistantContextPreviewClose,
+    assistantContextPreviewBackdrop,
   );
   wireModal(assistantStateModal, assistantStateClose, assistantStateBackdrop);
   wireModal(
@@ -4585,6 +5022,36 @@ function wireAssistantControls(): void {
     void submitAssistantSimulation(event);
   });
   asSimCancel.addEventListener("click", closeActiveModal);
+  assistantContextPreviewBtn.addEventListener("click", () => {
+    const policy = selectedAssistantDetail;
+    if (policy === undefined) return;
+    assistantContextPreviewProfile.textContent = `Selected profile: ${policy.displayName} (${policy.assistantId})`;
+    assistantContextPreviewStatus.textContent = "";
+    assistantContextPreviewStatus.removeAttribute("data-type");
+    if (selectedAssistantCannotCompose()) {
+      assistantContextPreviewStatus.dataset.type = "error";
+      assistantContextPreviewStatus.textContent =
+        "This profile is disabled or expired. Context Passport composition is unavailable until its profile state is restored.";
+    }
+    openModal(assistantContextPreviewModal, asContextQuery);
+  });
+  assistantContextPreviewForm.addEventListener("submit", (event) => {
+    void submitAssistantContextPreview(event);
+  });
+  for (const input of [
+    asContextQuery,
+    asContextPurpose,
+    asContextProject,
+    asContextBudget,
+    asContextHandoff,
+  ]) {
+    input.addEventListener("input", invalidateAssistantContextPreview);
+    input.addEventListener("change", invalidateAssistantContextPreview);
+  }
+  assistantContextPreviewCopy.addEventListener("click", () => {
+    void copyAssistantContextPreview();
+  });
+  asContextCancel.addEventListener("click", closeActiveModal);
   assistantEnableDisableBtn.addEventListener("click", () => {
     const policy = selectedAssistantDetail;
     if (policy === undefined) return;
@@ -4615,6 +5082,7 @@ function wireAssistantControls(): void {
 }
 
 function discardAssistantDetail(): void {
+  purgeAssistantContextPreview();
   const row = selectedAssistantButton;
   if (row !== undefined) {
     row.removeAttribute("aria-current");

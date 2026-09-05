@@ -103,6 +103,17 @@
   box-sizing: border-box;
 }
 
+.sr-only {
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  width: 1px;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 html {
   min-width: 320px;
   scroll-behavior: smooth;
@@ -1743,7 +1754,7 @@ footer p {
 .badge-status-superseded,
 .badge-status-expired {
   border-color: var(--warning);
-  color: var(--warning);
+  color: var(--ink);
 }
 
 .badge-status-deleted {
@@ -2399,4 +2410,82 @@ footer p {
   border-radius: 2px;
   padding: 6px 10px;
   font-size: 0.84rem;
+}
+
+.context-passport-card {
+  max-width: min(920px, calc(100vw - 28px));
+}
+
+.context-passport-card .check-control input {
+  width: 20px;
+  min-height: 20px;
+  padding: 0;
+  flex: 0 0 20px;
+}
+
+.context-passport-output {
+  border-top: 1px solid var(--line);
+  margin-top: 22px;
+  padding-top: 18px;
+}
+
+.assistant-context-preview-view {
+  display: grid;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.assistant-context-preview-view h5 {
+  font-size: 0.86rem;
+  margin: 6px 0 -6px;
+}
+
+.assistant-context-markdown {
+  background: var(--field-sunk);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  margin: 0;
+  max-height: 300px;
+  overflow: auto;
+  padding: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.assistant-context-omissions {
+  color: var(--muted);
+  font-size: 0.84rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.assistant-context-inclusion-placement,
+.assistant-context-inclusion-rationale,
+.assistant-context-inclusion-meta {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.assistant-context-inclusion-rationale {
+  font-weight: 600;
+  margin-top: 6px;
+}
+
+.assistant-context-inclusion-meta {
+  color: var(--muted);
+  font-size: 0.78rem;
+  margin-top: 3px;
+}
+
+@media (max-width: 640px) {
+  .context-passport-card {
+    max-width: calc(100vw - 16px);
+  }
+
+  #assistant-context-preview-copy {
+    width: 100%;
+  }
 }
