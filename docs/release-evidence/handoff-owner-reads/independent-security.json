@@ -1,0 +1,45 @@
+{
+  "model": "gpt-5.6-sol",
+  "route": "native Codex",
+  "verdict": "PASS",
+  "groups": 15,
+  "exitCode": 0,
+  "groupNames": [
+    "keeps assistant peer omission while strict owner current fails malformed JSON candidates",
+    "returns an arbitrary retained baseline in descending order and excludes an identical precommit archive",
+    "treats either absent legacy history level as empty without creating it",
+    "returns a truthful absent ID and rejects noncanonical requested IDs without filesystem effects",
+    "fails the complete history source for orphan, conflict, newer, gap, or unrelated corrupt history",
+    "binds canonical history filenames and supports a current maximum-safe version",
+    "distinguishes proven absence from symlinked or missing current storage",
+    "fails strict current on invalid UTF-8, hash, symlink, and per-file cap while assistant mode omits each peer",
+    "rejects duplicate, reordered, and extra-key owner worker output in the parent",
+    "applies the directory entry cap to history even when excess entries are unrelated",
+    "bounds absent-history parent inventory before accepting an empty source",
+    "rejects a byte-identical current inode replacement between the two current scans",
+    "rejects a byte-identical same-inode rewrite between the two current scans",
+    "rejects a history ancestor swapped after the current scan even when the replacement is empty",
+    "rejects replacement of the current directory even when every capsule file is the same hardlink"
+  ],
+  "typecheckExitCode": 0,
+  "test": {
+    "path": "tests/handoff-file-reader-security.test.ts",
+    "bytes": 24848,
+    "sha256": "4b22283e350ba3eaedfb1f725ea879a76f446d458dc28d36615f891daedabcb3"
+  },
+  "logs": [
+    {
+      "path": "/Users/parthsingh/Documents/Codex/2026-09-04/files-pasted-by-the-user-memori/work/handoff-file-reader-security.log",
+      "bytes": 1419,
+      "sha256": "bb33cb4593337aa19ce1ff15b258918995f29f82103af9ab74bad0e5cb06211a"
+    },
+    {
+      "path": "/Users/parthsingh/Documents/Codex/2026-09-04/files-pasted-by-the-user-memori/work/handoff-file-reader-typecheck.log",
+      "bytes": 124,
+      "sha256": "12f334abe4310df4a8f6bdf867f921e8b24ebffc74b62368ed8f620891753249"
+    }
+  ],
+  "limitations": [
+    "Forced unsupported O_NOFOLLOW, timeout/kill, close failure, exact aggregate/output-cap exhaustion and mid-read descriptor mutation were not newly exercised independently for owner modes; existing shared loader regressions and source review were retained."
+  ]
+}

@@ -1,6 +1,6 @@
 # MEMORI release evidence
 
-Latest accepted gate: B1 Activity UI. Root verify 671/671 unique tests and 26/26 accessibility, all required browser gates, native Sol independent review, and a second-build 10/10 artifact path/size/SHA match are accepted. Evidence: `release-evidence/activity-ui/` plus projectless work logs. Deep browser fixtures do not establish real-backend operation integration; P0/MVP remains incomplete and older entries below are historical.
+Latest accepted gate: C0 strict owner Handoff storage reads on accepted B1 a5cb6d2. Root verify686/686, accessibility26/26, independentSol15/15, three built-worker modes, all four browser gates and ten identical artifacts across two builds PASS. Canonical evidence: release-evidence/handoff-owner-reads/. Twenty-one changed synthetic screenshots hashed. P0/MVP remain incomplete; older entries below are historical.
 
 Baseline recorded 2026-09-05T01:40:11.708211+00:00.
 
@@ -153,3 +153,11 @@ Native Sol final browser evidence records 25 cells (5 viewports × 5 actual mode
 Recent model ledger: Terra 07:17:01 implementation (`index.html`, `main.ts`, `styles.css`, typecheck/build PASS); Sol 07:21:21 browser launch rejected before page creation; Terra 07:26:08 correction (`main.ts`, typecheck/build/raw Prettier/diff PASS); Sol 07:35:20 review CHANGES_REQUIRED on four defects; Luna 07:35:52 edited seven docs; Terra 07:37:13 pagination (`main.ts`, formatting/typecheck/build/diff PASS); Terra 07:47:45 mobile nav (`styles.css`, build/targeted checks/diff PASS); AGY Gemini 3.8 Flash High 07:50:12 static Handoff review (two incorrect claims rejected); Terra 08:05:27 terminal guard (`main.ts`, formatting/typecheck/build/diff PASS); Qwen 07:19:05 fixture audit rejected for invalid fixture kinds, identities, and relationships, then unloaded. GLM 5.3 quota fallback remains Sol. Root observed pressure 1, swap 1890.25 MiB, `models[]` empty.
 
 **B1 is accepted in this checkpoint.** Root recorded actual `pnpm verify` exit 0 and deterministic double-build equality for all 10 artifacts. The accepted B1 commit hash does not yet exist; exact staging/local commit awaits root final review. P0/MVP, C/D/E/F/G, private vault synchronization, and history completeness remain unclaimed.
+
+## C0 final evidence — strict owner storage/read PASS (2026-09-05)
+
+Root FULL verification is PASS and supersedes earlier partial C0 results: actual exit 0, 686/686 tests, 26/26 a11y, typecheck/lint/format/build, smoke coverage, Review 5/Policy 5/Context 25/Activity 25, Axe 0, unknown 0, Context 8 intended assistant receipts, and cleanup. Two builds have identical path/size/SHA manifests. Planned evidence includes `build-1.json`, `build-2.json`, `verification.json`, `independent-security.json`, `built-owner-worker.json`, `context-regression.json`, `activity-regression.json`, and `screenshots.json`; retained logs are in the projectless work directory.
+
+C0 strict owner current/history reads are accepted with the reused worker/descriptor boundary, deep immutable snapshots, strict `.json` candidates, independent parent validation, canonical IDs/versions/hashes/UTF-8, no-follow/inode checks, and private five-field stamps bounded to nonnegative 64-bit values. Arbitrary baselines, contiguous retained history, identical precommit no-ops, bounded trusted legacy absence, and no-mkdir reads are covered. The unchanged 8 MiB raw-source cap and 8 MiB + 64 KiB worker-output cap can conservatively make large valid sources unavailable. Assistant v1 and no history selection remain unchanged; no HTTP/client/writer/UI/backup, refresh, receipt, or event write is claimed. Full C is PARTIAL and P0/MVP are NOT COMPLETE.
+
+Final checkpoint usage reading: 86% of the weekly account window used, 14% remaining. No hard limit or reset redemption. The current bounded C0 slice is verified; preserve the exact next C1 packet and take the requested clean usage pause. Earlier83% readings above remain historical.

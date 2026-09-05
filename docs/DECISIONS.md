@@ -161,3 +161,24 @@ The later native Sol Activity run supersedes the earlier sandbox-blocked attempt
 Additional completed recent records remain attributed in `AGENT_LEDGER.md`: Luna source/runtime and Handoff maps, AGY Activity static acceptance, and Sol Handoff contract reviews. GLM 5.3 quota failure remains a failed invocation with Sol as the explicit fallback; no GLM opinion is claimed. Luna recorded three RAM samples, root/kernel checks, latest root pressure 1 with swap 1890.25 MiB, and `models[]` empty. No private vault synchronization or history completeness is claimed. C0 Handoff storage/read is a plan only; C/D/E/F/G remain required.
 
 **B1 is accepted in this documentation checkpoint.** Root verification exited 0 and the deterministic double-build proof matched all 10 artifacts. The accepted B1 commit hash is not yet created; exact staging/local commit remains pending root final review. C0 storage/read is prepared only; C–G remain pending.
+
+## C0 final checkpoint — strict owner Handoff storage/read accepted (2026-09-05)
+
+C0 storage/read is now ACTIVE and ACCEPTED by the root full verification and double-build checkpoint, preserving accepted A+B and historical truth. This is not full C, P0, or MVP acceptance. Owner current/history reads reuse the existing worker and descriptor boundary through strict `.json` candidate handling; assistant v1 behavior and no-history selection remain unchanged. Snapshots are deeply immutable. Parent validation independently checks mode, arrays, order, deduplication, schema, caps, discriminants, cwd identity, and private `dev`/`ino`/`size`/`mtimeNs`/`ctimeNs` stamps within nonnegative 64-bit bounds. The unchanged 8 MiB raw-source cap and 8 MiB + 64 KiB worker-output cap can make large valid sources unavailable.
+
+History accepts arbitrary retained baselines only when retained versions are contiguous; identical same-version precommit archives are no-ops, while conflicting/newer/gapped/orphan history is unavailable. Legacy history absence is a bounded, twice-observed trusted empty result and never causes `mkdir`. No full-history, cross-process atomicity, or undetectable-ABA claim is made. No HTTP, client, writer, UI, backup, refresh, receipt, event, or read-write change belongs to C0. Full C Handoff authoring/history/approval is PARTIAL; C1 lifecycle/API/client+UI, D recovery/backup, E review gaps, F benchmark policy, and G hardening remain required.
+
+## ADR-C0-001 — Strict owner Handoff reads using the existing boundary
+
+- Date: 2026-09-05.
+- Problem: owner management needs invalid-versus-empty current/history reads while assistant peer-omission behavior remains compatible.
+- Options: reuse the existing worker with strict owner modes; change assistant behavior globally; introduce a second loader.
+- Evidence: existing descriptor/UTF-8/schema/hash/cap primitives, independent Sol findings, root686/686 and15/15 focused evidence, built-v2 checks and matching builds.
+- Models consulted: Terra implementation; Sol architecture/security/tests; Luna source/compatibility maps; AGY earlier static Handoff review; GLM5.2 final bounded patch.
+- Decision: exact owner-v2 modes, strict canonical candidates, private full metadata comparison, bounded trusted absence, immutable results and retained-baseline continuity. Assistantv1 unchanged.
+- Why: closes owner invalid-storage ambiguity using established protections with no new read side effects or loader.
+- Rejected: silent owner omission, unbounded inventory, value-only/dev-ino-only coherence, noncanonical/impossible metadata, cap inflation, full-history or atomicity claims.
+- Security/privacy: owner storage data stays local; no routes, receipts, events or writes added. Handoff backup coverage remains D work.
+- Reversibility: isolated owner modes can be revised without changing assistantv1; later routes have not shipped in this slice.
+- Tests/evidence: docs/release-evidence/handoff-owner-reads/; source and test hashes match the successful root run.
+- Status: C0 accepted; full Handoff/P0/MVP incomplete.

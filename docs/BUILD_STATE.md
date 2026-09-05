@@ -1,6 +1,20 @@
 # Build State
 
-## Active completion mission — current accepted B1 Activity UI slice
+## Active completion mission — accepted C0 owner Handoff storage reads
+
+Mission baseline `c691cf724d6be6c24cb54347baa22d90613dcdfe`; source base `a5cb6d295f6e481a91f625ce0e54bd26890806de` on `main` already accepts B1 Activity UI. This checkpoint accepts C0 storage reads only. A/B and F0 remain accepted; full Handoff phase C and P0/MVP remain incomplete.
+
+Root `pnpm verify` exited 0: **686/686 unique tests**, separate **26/26 accessibility**, typecheck/lint/format/build, production web/daemon/CLI/API/MCP/backup-restore/worker smoke, Review 5, Policy 5, Context 25 and Activity 25. Browser Axe and unexpected routes were zero; Context produced eight intended assistant receipts. Activity deep evidence has 23 cases, 63 list GETs, 10 detail GETs, zero writes/unavailable-vault requests, and zero direct real-daemon owner-read receipt/audit/activity deltas. Deep Activity UI fixtures are synthetic. Cleanup completed. Independent Sol passed 15/15 security groups and built default-v1/owner-current-v2/owner-history-v2 checks. All ten artifact paths/sizes/SHA values matched across two root builds. Evidence: `docs/release-evidence/handoff-owner-reads/`; 21 changed synthetic screenshots hashed, desktop Context output inspected.
+
+C0 reuses the existing worker/descriptor boundary, preserves assistant v1 and keeps history out of assistant selection. Strict owner reads distinguish trusted empty from unavailable, deeply freeze success snapshots, verify canonical candidates/schema/hash/UTF-8 and private file metadata, bind ancestors, and compare current observations around history. History claims continuity only from its earliest retained baseline. Legacy missing history is verified without creating directories. Reads create no receipts, events, recovery work or other writes. The 8 MiB raw-source cap and **8 MiB + 64 KiB worker-output cap** remain unchanged; metadata overhead can cause conservative unavailability. No full-history, cross-process atomicity or undetectable-ABA guarantee is claimed.
+
+Actual Terra workers performed substantial implementation. The final metadata run ended with a provider capacity error after edits and is not a worker PASS. Root integrated Sol's final size guard and formatted the three production files; actual GLM 5.2 fallback returned a matching static patch afterward, with no tests or filesystem access. Sol independently tested; Luna edited continuity records, with root correcting active headings and cap wording. Root observed normal pressure 1, swap 1882.25 MiB and empty Ollama models at 09:17 UTC. No unrelated services/caches changed; private vault destination unknown, no synchronization claimed.
+
+**P0 NOT COMPLETE. MVP NOT COMPLETE.** Next is C1 owner lifecycle/API/client contract review and implementation, then Handoff UI; D Recovery/backup, E Review gaps, F benchmark policy and G hardening remain required. Final account reading 86% used/14% remaining is not a hard limit; no reset was redeemed. Follow the requested §27 procedure: finish this bounded verified checkpoint, preserve the exact C1 packet and pause new phases. Protected benchmark SHA `487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37` remains unstaged; quarantine untouched; no push.
+
+The sections below preserve earlier checkpoint history and do not supersede this active status.
+
+## Historical B1 Activity checkpoint
 
 Mission baseline `c691cf724d6be6c24cb54347baa22d90613dcdfe`; B1 source base `867946487b176e6a5fc5c02aaab4921c62e8a3b8`, branch `main`. This checkpoint accepts B1 Activity UI on top of accepted B0e. A0/A1 Context, F0 fixtures, legacy Activity, operational snapshots, strict mutation replay, and observed operational events remain accepted. The B1 accepted commit hash has not been created; no hash is inferred.
 
@@ -1456,3 +1470,9 @@ The browser-capable native Sol run completed the Activity matrix: 25 viewport/mo
 Recent exact invocations: Terra 07:17:01 implementation; Sol 07:21:21 sandbox-blocked browser attempt (rejected); Terra 07:26:08 corrections; Sol 07:35:20 CHANGES_REQUIRED review; Luna 07:35:52 edited seven docs; Terra 07:37:13 pagination; Terra 07:47:45 mobile nav; AGY Gemini 3.8 Flash High 07:50:12 static Handoff review (two claims rejected); Terra 08:05:27 terminal guard; Qwen 07:19:05 fixture audit rejected for invalid fixture kinds, identities, and relationships and unloaded. Source scopes/tests and dispositions are detailed in `AGENT_LEDGER.md`; GLM 5.3 quota fallback remains Sol. Root observed pressure 1, swap 1890.25 MiB, `models[]` empty.
 
 **B1 is accepted.** Root completed exit-0 `pnpm verify` and the deterministic double-build comparison. C0 storage/read remains unimplemented and planned only; C–G remain pending. Exact staging/local commit awaits root final review.
+
+### C0 final build/state checkpoint (2026-09-05)
+
+The corrected tree’s root FULL verification is PASS: actual exit 0, 686/686 tests, 26/26 a11y, all listed typecheck/lint/format/build and web/daemon/CLI/API/MCP/backup-restore/worker smoke gates, Review 5, Policy 5, Context 25, Activity 25, Axe 0, unknown 0, Context 8 intended assistant receipts, and cleanup. Two builds are byte-identical by path/size/SHA manifest. C0 is limited to strict owner current/history reads and their worker/protocol/security evidence; no routes, clients, writers, UI, or backup payloads were added.
+
+The accepted reader preserves assistant v1 and no-history selection, uses owner current-v2/history-v2 through the reused worker, and returns deep immutable snapshots. Strict candidates, schema/hash/UTF-8, canonical ID/version, no-follow/inode, parent, and private `dev`/`ino`/`size`/`mtimeNs`/`ctimeNs` metadata checks remain active. History is arbitrary-baseline but contiguous-retained only; trusted bounded legacy absence is empty without `mkdir`. The 8 MiB raw-source cap and 8 MiB + 64 KiB worker-output cap are unchanged and can produce unavailable. No full-history, cross-process atomicity, or undetectable-ABA claim is recorded.

@@ -1,6 +1,7 @@
 import type { HandoffCapsuleV1 } from "@memori/schema";
 
 export const HANDOFF_LOADER_PROTOCOL_VERSION = 1;
+export const OWNER_HANDOFF_LOADER_PROTOCOL_VERSION = 2;
 export const MAX_HANDOFF_DIRECTORY_ENTRIES = 1024;
 export const MAX_HANDOFF_ENTRY_NAME_BYTES = 255;
 export const MAX_HANDOFF_TOTAL_RAW_BYTES = 8 * 1024 * 1024;
@@ -30,3 +31,51 @@ export interface HandoffLoaderFailure {
 }
 
 export type HandoffLoaderMessage = HandoffLoaderSuccess | HandoffLoaderFailure;
+
+export type OwnerHandoffLoaderMode = "owner-current" | "owner-history";
+
+export interface OwnerHandoffLoaderCurrentSuccess {
+  version: typeof OWNER_HANDOFF_LOADER_PROTOCOL_VERSION;
+  ok: true;
+  mode: "owner-current";
+  source: "current";
+  cwd: { dev: string; ino: string };
+  capsules: HandoffCapsuleV1[];
+  files: OwnerHandoffLoaderFileIdentity[];
+}
+
+/** Internal owner-v2 observation for binding canonical current files across scans. */
+export interface OwnerHandoffLoaderFileIdentity {
+  id: string;
+  dev: string;
+  ino: string;
+  size: string;
+  mtimeNs: string;
+  ctimeNs: string;
+}
+
+export interface OwnerHandoffHistoryEntry {
+  id: string;
+  version: number;
+  capsule: HandoffCapsuleV1;
+}
+
+export interface OwnerHandoffLoaderHistorySuccess {
+  version: typeof OWNER_HANDOFF_LOADER_PROTOCOL_VERSION;
+  ok: true;
+  mode: "owner-history";
+  source: "history";
+  cwd: { dev: string; ino: string };
+  entries: OwnerHandoffHistoryEntry[];
+}
+
+export interface OwnerHandoffLoaderFailure {
+  version: typeof OWNER_HANDOFF_LOADER_PROTOCOL_VERSION;
+  ok: false;
+  mode: OwnerHandoffLoaderMode;
+}
+
+export type OwnerHandoffLoaderMessage =
+  | OwnerHandoffLoaderCurrentSuccess
+  | OwnerHandoffLoaderHistorySuccess
+  | OwnerHandoffLoaderFailure;

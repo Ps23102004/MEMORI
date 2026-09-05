@@ -9,19 +9,25 @@ import {
 } from "@memori/schema";
 import {
   HANDOFF_LOADER_PROTOCOL_VERSION,
+  OWNER_HANDOFF_LOADER_PROTOCOL_VERSION,
   MAX_HANDOFF_WORKER_WRITE_CALLS,
   MAX_HANDOFF_DIRECTORY_ENTRIES,
   MAX_HANDOFF_ENTRY_NAME_BYTES,
   MAX_HANDOFF_TOTAL_RAW_BYTES,
   MAX_HANDOFF_WORKER_OUTPUT_BYTES,
   type HandoffLoaderFailure,
-  type HandoffLoaderMessage,
   type HandoffLoaderSuccess,
+  type HandoffLoaderMessage,
+  type OwnerHandoffLoaderMessage,
+  type OwnerHandoffLoaderMode,
+  type OwnerHandoffLoaderFileIdentity,
   compareAsciiOrdinal,
 } from "./handoff-loader-protocol.ts";
 
 const READ_CHUNK_BYTES = 16 * 1024;
 const SAFE_ENTRY_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.json$/;
+const SAFE_HISTORY_ENTRY_NAME =
+  /^([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.v([1-9][0-9]*)\.json$/;
 
 class WorkerBoundaryError extends Error {
   readonly bytesRead: number;
@@ -58,9 +64,11 @@ export function readBoundedRegularFile(
   name: string,
   perFileMaxBytes: number,
   aggregateRemainingBytes: number,
+  namePattern = SAFE_ENTRY_NAME,
+  observe?: (identity: Omit<OwnerHandoffLoaderFileIdentity, "id">) => void,
 ): Buffer {
   if (
-    !SAFE_ENTRY_NAME.test(name) ||
+    !namePattern.test(name) ||
     Buffer.byteLength(name, "utf8") > MAX_HANDOFF_ENTRY_NAME_BYTES ||
     !Number.isSafeInteger(perFileMaxBytes) ||
     perFileMaxBytes < 1 ||
@@ -147,6 +155,13 @@ export function readBoundedRegularFile(
       !sameFile(after, pathAfter)
     )
       throw new WorkerBoundaryError();
+    observe?.({
+      dev: after.dev.toString(),
+      ino: after.ino.toString(),
+      size: after.size.toString(),
+      mtimeNs: after.mtimeNs.toString(),
+      ctimeNs: after.ctimeNs.toString(),
+    });
     result = Buffer.concat(chunks, total);
     valid = true;
   } catch {
@@ -165,7 +180,7 @@ export function readBoundedRegularFile(
   return result;
 }
 
-function discoverNames(): string[] {
+function discoverNames(strictPattern?: RegExp): string[] {
   const names: string[] = [];
   let count = 0;
   const directory = fs.opendirSync(".");
@@ -180,8 +195,14 @@ function discoverNames(): string[] {
         Buffer.byteLength(entry.name, "utf8") > MAX_HANDOFF_ENTRY_NAME_BYTES
       )
         throw new WorkerBoundaryError();
-      if (entry.name.endsWith(".json") && SAFE_ENTRY_NAME.test(entry.name))
+      if (!entry.name.endsWith(".json")) continue;
+      if (strictPattern !== undefined && !strictPattern.test(entry.name))
+        throw new WorkerBoundaryError();
+      if (strictPattern === undefined) {
+        if (SAFE_ENTRY_NAME.test(entry.name)) names.push(entry.name);
+      } else {
         names.push(entry.name);
+      }
     }
     directory.closeSync();
     closed = true;
@@ -261,8 +282,81 @@ function load(): HandoffLoaderSuccess {
   };
 }
 
+function loadOwner(mode: OwnerHandoffLoaderMode): OwnerHandoffLoaderMessage {
+  const cwd = fs.statSync(".", { bigint: true });
+  if (!cwd.isDirectory()) throw new WorkerBoundaryError();
+  const history = mode === "owner-history";
+  const names = discoverNames(
+    history ? SAFE_HISTORY_ENTRY_NAME : SAFE_ENTRY_NAME,
+  );
+  const capsules: HandoffCapsuleV1[] = [];
+  const files: OwnerHandoffLoaderFileIdentity[] = [];
+  let totalRawBytes = 0;
+
+  for (const name of names) {
+    let observed: Omit<OwnerHandoffLoaderFileIdentity, "id"> | undefined;
+    const raw = readBoundedRegularFile(
+      name,
+      MAX_HANDOFF_CAPSULE_BYTES,
+      MAX_HANDOFF_TOTAL_RAW_BYTES - totalRawBytes,
+      history ? SAFE_HISTORY_ENTRY_NAME : SAFE_ENTRY_NAME,
+      (identity) => {
+        observed = identity;
+      },
+    );
+    totalRawBytes += raw.byteLength;
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+    const capsule = validateHandoffCapsule(JSON.parse(text));
+    if (history) {
+      if (name !== `${capsule.id}.v${String(capsule.version)}.json`)
+        throw new WorkerBoundaryError();
+    } else if (name !== `${capsule.id}.json`) {
+      throw new WorkerBoundaryError();
+    }
+    capsules.push(capsule);
+    if (!history) {
+      if (observed === undefined) throw new WorkerBoundaryError();
+      files.push({ id: capsule.id, ...observed });
+    }
+  }
+
+  if (!history) {
+    return {
+      version: OWNER_HANDOFF_LOADER_PROTOCOL_VERSION,
+      ok: true,
+      mode,
+      source: "current",
+      cwd: { dev: cwd.dev.toString(), ino: cwd.ino.toString() },
+      capsules: capsules.sort((left, right) =>
+        compareAsciiOrdinal(left.id, right.id),
+      ),
+      files: files.sort((left, right) =>
+        compareAsciiOrdinal(left.id, right.id),
+      ),
+    };
+  }
+  const entries = capsules
+    .map((capsule) => ({ id: capsule.id, version: capsule.version, capsule }))
+    .sort(
+      (left, right) =>
+        compareAsciiOrdinal(left.id, right.id) || right.version - left.version,
+    );
+  return {
+    version: OWNER_HANDOFF_LOADER_PROTOCOL_VERSION,
+    ok: true,
+    mode,
+    source: "history",
+    cwd: { dev: cwd.dev.toString(), ino: cwd.ino.toString() },
+    entries,
+  };
+}
+
 function failure(): HandoffLoaderFailure {
   return { version: HANDOFF_LOADER_PROTOCOL_VERSION, ok: false };
+}
+
+function ownerFailure(mode: OwnerHandoffLoaderMode): OwnerHandoffLoaderMessage {
+  return { version: OWNER_HANDOFF_LOADER_PROTOCOL_VERSION, ok: false, mode };
 }
 
 export function writeAll(
@@ -298,7 +392,7 @@ export function writeAll(
 }
 
 function writeMessage(
-  message: HandoffLoaderMessage,
+  message: HandoffLoaderMessage | OwnerHandoffLoaderMessage,
   writer: WorkerWriter,
 ): boolean {
   const encoded = Buffer.from(JSON.stringify(message), "utf8");
@@ -310,10 +404,10 @@ function writeMessage(
 }
 
 export function runWorker(
-  loader: () => HandoffLoaderSuccess,
+  loader: () => HandoffLoaderSuccess | OwnerHandoffLoaderMessage,
   writer: WorkerWriter,
 ): number {
-  let message: HandoffLoaderMessage;
+  let message: HandoffLoaderMessage | OwnerHandoffLoaderMessage;
   try {
     message = loader();
   } catch {
@@ -333,7 +427,22 @@ function isDirectExecution(): boolean {
 }
 
 if (isDirectExecution()) {
-  process.exitCode = runWorker(load, (descriptor, buffer, offset, length) =>
-    fs.writeSync(descriptor, buffer, offset, length),
-  );
+  const mode = process.argv[2];
+  if (mode === "owner-current" || mode === "owner-history") {
+    process.exitCode = runWorker(
+      () => {
+        try {
+          return loadOwner(mode);
+        } catch {
+          return ownerFailure(mode);
+        }
+      },
+      (descriptor, buffer, offset, length) =>
+        fs.writeSync(descriptor, buffer, offset, length),
+    );
+  } else {
+    process.exitCode = runWorker(load, (descriptor, buffer, offset, length) =>
+      fs.writeSync(descriptor, buffer, offset, length),
+    );
+  }
 }

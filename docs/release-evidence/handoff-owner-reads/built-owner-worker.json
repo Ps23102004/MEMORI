@@ -1,0 +1,30 @@
+{
+  "worker": "/Users/parthsingh/Developer/MEMORI/apps/daemon/dist/handoff-loader-worker.js",
+  "defaultV1": {
+    "version": 1,
+    "ok": true,
+    "capsules": [],
+    "cwdBound": true
+  },
+  "ownerCurrent": {
+    "version": 2,
+    "ok": true,
+    "mode": "owner-current",
+    "source": "current",
+    "capsules": [],
+    "files": [],
+    "cwdBound": true
+  },
+  "ownerHistory": {
+    "version": 2,
+    "ok": true,
+    "mode": "owner-history",
+    "source": "history",
+    "entries": [],
+    "cwdBound": true
+  },
+  "cleanup": "completed",
+  "processExecutions": 3,
+  "workerProcessResults": "All three status 0, no signal, empty stderr; exact envelopes validated.",
+  "wrapperDisposition": "After successful executions/assertions/cleanup, shell wrapper used reserved zsh status variable. Evidence metadata finalized without rerunning; no outer-wrapper exit-0 claim."
+}

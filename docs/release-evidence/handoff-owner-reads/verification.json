@@ -1,0 +1,83 @@
+{
+  "slice": "C0 strict owner Handoff storage reads",
+  "sourceBase": "a5cb6d295f6e481a91f625ce0e54bd26890806de",
+  "recordedAt": "2026-09-05T09:19:14.341780+00:00",
+  "command": "pnpm verify",
+  "exitCode": 0,
+  "uniqueTests": 686,
+  "separateAccessibilityRun": 26,
+  "checks": [
+    "typecheck",
+    "lint",
+    "format:check",
+    "build",
+    "test",
+    "test:a11y",
+    "production smoke",
+    "web-review",
+    "web-policy",
+    "web-context",
+    "web-activity"
+  ],
+  "summaryLines": [
+    "[ran 686/686 in filter=all]",
+    "[ran 26/26 in filter=a11y]",
+    "built artifact e2e passed: web daemon cli api mcp backup-restore workers",
+    "web review e2e passed: viewports=5 axeSeriousCritical=0 axeAll=0 reviewRoutes=23 memoryListReads=18 memoryDetailReads=14 memoryHistoryReads=1 memoryCreates=2 memoryMutations=5 memoryMutationStatusReads=1 memoryCsrfCeremonies=25",
+    "web policy e2e passed: viewports=5 journey=1024x768 axeSeriousCritical=0 reviewRoutesIncluded=false assistantListReads=9 assistantDetailReads=11 assistantCreates=1 assistantMutations=8 assistantMutationStatusReads=1 assistantConfigReads=1 assistantConnectionTests=3 assistantSimulations=1 assistantCsrfCeremonies=13"
+  ],
+  "doubleBuild": {
+    "command": "pnpm build",
+    "exitCode": 0,
+    "equal": true,
+    "artifactCount": 10,
+    "manifests": ["build-1.json", "build-2.json"]
+  },
+  "sourceFiles": [
+    {
+      "path": "apps/daemon/src/handoff-files.ts",
+      "bytes": 24693,
+      "sha256": "a38c2582cbe01efed55c40ad8f18b7cce8de3277a62b80951e53d29e2fa76733"
+    },
+    {
+      "path": "apps/daemon/src/handoff-loader-protocol.ts",
+      "bytes": 2342,
+      "sha256": "e9c1b9a550a6e9d1f9993226b8601d059a7450b9f01b5cccfe059d008352ec73"
+    },
+    {
+      "path": "apps/daemon/src/handoff-loader-worker.ts",
+      "bytes": 12777,
+      "sha256": "d5c2688e19b8a489a5e054bf502a29ed6eee4106b80b63529931bff9326bd58e"
+    },
+    {
+      "path": "tests/handoff-file-reader-security.test.ts",
+      "bytes": 24848,
+      "sha256": "4b22283e350ba3eaedfb1f725ea879a76f446d458dc28d36615f891daedabcb3"
+    }
+  ],
+  "logs": [
+    {
+      "path": "/Users/parthsingh/Documents/Codex/2026-09-04/files-pasted-by-the-user-memori/work/c0-handoff-verify.log",
+      "bytes": 73018,
+      "sha256": "dd67fa3a23c7972f12f62cb47ae40bbc7a51aa38063b80df4132c2be118225a3"
+    },
+    {
+      "path": "/Users/parthsingh/Documents/Codex/2026-09-04/files-pasted-by-the-user-memori/work/c0-handoff-build-2.log",
+      "bytes": 1340,
+      "sha256": "da35a129e4f67d7cfff28a6a7df76c4325fdb78d606db65ef759c2674e1a0eeb"
+    },
+    {
+      "path": "/Users/parthsingh/Documents/Codex/2026-09-04/files-pasted-by-the-user-memori/work/c0-built-owner-worker.log",
+      "bytes": 199,
+      "sha256": "5a269881e410c7a42fdd793c568e1ab458e3641a99495b3aea4ee92d53b2ec5e"
+    }
+  ],
+  "review": "Independent native Sol 15/15 and built-v2 worker verification PASS. Terra implemented; final Terra run ended model capacity error after edits. Root tiny final size guard integrates Sol recommendation; actual GLM5.2 fallback returned matching static patch, no tests or file access.",
+  "limits": [
+    "No owner HTTP/client/writer/UI/backup implementation in C0.",
+    "No full-history, cross-process atomicity, or undetectable ABA guarantee.",
+    "Extra private file metadata may conservatively exhaust the unchanged 8MiB+64KiB worker-output cap.",
+    "Private metadata is constrained to canonical nonnegative 64-bit decimal ranges.",
+    "Handoff backup inclusion awaits D. C1 and remaining C\u2013G still required; P0/MVP not complete."
+  ]
+}
