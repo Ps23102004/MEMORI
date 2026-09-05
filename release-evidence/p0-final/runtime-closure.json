@@ -1,0 +1,23 @@
+{
+  "generatedAt": "2026-09-05T20:56:48.040287+00:00",
+  "heartbeat": "PAUSED",
+  "sampler": "stopped gracefully; exit 0 verified",
+  "lastObservation": {
+    "alerts": [],
+    "free_pct_advisory": 84,
+    "kernel_pressure_level": 1,
+    "pageouts": 48029,
+    "pages_throttled": 0,
+    "pid": 22459,
+    "resident_models": "NAME    ID    SIZE    PROCESSOR    CONTEXT    UNTIL",
+    "swap_free_mib": 1071.12,
+    "swap_used_mib": 4048.88,
+    "ts": "2026-09-05T20:56:21.550645+00:00",
+    "vm_memory_pressure": 0
+  },
+  "localWorkerProcesses": "none observed",
+  "largeLocalModelsResident": false,
+  "unrelatedServicesChanged": false,
+  "privateVaultSync": "destination requested; not performed",
+  "closedAt": "2026-09-05T21:07:08.259416+00:00"
+}

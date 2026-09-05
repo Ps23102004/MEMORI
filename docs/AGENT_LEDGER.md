@@ -1,5 +1,13 @@
 # MEMORI agent ledger
 
+## Current authoritative release — 2026-09-05
+
+**P0 COMPLETE. MVP COMPLETE.** All required product phases A–G pass. Source tests: 977/977; final named security scenario run: 39/39; source accessibility: 26/26; six browser gates, typecheck, lint, format, production smoke, and deterministic comparison of ten artifacts pass. The final audit-canary additions were verified in the 39-scenario run after the full suite. Browser coverage and scoped security limits are recorded in `release-evidence/p0-final/verification.json`.
+
+Accepted checkpoints: D1 `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`; joint UI `5ae36134b91735832b9d343e80e6c049b0c55388`; F benchmark/security `3cefc330a9963ccac45901c590e1d9261dc310b5`. This containing G commit completes the release record. Production source and artifact hashes still match the accepted browser/build evidence. The pure retrieval report correctly leaves transport/log scenarios NOT_MEASURED; the owning composite uses separately executed security assertions, with zero observed scenario violations, without claiming a leaked-byte measurement or exhaustive security coverage.
+
+The runtime heartbeat is PAUSED, the sampler stopped with exit 0, and large local models are unloaded. User browser review is next, followed by GitHub push only after confirmation. No push has occurred. Notes are durable in the project and output files; private-vault synchronization awaits the destination and is not claimed. Optional P1 features remain backlog. All status sections below are historical and are superseded by this release decision.
+
 ## Current authoritative final F/G checkpoint — 2026-09-05
 
 Routing remains Astra orchestration, serial PrimeAgent SSD locals, most implementation through local workers plus Gemini, Terra bounded fixes, and Luna runtime/notes. The final joint UI checkpoint accepts C2 (25 + 36, cleanup complete, Axe 0), D2 (25 + 8), E (five viewports and two lineage journeys), Policy, Context, and Activity. Final evidence is `release-evidence/ui-final/`; source 977/977, a11y 26/26, typecheck/lint/format, built smoke, and deterministic ten-artifact double-build checks pass. Visual adjudication PASS includes corrected surface token and keyboard/scroll proof.

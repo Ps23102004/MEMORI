@@ -1,0 +1,1 @@
+built artifact e2e passed: web daemon cli api mcp backup-restore workers

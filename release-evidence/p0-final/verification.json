@@ -1,0 +1,136 @@
+{
+  "schema": "memori-p0-release-verification/1",
+  "generatedAt": "2026-09-05T21:07:08.259416+00:00",
+  "decision": "P0 COMPLETE; MVP COMPLETE",
+  "sourceCheckpoint": "3cefc330a9963ccac45901c590e1d9261dc310b5",
+  "checkpoints": {
+    "missionStart": "c691cf724d6be6c24cb54347baa22d90613dcdfe",
+    "backupRecovery": "bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781",
+    "jointUi": "5ae36134b91735832b9d343e80e6c049b0c55388",
+    "benchmarkSecurity": "3cefc330a9963ccac45901c590e1d9261dc310b5"
+  },
+  "sourceTests": {
+    "status": "PASS",
+    "passed": 977,
+    "total": 977,
+    "log": "full-tests.txt",
+    "scope": "Full unit/integration/security/a11y test inventory in one all-filter run. Final extra audit canary assertions were then rerun in the 39-scenario security gate."
+  },
+  "accessibility": {
+    "status": "PASS",
+    "sourceTests": 26,
+    "browserAxeViolations": 0
+  },
+  "staticChecks": {
+    "typecheck": "PASS",
+    "lint": "PASS",
+    "format": "PASS; final documentation closure check attached separately"
+  },
+  "build": {
+    "status": "PASS",
+    "artifactCount": 10,
+    "equalManifests": true,
+    "currentArtifactHashesVerified": true,
+    "build1": "release-evidence/ui-final/build-1.json",
+    "build2": "release-evidence/ui-final/build-2.json",
+    "comparison": "release-evidence/ui-final/build-comparison.json",
+    "productionSmoke": "PASS including web, daemon, CLI, API, MCP, backup/restore and workers; startup/shutdown/port-release checked"
+  },
+  "browser": {
+    "status": "PASS",
+    "gates": ["Handoff", "Recovery", "Review", "Policy", "Context", "Activity"],
+    "viewports": ["1440x900", "1280x800", "1024x768", "390x844", "360x800"],
+    "appearanceGrid": [
+      "light",
+      "dark",
+      "high contrast",
+      "reduced transparency",
+      "reduced motion"
+    ],
+    "handoff": { "gridCells": 25, "syntheticCases": 36 },
+    "recovery": { "gridCells": 25, "syntheticCases": 8 },
+    "review": { "viewports": 5, "supersessionJourneys": 2 },
+    "evidence": "release-evidence/ui-final/gate-summary.json",
+    "sourceHashesStillMatch": true,
+    "scope": "Grid and lifecycle details remain in each actual gate; Review/Policy use their recorded viewport and appearance journeys, not an invented full Cartesian grid."
+  },
+  "benchmark": {
+    "status": "PASS",
+    "compositePath": "release-evidence/benchmark-final/result.json",
+    "sha256": "a2799919fef122b3e88cccef6ed14bf1b589da0b87de1032e69f290143297d69",
+    "securityAssertions": 39,
+    "scope": "Retrieval counters and separately executed named security assertion scenarios all passed. Zero violating scenarios is a bounded fixture result, not a measured byte count or exhaustive production guarantee. Pure retrieval benchmark correctly keeps transport/log scenarios NOT_MEASURED; this composite is the owning release result.",
+    "latencyLimitation": "One local run during concurrent validation; no stability, regression or historical comparability claim."
+  },
+  "scan": {
+    "status": "PASS",
+    "review": "scan-review.md",
+    "credentialPatternMatches": 0
+  },
+  "runtime": {
+    "generatedAt": "2026-09-05T20:56:48.040287+00:00",
+    "heartbeat": "PAUSED",
+    "sampler": "stopped gracefully; exit 0 verified",
+    "lastObservation": {
+      "alerts": [],
+      "free_pct_advisory": 84,
+      "kernel_pressure_level": 1,
+      "pageouts": 48029,
+      "pages_throttled": 0,
+      "pid": 22459,
+      "resident_models": "NAME    ID    SIZE    PROCESSOR    CONTEXT    UNTIL",
+      "swap_free_mib": 1071.12,
+      "swap_used_mib": 4048.88,
+      "ts": "2026-09-05T20:56:21.550645+00:00",
+      "vm_memory_pressure": 0
+    },
+    "localWorkerProcesses": "none observed",
+    "largeLocalModelsResident": false,
+    "unrelatedServicesChanged": false,
+    "privateVaultSync": "destination requested; not performed",
+    "closedAt": "2026-09-05T21:07:08.259416+00:00"
+  },
+  "requiredProductRemaining": [],
+  "followupActions": [
+    "User browser review, then GitHub push on confirmation",
+    "Copy notes into user vault once its destination is provided"
+  ],
+  "optionalBacklog": [
+    "Ollama intelligence",
+    "Additional import adapters",
+    "Multi-vault",
+    "Encryption",
+    "Tauri and global hotkey"
+  ],
+  "push": "Not performed; user review requested first",
+  "evidenceFiles": {
+    "full-tests.txt": {
+      "sha256": "fb0444bf22908b179b8c6339652cf3ff2acc03c07febabdb4e322f606b00a492",
+      "bytes": 72779
+    },
+    "built-smoke.txt": {
+      "sha256": "a0269fb05096de718b0258f6310e36188d21a02fc8f5701697117c6b8f191bf5",
+      "bytes": 73
+    },
+    "security-scenarios.txt": {
+      "sha256": "76b0c5f48e6c884fc08060e172faa8300ebaf8b405e54e06694324372d817d4d",
+      "bytes": 130
+    },
+    "source-pattern-scan.txt": {
+      "sha256": "0cfb4f848667eb777d9cd0da58d1e6041fae1d5a8757caf7faeeb348a42b64ac",
+      "bytes": 70061
+    },
+    "secret-scan.json": {
+      "sha256": "2f854b49491d5be18f9211acf278cc21bcb8103001795cce85db355dff5de81a",
+      "bytes": 557
+    },
+    "runtime-closure.json": {
+      "sha256": "a89a2b1d12bc2c34e4c1c51372374ed0d4882157e7920a2e01c7fa28fc1be2f5",
+      "bytes": 748
+    },
+    "scan-review.md": {
+      "sha256": "2dc50a0485442b5700c533e675378365309fa8bf561bdb12893b5ee27d06a655",
+      "bytes": 1837
+    }
+  }
+}

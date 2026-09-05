@@ -1,5 +1,13 @@
 # MEMORI engineering decisions
 
+## Current authoritative release — 2026-09-05
+
+**P0 COMPLETE. MVP COMPLETE.** All required product phases A–G pass. Source tests: 977/977; final named security scenario run: 39/39; source accessibility: 26/26; six browser gates, typecheck, lint, format, production smoke, and deterministic comparison of ten artifacts pass. The final audit-canary additions were verified in the 39-scenario run after the full suite. Browser coverage and scoped security limits are recorded in `release-evidence/p0-final/verification.json`.
+
+Accepted checkpoints: D1 `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`; joint UI `5ae36134b91735832b9d343e80e6c049b0c55388`; F benchmark/security `3cefc330a9963ccac45901c590e1d9261dc310b5`. This containing G commit completes the release record. Production source and artifact hashes still match the accepted browser/build evidence. The pure retrieval report correctly leaves transport/log scenarios NOT_MEASURED; the owning composite uses separately executed security assertions, with zero observed scenario violations, without claiming a leaked-byte measurement or exhaustive security coverage.
+
+The runtime heartbeat is PAUSED, the sampler stopped with exit 0, and large local models are unloaded. User browser review is next, followed by GitHub push only after confirmation. No push has occurred. Notes are durable in the project and output files; private-vault synchronization awaits the destination and is not claimed. Optional P1 features remain backlog. All status sections below are historical and are superseded by this release decision.
+
 ## Current authoritative final F/G checkpoint — 2026-09-05
 
 D1 remains accepted at `bbc9aa17a6fb5ee93d461fbbca0fef4be6bc1781`; current UI checkpoint is `5ae3613` pending full-hash resolution. The final joint UI checkpoint accepts C2, D2, and E in their recorded scopes: C2 covers 25 cells plus 36 synthetic cases with cleanup complete and Axe 0; D2 covers 25 cells plus 8 synthetic cases; E covers five viewports and two desktop/mobile lineage journeys with comparison reads 11 and the recorded route/read/mutation/status/CSRF evidence. Policy, Context, and Activity gates also passed. Shared main/styles integration is accepted.

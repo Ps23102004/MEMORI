@@ -1,0 +1,985 @@
+
+> memori@0.0.0 test /Users/parthsingh/Developer/MEMORI
+> node --conditions=source --experimental-strip-types scripts/run-tests.mjs
+
+  ok   accepts exact loopback URL forms and rejects unsafe shapes without echoing them
+  ok   loads only secure regular credential files and sanitizes every failure
+  ok   ignores legacy raw-token environment input in production adapters
+(node:216) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok   connects through IPv4, localhost, and IPv6 loopback when bindable
+  ok   uses one bearer identity and exact canonical methods without request identity
+  ok   strictly parses bounded owner proposal reads without retries or route escape
+  ok   distinguishes timeout, Node TimeoutError signals, caller abort, and lifetime abort
+  ok   decodes split multibyte UTF-8 with one streaming decoder
+  ok   enforces response caps from Content-Length and while streaming
+  ok   rejects malformed encoding, JSON, and non-object envelopes without content leaks
+  ok   sanitizes network failure details
+  ok   rejects 302, 307, and 308 without following or resending private bodies
+  ok   makes a single attempt for proposal mutations and sanitizes server errors
+  ok   routes the exact portable owner surface and validates content-free results
+  ok   routes the exact backup and isolated-restore owner surface
+  ok   strictly validates backup responses and never retries mutations
+  ok   accepts bounded portable samples while rejecting unstructured conflict text
+  ok   enforces method-exact plans, positive versions, and mutation-result invariants
+  ok   rejects hostile portable responses and reports post-dispatch ambiguity without retry
+  ok   keeps an applied rotation replayable when the primary event append fails
+  ok   persists successful create and policy mutation outcomes when the event append fails
+  ok   records the primary event exactly once on fully successful operations
+  ok   strictly validates tombstones and keeps the first target row authoritative
+  ok   rejects oversized, flooded, invalid UTF-8, blank, and duplicate committed rows
+  ok   rejects duplicate receipt identifiers on read and append
+  ok   ignores and truncates an uncommitted tail and rolls back a partial write
+  ok   tightens modes and fails closed without no-follow or across an absent-file symlink race
+  ok   restores an absent vault with byte-identical backup authority
+  ok   restores modern owner audit events without runtime mutation registries
+  ok   preserves the exact Markdown emitted by the live Authority writer
+  ok   rejects vault mismatch and every pre-existing destination
+  ok   rejects linked source files and insecure source directories
+  ok   removes only its exact empty reservation after a parent swap
+  ok   fails before writing if the private parent is replaced after mkdir
+  ok   blocks normal vault opening while a durable restore is pending
+  ok   publishes tombstones first and preserves unknown recovery state
+  ok   reports no pending recovery after committed cleanup
+  ok   resumes an exact pending COMMIT after its publication link fails
+  ok   fails closed on a partial pending COMMIT
+  ok   recovers when COMMIT is linked but its pending name remains
+  ok   preserves a byte-identical replacement pending COMMIT inode
+  ok   does not normalize a proven intent pair before full validation
+  ok   rejects external hard links to final transaction authority
+  ok   rolls back exact complete staging when intent publication fails
+  ok   recovers cleanup after staged backup removal
+  ok   preserves unjournaled deterministic restore slots
+  ok   recovers both sides of final transaction-directory removal
+  ok   prepares deterministic plans and retains a strict bounded registry
+  ok   rejects stale backup bytes and a replaced destination parent before mutation
+  ok   keeps pending status restart-safe and recovers without the source backup
+  ok   loads deterministic complete authority without mutating the source
+  ok   allows each audit log to be independently absent
+  ok   rejects malformed, wrongly bound, and unknown included authority
+  ok   validates tombstoned residual records before suppressing them
+  ok   rejects duplicate log identities, future receipts, unsupported events, and partial tails
+  ok   rejects symlinked included files and required directories without following
+  ok   rejects excluded metadata misplaced inside the strict audit authority
+  ok   detects a same-inode manifest mutation at final revalidation
+  ok   loads modern owner audit events from disk strictly
+  ok   backs up a vault with any combination of excluded runtime mutation registries
+  ok   rejects an excluded registry owned by another user
+  ok   charges excluded registry sizes to the aggregate source budget
+  ok   rejects tampered excluded runtime mutation registries without following
+  ok   rejects a replaced registry or changed audit inventory at revalidation
+  ok   never follows or chmods a pre-existing backups symlink
+  ok   migrates an exact owner legacy backup directory through its descriptor
+  ok   publishes canonical bytes once with a private mode and no temp residue
+  ok   rejects unsafe leaves, insecure parents, and every existing target
+  ok   completes partial writes and cleans exact owned state after write faults
+  ok   rolls back the exact linked target after a post-link failure
+  ok   detects temp mutation and preserves a replacement target outside rollback authority
+  ok   treats final parent close as part of publication and rolls back
+  ok   keeps the original root and backup inode bound across load and publication
+  ok   makes every long-held guard close part of publication success
+  ok   allows only the owner and returns a content-free local publication receipt
+  ok   closes new admission and drains an already active read through its receipt
+  ok   backs up cleanly after ownerCreateHandoff writes handoff-mutations.jsonl without claiming full handoff backup
+  ok   normal restore matches exact fileHash, byteLength, and V1 roundtrip
+  ok   fault after removal of incoming.mbak is recovered cleanly
+  ok   terminal stage removal fault timing: before
+  ok   terminal stage removal fault timing: after
+  ok   inspectIsolatedRestoreStatus resolves complete with V1 bindings after backup deletion
+  ok   recovers a V2 restore interrupted after tombstone-first output publication without changing source authority
+  ok   preserves V2 framing through an isolated restore strict round trip
+  ok   restores populated handoffs and history across an isolated roundtrip with exact bytes and schemas
+  ok   retains populated current and v3/v4 history through isolated restore and strict owner reads
+  ok   omits a normal tombstoned live handoff, and rejects a tombstoned archive row
+  ok   keeps V1 header framing and reserved-zero rejection while dispatching V2 explicitly
+  ok   rejects an oversized declared Handoff section from the header before decoding it
+  ok   rejects duplicate, conflicting, orphan, and gapped V2 Handoff topology
+  ok   publishes and inspects a canonical V2 archive without V1 fallback
+  ok   preserves golden V1 bytes while V2 uses explicit eight-section framing
+  ok   rejects V2 framing corruption before exposing a bundle
+  ok   normalizes fresh deterministic components and preserves authoritative order
+  ok   returns fresh immutable-normalized data and a stable content hash
+  ok   suppresses tombstoned input records but rejects tombstoned records in validated bundles
+  ok   rejects tampering, unknown fields, and inconsistent checksums
+  ok   rejects inherited, accessor, symbol, sparse, cyclic, non-finite, and malformed Unicode inputs
+  ok   enforces vault identity, duplicate authority, and declared bounds
+  ok   supports the exact six-event union and rejects impossible event states
+  ok   round-trips every legitimate modern owner audit event through bytes
+  ok   rejects owner memory mutations with missing, surplus, or invalid targets
+  ok   accepts only coherent proposal decision application groups
+  ok   rejects unknown assistant mutation operations and invented fields
+  ok   rejects forged modern event kinds and secret canaries without echo
+  ok   enforces aggregate and component bytes before later semantic failures
+  ok   treats final LF as component bytes outside the exact JSON row limit
+  ok   serializes fixed framing with canonical final-LF sections and rejects malformed bytes
+  ok   round-trips through stable parse/hash without retaining input aliases
+  ok   returns canonical byte-equivalent content and a stable digest
+  ok   contains canonically valid records and a durable deletion tombstone
+  ok   has benchmark-scale active data, lifecycle coverage, and labeled queries
+  ok   derives every label from its active target and prefers the correction
+  ok   offers a lexical deletion control before authority filtering
+  ok   is deterministic apart from timestamps/latencies and writes nothing when disabled
+  ok   default benchmark writes only the ignored artifact and preserves canonical evidence
+  ok   rejects an unknown CLI argument without creating or changing benchmark outputs
+  ok   rejects invalid export preview filenames without fetch
+  ok   rejects invalid export commit inputs without fetch
+  ok   rejects invalid import preview filenames without fetch
+  ok   rejects invalid import commit inputs without fetch
+  ok   rejects invalid portable status inputs without fetch
+  ok   rejects invalid portable recovery inputs without fetch
+  ok   rejects invalid backup filenames without fetch
+  ok   rejects invalid isolated restore preview inputs without fetch
+  ok   rejects invalid isolated restore commit inputs without fetch
+  ok   rejects invalid isolated restore status and recovery inputs without fetch
+  ok   dispatches all 12 recovery methods to their exact routes with CSRF token and cookie
+  ok   mutation returns outcome_unknown on timeout/abort without resending
+  ok   mutation returns outcome_unknown on 500 without resending
+  ok   mutation returns outcome_unknown on redirect without resending
+  ok   mutation returns outcome_unknown on malformed body without resending
+  ok   mutation returns request_rejected on 409 conflict without resending
+  ok   mutation returns outcome_unknown on malformed 409 conflict without resending
+  ok   preview and status operations return http_error or malformed_response without outcome_unknown
+  ok   operationActive guard blocks concurrent mutating calls with operation_in_progress
+  ok   ownerPortableStatus correctly resolves all statuses
+  ok   ownerRecoverPortableTransactions returns recovery result
+  ok   ownerBackupStatus resolves published and unknown
+  ok   ownerIsolatedRestoreStatus resolves all outcomes
+  ok   rejects response with extra unknown keys
+  ok   rejects oversized response
+  ok   rejects noncanonical preparedAt date
+  ok   rejects uppercase or malformed hashes in responses
+  ok   rejects plan operation mismatch
+  ok   rejects inconsistent count sums in portable import commit
+  ok   rejects mismatched backup publication filename
+  ok   rejects restore plan that is not plaintext or has overwrite true
+  ok   explicit session.close() rejects recovery calls with session_closed without fetch
+  ok   committed isolated restore commit automatically closes session
+  ok   committed isolated restore status automatically closes session
+  ok   non-committed isolated restore status does not close session
+  ok   answers help/version offline and routes every supported daemon command
+  ok   rejects forbidden, unknown, duplicate, missing, empty, and invalid input pre-dispatch
+  ok   keeps diagnostics and runtime failures truthful and sanitized
+  ok   describes daemon startup safely and rejects unknown commands without reflection
+  ok   strictly maps setup fields and emits matching generic and Qwen descriptors
+  ok   sets up against a real daemon and launches the generated production MCP descriptor
+  ok   declares the built bin and returns correct source help/version/error exit semantics
+  ok   rejects symlink and insecure-mode descriptors without reading token content
+  ok   integrity-covers exact delivery text and stable input semantics
+  ok   identical inputs + vault revision => identical payload hash
+  ok   a changed vault revision produces a different payload hash
+  ok   treats assistant text as inert data (prompt-injection does not escape)
+  ok   enforces the hard UTF-8 byte cap by omitting only complete items
+  ok   generates non-repeating 256-bit opaque credentials
+  ok   accepts only bounded safe identity names and writes exact atomic files
+  ok   refuses symlink directories and symlink credential targets without following them
+  ok   requires an exact owner-private 0700 token directory on POSIX
+  ok   closes the temp descriptor before exact cleanup after a post-open failure
+  ok   loads owner and policy-backed assistants without storing mutable raw identities
+  ok   denies a valid assistant when an orphan identity duplicates its token
+  ok   denies the owner when an orphan identity duplicates its token
+  ok   rejects a policy Map key whose policy assistantId does not match
+  ok   skips corrupt, unsafe-mode, symlink, and non-regular entries fail-closed
+  ok   denies duplicate-token collisions and uses digest-wide timing-safe comparison
+  ok   rotation takes effect only in a newly loaded credential table
+  ok   keeps two assistant views isolated and delivers only an intact target-bound handoff
+  ok   backs up through real HTTP, restores into an isolated vault, and requires fresh credentials
+  ok   rejects a worker whose cwd resolved through a swapped vault ancestor
+  ok   fails closed before collecting or sorting a directory beyond its entry cap
+  ok   charges invalid raw files before decoding and fails the aggregate set closed
+  ok   rejects injected duplicate and reversed worker protocol capsules
+  ok   writes the fixed worker protocol completely or exits fail-closed
+  ok   binds only exact loopback hosts and formats IPv6 URLs
+  ok   enforces exact Host syntax and the listener port on every route
+  ok   rejects every unsafe filesystem resource ID before dispatch
+  ok   rejects a sub-request-cap record above the canonical record byte cap
+  ok   recomputes omitted or supplied record hashes and reloads both records
+  ok   requires an explicitly configured exact Origin while adapters omit Origin
+  ok   binds bounded owner-only CSRF tokens and consumes each token once
+  ok   uses a cryptorandom CSRF cookie name for each daemon instance
+  ok   expires server-side CSRF state on its configured deadline
+  ok   keeps authentication indistinguishable and owner routes owner-only
+  ok   builds strict proposal-only shapes without creating durable memory
+  ok   keeps owner detail projections non-mutating and tombstone-aware
+  ok   fails detail closed for a symlinked related-memory parent without projection or quarantine
+  ok   fails detail closed for a symlinked or nonregular related leaf without quarantine
+  ok   sends owner-only related IDs to the worker only through bounded stdin
+  ok   fails detail closed when the bound related-memory parent is swapped
+  ok   serves a strict read-only owner proposal inbox without assistant leakage
+  ok   fails proposal reads closed when the bound proposal directory is swapped
+  ok   creates and preserves only the canonical owner credential and cleans signals
+  ok   reloads owner rotation live and fails sanitized on a corrupt canonical token
+  ok   rejects query parameters and identity, time, and unknown body fields
+  ok   returns truthful owner deletion state and keeps deleted content out of live reads
+  ok   bounds and fatally decodes request bodies with a total input deadline
+  ok   lets an already-dispatched delayed mutation complete instead of timing it out
+  ok   caps responses and maps authority failures to fixed sanitized envelopes
+  ok   serves the strict owner-only portable surface without exposing review content
+  ok   returns unknown outcome at the portable mutation deadline and resolves it through status
+  ok   carries the configured inbox inode through the transaction location check
+  ok   validates portable roots at startup and rechecks their bound inode before use
+  ok   serves owner-only backup creation and isolated restore routes without exposing content
+  ok   validates backup restore roots at startup and rejects inode replacement before use
+  ok   sanitizes startup diagnostics and shuts down idempotently within its grace
+  ok   rejects direct HTTP import traversal and symlink candidates without changing the vault
+  ok   removes the record and blocks resurrection from a stale copy
+  ok   fails closed on symlink and non-regular canonical entries without following targets
+  ok   replaces a projection-file symlink without following it and rejects an index-directory symlink
+  ok   is tombstone-first, idempotent, and rebuilds from the complete deletion set
+  ok   does no cleanup when tombstone append fails
+  ok   keeps deletion logical through cleanup failures and resumes with one tombstone
+  ok   suppresses every handoff that references a tombstoned memory
+  ok   rejects zombie record and handoff writes without durable mutation
+  ok   serializes create and delete ordering deterministically
+  ok   serializes rebuild publication with deletion so stale state cannot win
+  ok   fails closed on forged or duplicate persisted tombstone rows before cleanup
+  ok   rejects publication when a retained history leaf changes after capture
+  ok   accepts a valid whitespace-padded retained leaf and binds its physical identity
+  ok   returns immutable current and logical retained history, stripping only an exact current duplicate
+  ok   fails closed for orphan or gapped history and after source replacement
+  ok   refuses a replacement whose compact archive crosses padded history raw capacity before writing
+  ok   seed source available at 1024 limit, new create rejected as conflict before writes, and unchanged source preserved
+  ok   next delta current raw byte limit rejected before writes with source unchanged
+  ok   next delta current worker output limit rejected before writes with source unchanged
+  ok   archive all-history aggregate entries limit rejected before writes
+  ok   archive all-history aggregate raw bytes limit rejected before writes
+  ok   archive all-history aggregate worker output limit rejected before writes
+  ok   exact existing archive is not double counted under EEXIST semantics
+  ok   archive all-history aggregate raw bytes counts physical bytes of padded archives
+  ok   unreadable or symlink source fails closed without materializing temp dirs
+  ok   keeps assistant peer omission while strict owner current fails malformed JSON candidates
+  ok   returns an arbitrary retained baseline in descending order and excludes an identical precommit archive
+  ok   treats either absent legacy history level as empty without creating it
+  ok   returns a truthful absent ID and rejects noncanonical requested IDs without filesystem effects
+  ok   fails the complete history source for orphan, conflict, newer, gap, or unrelated corrupt history
+  ok   binds canonical history filenames and supports a current maximum-safe version
+  ok   distinguishes proven absence from symlinked or missing current storage
+  ok   fails strict current on invalid UTF-8, hash, symlink, and per-file cap while assistant mode omits each peer
+  ok   rejects duplicate, reordered, and extra-key owner worker output in the parent
+  ok   applies the directory entry cap to history even when excess entries are unrelated
+  ok   bounds absent-history parent inventory before accepting an empty source
+  ok   rejects a byte-identical current inode replacement between the two current scans
+  ok   rejects a byte-identical same-inode rewrite between the two current scans
+  ok   rejects a history ancestor swapped after the current scan even when the replacement is empty
+  ok   rejects replacement of the current directory even when every capsule file is the same hardlink
+  ok   preserves arbitrary valid first versions, including MAX_SAFE_INTEGER, and makes identical requests no-ops
+  ok   archives exactly the prior current before committing an exact next version
+  ok   rejects malformed source, conflicting archives, and symlink substitutions without overwriting current
+  ok   retries an identical precommit archive and reports committed bookkeeping failure truthfully
+  ok   classifies a directory fsync failure after rename as committed bookkeeping
+  ok   cleans a failed archive staged write without publishing a partial archive or temp debris
+  ok   rejects a changed MAX_SAFE_INTEGER replacement before any writer filesystem write
+  ok   creates missing history parents, but refuses a symlinked history ancestor
+  ok   refuses a history-parent swap during current staging before the commit checks
+  ok   reports committed bookkeeping failure for a history-parent swap inside current rename
+  ok   bumps version and recomputes content hash on change
+  ok   diff reports what changed
+  ok   only approved & unexpired capsules are deliverable
+  ok   strictly validates canonical handoffs before persistence or delivery
+  ok   publishes a bound real FTS5 database and returns only authorized lexical candidates
+  ok   rebuilds missing, stale, corrupt, old-schema, and stale-row projections
+  ok   rejects stale publication after a newer revision is current
+  ok   rebuilds an alternate Porter FTS schema before applying canonical token behavior
+  ok   reuses an identical same-revision concurrent publication winner
+  ok   resnapshots once when authority observes normal manifest staleness
+  ok   fails closed on invalid canonical input and unsafe index paths without external mutation
+  ok   drives authority search lazily and purges the runtime projection on deletion
+  ok   keeps purge false after manifest failure and repairs from tombstone authority
+  ok   maps an unsafe derived index to a fixed sanitized authority failure
+  ok   rejects every weakened ordinary-table schema variant and rebuilds from authority
+  ok   returns deterministic query failures instead of narrowing or match-all behavior
+  ok   maps oversized or malformed owner queries to invalid_request without touching the index
+  ok   creates no WAL or journal sidecars while rejecting a persistent-WAL index
+  ok   keeps a concurrent newer publication authoritative over a released stale rebuild
+  ok   binds the Node runtime floor to the documented node:sqlite option set
+  ok   reports a verified absent registry without creating transaction state
+  ok   projects a registered plan without destination or backup identities
+  ok   fails closed for an invalid configured destination binding and a malformed registry
+  ok   reports complete only through the configured destination proof
+  ok   returns an exact absent snapshot without creating or repairing the backup directory
+  ok   returns an exact present-empty snapshot without side effects
+  ok   returns exact opaque artifact DTOs with distinct IDs for identical bytes under two names
+  ok   returns stable fresh deeply frozen results
+  ok   rejects 33 entries and the aggregate byte budget before any artifact read
+  ok   rejects malformed, symlinked, hardlinked, nested, wrong-mode and unknown leaves
+  ok   rejects a backup leaf owned by another user
+  ok   rejects a grown or swapped artifact after stat charging before reading its bytes
+  ok   detects a later mutation of an already-read artifact at final revalidation
+  ok   detects a swapped inventory at final revalidation without deleting state
+  ok   treats final checked close as part of snapshot success
+  ok   initializes, lists the exact strict tools, and completes every supported call
+  ok   rejects spoofed, unknown, unsupported, and oversized arguments before dispatch
+  ok   fails closed on mismatched identities, owner proof failure, and token rotation
+  ok   replaces oversized valid daemon output with only the fixed bounded error
+  ok   propagates cancellation, sanitizes daemon failure, and shuts down cleanly
+  ok   projects v2 while preserving every v1 omission and validates the full source
+  ok   collapses identical transitions, binds physical rows, and fails conflicting suffixes
+  ok   serves selected v2 detail through the real HTTP allowlist
+  ok   accepts the exact v2 transition in real Node and browser transports
+  ok   rejects hostile unknown fields without echoing them in either transport
+  ok   accepts every private and public transition branch
+  ok   rejects bad transition tuples, calendars, identities, fields, and relationships
+  ok   keeps v1 closed and binds both public projections to one physical count
+  ok   binds private transition identity while allowing only observation time to differ
+  ok   rejects accessor and prototype helper inputs and preserves exact owning hashes
+  ok   requires observedAt, exact relationships, and shared physical event coverage
+  ok   projects all private branches, keeps v1 closed, and validates suffixes without writes
+  ok   binds duplicate physical rows into cursors and rejects tamper or conflicting suffixes
+  ok   projects legacy private metadata away while binding its raw bytes into the cursor
+  ok   makes both clients reject incoherent responses once without echoing hostile data
+  ok   enforces the owning source-revision ceiling in both clients
+  ok   observes a real portable import commit but never its previews or status reads
+  ok   observes only successful portable export and local backup publication
+  ok   keeps all three pure helper identities equal to real snapshot identities
+  ok   rejects invalid helper inputs without creating or reading storage
+  ok   returns exact proof only for a real pending intent rolled forward
+  ok   keeps the public result unchanged and invents no clean or historical proof
+  ok   does not turn cleanup-only work into a recovered transition
+  ok   observes a real restore only after commit with the exact safe proof
+  ok   records cleanup_pending and recovered complete once, while no-op recovery stays inert
+  ok   does not amplify conflicting evidence and preserves identical retry time
+  ok   returns an accepted pending result without observing pre-publication failure
+  ok   swallows append failure after durable restore, export, and backup publication
+  ok   unknown, status, and failed pre-intent calls cannot manufacture restore history
+  ok   returns an exact private backup projection without changing source authority
+  ok   projects registered unknown and proven complete restores with exact content-free rows
+  ok   reports actual pending and cleanup-pending proof without recovering it
+  ok   fails closed on registry overflow, malformed authority, and a stale configured binding
+  ok   rejects a byte-identical restore registry leaf replacement during status inspection
+  ok   revalidates transaction-registry absence before returning absent coverage
+  ok   freezes the real startup proof before the public result can be mutated
+  ok   does not amplify clean, historical, or cleanup-only recovery
+  ok   swallows a post-success event append fault without changing recovery
+  ok   swallows a post-success event read fault without changing recovery
+  ok   enforces owner authentication, exact method/query, Host/Origin, and inert reads
+  ok   binds cursors to captured whole prefixes, filters, and one Authority invocation
+  ok   fails closed on noncanonical request dates
+  ok   fails closed on malformed required fields in allowlisted events
+  ok   binds Node detail responses to the requested kind and identity
+  ok   requires complete and internally consistent receipt detail metadata
+  ok   rejects event metadata that is missing or associated with the wrong event kind
+  ok   preserves the applied memory association on proposal decisions
+  ok   makes Node and browser clients reject hostile responses once without echo
+  ok   projects receipts and allowlisted events without raw fields and honors persisted filters
+  ok   captures complete prefixes so append is stable and tampering is rejected
+  ok   rejects unknown, duplicate-equivalent, and malformed persisted activity sources
+  ok   rejects hostile nested activity DTO fields and duplicate response identities
+  ok   returns explicit owner receipt references only from a direct activity detail
+  ok   projects event targets and deletion outcomes through explicit metadata only
+  ok   keeps mutation and proposal decision operation associations coherent
+  ok   accepts a valid minimal conservative create request
+  ok   accepts a fully populated create request
+  ok   rejects create requests combining scope lists with project id lists
+  ok   rejects unknown fields on create
+  ok   rejects present-but-undefined optional fields
+  ok   rejects unsafe assistant identifiers
+  ok   rejects caller, role, and identity override fields
+  ok   rejects raw token and credential fields
+  ok   rejects nowIso and server-time override fields
+  ok   rejects arbitrary filesystem path fields
+  ok   rejects empty display names
+  ok   rejects invalid sensitivity ceilings
+  ok   rejects invalid scopes
+  ok   rejects invalid memory types
+  ok   rejects invalid purposes
+  ok   rejects duplicate or unsafe project ids
+  ok   rejects invalid token budgets
+  ok   rejects invalid maxItems
+  ok   rejects invalid expiries
+  ok   accepts exact limits
+  ok   rejects one past the limits
+  ok   rejects malformed Unicode
+  ok   rejects accessor properties
+  ok   rejects custom prototypes
+  ok   accepts a valid versioned update
+  ok   rejects an empty update patch
+  ok   rejects updates missing the expected policy version
+  ok   validates mutation results including conflict statuses
+  ok   validates durable status results
+  ok   rejects rotation results carrying token-like material
+  ok   validates config results with token-file references and no token
+  ok   validates every connection classification
+  ok   validates simulator requests and rejects overrides
+  ok   rejects browser-supplied policy payloads
+  ok   validates simulator results
+  ok   rejects simulation results carrying path fields
+  ok   validates list and detail results
+  ok   creates profiles with conservative deny-all defaults and a 0600 credential
+  ok   replays identical create requests idempotently and rejects changed reuse
+  ok   rejects unsafe or reserved assistant identifiers
+  ok   lists sorted bounded summaries and returns matching detail
+  ok   applies versioned update mutations with expectedPolicyVersion and clear semantics
+  ok   enables, disables, and sets expiry with durable versioned effects
+  ok   rotates credentials atomically: old token fails, new works, policy untouched, no secret out
+  ok   keeps durable assistant mutation status across authority restarts
+  ok   authenticates owner routes before existence and rejects assistant callers
+  ok   serves the full owner assistant surface over HTTP with strict validation
+  ok   requires the browser CSRF ceremony for owner assistant mutations
+  ok   discloses the credential path only through the config route and never the credential
+  ok   fails closed for disabled and expired assistants across assistant capabilities
+  ok   classifies disabled, expired, and unreadable credentials without spawning
+  ok   runs a real MCP child, verifies the exact four-tool surface, and shuts down cleanly
+  ok   classifies identity mismatch, dead daemons, and timeouts without leaking
+  ok   simulates assistant knowledge with parity to real retrieval and writes no receipt
+  ok   exposes the full strict owner assistant surface on LoopbackDaemonClient
+  ok   rejects malformed HTTP 200 owner assistant responses as invalid_response
+  ok   drives the browser owner session through create, list, and simulate with CSRF
+  ok   uses the selected assistant composition without a receipt and matches assistant delivery
+  ok   accepts a valid preview result and pins one body-free GET
+  ok   accepts a valid non-eligible preview with null target policy and reference counts
+  ok   alias method ownerHandoffApprovalPreview works identically
+  ok   binds returned handoffId to requested handoffId and rejects mismatch
+  ok   rejects invalid handoff identifiers before network dispatch
+  ok   rejects malformed daemon responses with invalid_response
+  ok   enforces 16KiB envelope cap and rejects oversized responses
+  ok   maps HTTP error responses to typed client errors
+  ok   accepts a valid preview result without CSRF or retry
+  ok   alias method ownerHandoffApprovalPreview works identically in browser
+  ok   binds returned handoffId to requested handoffId and fails on mismatch
+  ok   rejects invalid input options before fetch
+  ok   rejects malformed server responses in browser with malformed_response
+  ok   rejects responses exceeding 16KiB cap with payload_too_large or malformed_response
+  ok   maps server error statuses to browser failure codes without leaking errors
+  ok   returns session_closed when called after close
+  ok   GET /v1/owner/handoffs/:id/approval-preview returns 200 with valid preview envelope
+  ok   disambiguates /approval-preview route from detail route
+  ok   returns 404 not_found for non-existent handoff
+  ok   enforces bearer authentication and caller role restrictions
+  ok   rejects canonical wrong paths, traversal, and reserved identifiers
+  ok   rejects query strings on approval-preview with 400 invalid_request
+  ok   rejects non-GET HTTP methods on approval-preview
+  ok   does not require CSRF token for GET even with Origin header
+  ok   rejects GET request with body as 400 invalid_request
+  ok   never echoes internal errors or leaks sensitive exception data
+  ok   includes and deduplicates decision-embedded references before approval
+  ok   rejects non-owner callers with owner_required
+  ok   rejects invalid handoff identifiers with invalid_request
+  ok   returns not_found for missing handoff id
+  ok   returns not_found for tombstoned handoff id
+  ok   performs zero writes to manifest, receipts, audit logs, mutation logs, or files
+  ok   evaluates target_required when targetAssistantId is missing
+  ok   evaluates policy_unavailable when target assistant has no policy
+  ok   evaluates budget_exceeded when requested budget exceeds policy cap
+  ok   evaluates handoff_expired when capsule expiresAt is in the past
+  ok   evaluates reference_deleted when referenced memory is tombstoned
+  ok   evaluates reference_unavailable when referenced memory does not exist
+  ok   evaluates reference_denied when referenced memory is denied by policy
+  ok   evaluates target_not_authorized when policy is disabled or project scope mismatch
+  ok   evaluates eligible and allows approval promoting to version 2 approved
+  ok   propagates memory_unavailable for corrupt memory file, not ordinary absence
+  ok   re-evaluates freshness under serialization when state changes between preview and approval
+  ok   accepts valid result and returns deeply matching object
+  ok   enforces canonical policy token budgets and exact effective budget
+  ok   rejects unknown and undefined fields
+  ok   rejects payload exceeding 16KiB
+  ok   rejects targetPolicy with assistantId mismatching targetAssistantId
+  ok   rejects targetPolicy present when targetAssistantId is null
+  ok   rejects null targetPolicy with non-null effectiveTokenBudget
+  ok   rejects non-null referenceCounts when reason is budget_exceeded
+  ok   rejects null referenceCounts when reason is reference_denied
+  ok   rejects referenceCounts where total does not equal sum of parts
+  ok   rejects reason eligible when references are denied or unavailable
+  ok   rejects reason eligible when targetPolicy is disabled or expired
+  ok   rejects contradictory reference precedence and post-reference outcomes
+  ok   rejects unsafe vault IDs and count values beyond the canonical union bound
+  ok   accepts a valid list and pins one explicit bounded GET
+  ok   accepts a terminal list page showing fewer rows than total
+  ok   rejects malformed list rows and relation violations
+  ok   rejects a page wider than the requested limit
+  ok   validates list requests locally before any fetch
+  ok   accepts a valid detail and rejects identity mismatches
+  ok   rejects a malformed capsule and a wrong-route body
+  ok   history: initial page must start at current; terminal ends at earliest
+  ok   accepts MAX_SAFE versions across history and version reads
+  ok   version: identity and version match enforced at every boundary
+  ok   rejects invalid ids and versions before any fetch
+  ok   accepts a valid list on the exact default route without retry
+  ok   rejects malformed list rows in one attempt
+  ok   validates list input locally without any owner GET
+  ok   detail and version enforce capsule identity at the boundary
+  ok   history: initial page must start at current; cursor pages may not
+  ok   fails fatal UTF-8 and oversized handoff responses in one attempt
+  ok   rejects missing or invalid mutationId before fetch
+  ok   rejects server-owned fields in draft before fetch
+  ok   rejects unknown fields and present undefined in request and draft before fetch
+  ok   rejects invalid handoffId path parameter before fetch
+  ok   rejects invalid expectedVersion, hash, and MAX_SAFE overflow before fetch
+  ok   rejects revise missing draft and approve carrying draft before fetch
+  ok   rejects invalid mutationId before fetch
+  ok   createHandoff posts to /v1/owner/handoffs and validates non-replay version 1
+  ok   createHandoff accepts idempotent replay
+  ok   mutateHandoff revise posts to /v1/owner/handoffs/:id/mutations and matches expectedNextVersion
+  ok   mutateHandoff approve posts to /v1/owner/handoffs/:id/mutations and matches expectedNextVersion
+  ok   handoffMutationStatus queries GET /v1/owner/handoff-mutations/:id and verifies identity
+  ok   handoffMutationStatus accepts valid 128-character mutationId
+  ok   verifies ownerCreateHandoff, ownerMutateHandoff, and ownerHandoffMutationStatus aliases
+  ok   maps post-dispatch mutationId mismatch to outcome_unknown
+  ok   maps post-dispatch operation mismatch to outcome_unknown
+  ok   maps post-dispatch handoffId mismatch to outcome_unknown
+  ok   maps non-replay create returning version != 1 to outcome_unknown
+  ok   maps non-replay mutate returning version != expectedNextVersion to outcome_unknown
+  ok   maps post-dispatch malformed JSON, UTF-8, and oversized response to outcome_unknown
+  ok   status response mismatch returns invalid_response (not outcome_unknown)
+  ok   network drop after dispatch yields outcome_unknown with exactly one attempt
+  ok   explicit outcome_unknown daemon refusal maps to outcome_unknown without retry
+  ok   status 404 is http_error and does not prove non-commit
+  ok   createHandoff rejects invalid request before CSRF or mutation fetch
+  ok   mutateHandoff rejects invalid path ID, version overflow, and malformed draft before fetch
+  ok   handoffMutationStatus rejects invalid mutationId before fetch
+  ok   createHandoff acquires CSRF, posts to /v1/owner/handoffs with header, and validates version 1
+  ok   mutateHandoff revise posts to /v1/owner/handoffs/:id/mutations and matches expectedNextVersion
+  ok   mutateHandoff approve posts to /v1/owner/handoffs/:id/mutations and matches expectedNextVersion
+  ok   handoffMutationStatus performs GET /v1/owner/handoff-mutations/:id without CSRF request
+  ok   handoffMutationStatus accepts valid 128-character mutationId
+  ok   mutationId mismatch maps to outcome_unknown
+  ok   version mismatch on non-replay create maps to outcome_unknown
+  ok   version mismatch on mutate maps to outcome_unknown
+  ok   status identity mismatch maps to malformed_response
+  ok   status 404 maps to request_rejected (not proof of non-commit)
+  ok   network failure after dispatch maps to outcome_unknown without auto-retry
+  ok   malformed CSRF response before dispatch returns malformed_response with zero mutation posts
+  ok   malformed response body after dispatch maps to outcome_unknown
+  ok   concurrent protected operation is rejected with operation_in_progress
+  ok   closing session drops bearer and rejects subsequent calls with session_closed
+  ok   error messages do not echo body or credentials
+  ok   denies unauthenticated requests on create, mutate, and status endpoints
+  ok   denies assistant callers before writing any state or mutation records
+  ok   permits mutating requests without Origin header as non-browser callers
+  ok   rejects mutating requests from untrusted browser origins
+  ok   enforces complete CSRF token exchange for allowed browser origins
+  ok   prevents replay of consumed CSRF tokens (single-use semantics)
+  ok   creates draft handoff with deterministic ID and durable audit outcome
+  ok   revises draft handoff to version 2 preserving createdAt and updating content
+  ok   approves draft handoff promoting to version 3 with status approved
+  ok   replays identical create, revise, and approve requests idempotently in same session
+  ok   survives daemon restart and preserves idempotent historical outcomes
+  ok   rejects conflicting mutationId reuse with HTTP 409 conflict
+  ok   enforces dual guards on revise: version conflict and hash conflict
+  ok   rejects invalid approval transitions with HTTP 409 conflict
+  ok   returns committed status for create, revise, and approve mutations without disk side-effects
+  ok   returns explicit HTTP 404 not_found for uncommitted mutation IDs without mutating vault
+  ok   maps committed_bookkeeping_failed to HTTP 504 outcome_unknown on outcome append failure
+  ok   rejects unexpected query parameters on mutation and status endpoints
+  ok   rejects server-owned fields in draft and unknown top-level body fields
+  ok   rejects malformed json, empty bodies, and non-object bodies
+  ok   rejects path traversal, unsafe identifiers, and noncanonical versions
+  ok   enforces strict response security headers and zero secret leakage
+  ok   rejects approval when target assistant policy is disabled, even with zero memory references
+  ok   rejects approval when target assistant policy is dynamically disabled after draft creation
+  ok   rejects approval when target assistant policy is expired before approval, even with zero references
+  ok   rejects approval after injected clock advances past target assistant policy expiry
+  ok   rejects approval when handoff projectId does not match target assistant allowed scopes
+  ok   rejects approval when target assistant policy omits 'handoff' purpose
+  ok   rejects approval when draft tokenBudget exceeds target assistant policy limit
+  ok   rejects approval referencing highly_sensitive memory when target policy has normal ceiling
+  ok   rejects approval when decision embedded reference memory type is disallowed by target policy
+  ok   blocks approval if referenced memory is tombstoned after draft creation
+  ok   blocks approval if draft handoff itself is tombstoned after creation
+  ok   rejects draft creation if deterministic handoff ID is pre-tombstoned
+  ok   failHandoffMutationOutcomeAppend leaves capsule committed but outcome unknown; restart shows not_found and blocks duplicate create
+  ok   restarted authority executes exact durable replay and rejects conflicting duplicate mutation IDs
+  ok   corrupted outcomes log fails closed with mutation_unavailable without publishing new capsules
+  ok   owner status and mutation status reads cause zero side-effects or vault deltas
+  ok   dual guards reject out-of-order mutations preserving current version intact
+  ok   preserves historical approved version as strictly immutable after subsequent revision
+  ok   rejects non-owner callers with owner_required before filesystem access
+  ok   rejects invalid request schema and server-owned fields in draft
+  ok   creates draft handoff with deterministic id and writes durable log outcome
+  ok   replays identical create request idempotently returning historical outcome
+  ok   rejects reuse of mutationId with conflicting request
+  ok   detects existing deterministic ID without durable record and fails closed with reread instruction
+  ok   fails with committed_bookkeeping_failed on append failure hook without durable claim
+  ok   rejects non-owner callers with owner_required
+  ok   enforces dual guards: expectedVersion and expectedContentHash
+  ok   revises a draft handoff to version 2, preserving createdAt and replacing payload
+  ok   revises an approved handoff back to draft while archiving approved version
+  ok   replays revise mutation idempotently regardless of later versions
+  ok   rejects approval if status is not draft
+  ok   rejects approval if targetAssistantId is missing from draft
+  ok   rejects approval if expiresAt is in the past
+  ok   rejects approval if target assistant policy denies handoff purpose or scope
+  ok   rejects approval if tokenBudget exceeds policy limit
+  ok   rejects approval if referenced memory is tombstoned, missing, or denied by policy
+  ok   approves valid draft promoting to version 2 approved
+  ok   rejects non-owner callers with owner_required
+  ok   returns not_found for missing mutationId
+  ok   returns status result for committed create and approve mutations with zero writes
+  ok   fails with mutation_unavailable when log contains corrupt lines
+  ok   fails with mutation_unavailable when log contains conflicting duplicate mutation IDs
+  ok   permits exact canonical duplicate rows in log
+  ok   denies anonymous and assistant callers before data access
+  ok   serves owner list/detail/history/version with exact identity and MAX_SAFE baseline
+  ok   paginates terminal list and retained history without false cursors
+  ok   rejects wrong identities, traversal, duplicate query keys, malformed cursors, and noncanonical versions
+  ok   invalidates a cursor on tamper, filter change, or source change without manifest change
+  ok   hides tombstoned handoffs and fails closed on malformed current storage
+  ok   lists bounded ascending summaries and pages with bound cursors
+  ok   filters by exact status and project, and matches query on title only
+  ok   discloses the exact current and retained version capsules
+  ok   pages history from the current version down to the retained baseline
+  ok   rejects stale, cross-operation, mismatched-filter, and tampered cursors
+  ok   hides tombstoned capsules everywhere and rebinds cursors
+  ok   fails closed on malformed current and history sources without writing
+  ok   performs successful reads with zero writes
+  ok   requires the owner caller and validates identifiers before access
+  ok   returns an empty list for a vault with no handoffs
+  ok   accepts valid current, list, history, and version projections
+  ok   preserves the owning 512-code-unit multibyte title across detail/list/history/version
+  ok   accepts a terminal list and history page without a cursor
+  ok   rejects inconsistent cursor and truncation claims
+  ok   rejects wrong current markers, duplicate, reversed, noncontiguous, and out-of-span history
+  ok   rejects mismatched totals, identities, versions, hashes, and noncanonical fields
+  ok   rejects unknown fields and present undefined values at every request/result boundary
+  ok   1. accepts a fully specified valid OwnerMemoryCreateRequest
+  ok   2. accepts a minimal valid OwnerMemoryCreateRequest
+  ok   3. rejects create request with missing mutationId
+  ok   4. rejects create request with invalid mutationId syntax
+  ok   5. rejects create request with empty or oversized title (>512 bytes)
+  ok   6. rejects create request with empty or oversized canonicalText (>32,000 bytes)
+  ok   7. rejects create request with invalid MemoryType enum
+  ok   8. rejects create request with invalid MemoryScope rules
+  ok   9. rejects tags exceeding count or length bounds
+  ok   10. rejects create request with invalid sensitivity enum
+  ok   11. rejects extra unknown fields in create request
+  ok   12. rejects present undefined fields in create request
+  ok   13. accepts valid OwnerMemoryUpdateMutation
+  ok   14. rejects update mutation with empty patch
+  ok   15. rejects update mutation with non-positive expectedVersion
+  ok   16. accepts valid OwnerMemorySupersedeMutation
+  ok   17. rejects supersede mutation with invalid replacement
+  ok   18. accepts valid OwnerMemoryExpireMutation
+  ok   19. rejects expire mutation with invalid RFC3339 date
+  ok   20. accepts valid OwnerMemoryDeleteMutation
+  ok   21. rejects delete mutation with empty reason
+  ok   22. rejects delete mutation with oversized reason (>8,000 bytes)
+  ok   23. rejects mutation request with unknown operation enum
+  ok   24. rejects mutation request with present undefined fields
+  ok   25. accepts valid OwnerMemoryMutationResult
+  ok   26. rejects mutation result with invalid status enum
+  ok   27. accepts valid OwnerMemoryMutationStatusResult
+  ok   28. rejects mutation status result containing canonicalText
+  ok   29. accepts valid OwnerMemoryHistoryRequest
+  ok   30. rejects history request with limit < 1, > 100, or non-integer
+  ok   31. rejects history request with invalid cursor
+  ok   32. accepts valid OwnerMemoryHistoryResult
+  ok   33. rejects history result with contentIncluded: true
+  ok   34. rejects history result where versions are not strictly descending
+  ok   35. rejects history result with duplicate versions
+  ok   36. client parser rejects mutation result on mutationId mismatch
+  ok   37. client parser rejects history result on memoryId mismatch
+  ok   creates, updates, supersedes, expires, and deletes memories with versioned history
+  ok   fails closed (history_unavailable) when historical leaf is corrupted or tampered
+  ok   gracefully falls back to committed_with_index_rebuild_required on FTS projection failure
+  ok   dispatches owner memory routes over HTTP with strict auth and error codes
+  ok   runs mutations and history queries seamlessly through LoopbackDaemonClient
+  ok   enforces CSRF and handles mutations safely in openBrowserOwnerSession
+  ok   persists mutation outcomes to audit/mutations.jsonl across daemon restarts
+  ok   recovers outcome when HTTP deadline expires before dispatch finishes
+  ok   accepts a valid empty list response
+  ok   accepts a valid populated list and pins one explicit bounded request
+  ok   rejects unknown top-level fields
+  ok   rejects canonicalText inside a content-free row
+  ok   rejects oversized titles, tags, and lists
+  ok   rejects malformed identifiers and cursors
+  ok   rejects malformed dates and enums
+  ok   keeps first-page totals and truncation truthful
+  ok   accepts a valid bounded detail and revalidates the canonical record
+  ok   rejects a returned record whose id differs from the request
+  ok   rejects malformed canonical record data and unknown detail fields
+  ok   rejects unsafe detail paths and forbidden request fields locally
+  ok   leaves the browser-owner session surface unchanged in this slice
+  ok   lists content-free summaries for the owner
+  ok   searches through the FTS projection and filters deterministically
+  ok   paginates truthfully with deterministic cursors
+  ok   returns exactly the explicitly requested record through detail
+  ok   omits tombstoned records from list, search, and detail
+  ok   requires owner authentication before existence disclosure
+  ok   rejects invalid request bodies, oversized requests, and malformed JSON
+  ok   rejects unsafe memory identifiers without leaking
+  ok   closes corrupted record detail without leaking memory text
+  ok   requires the browser CSRF ceremony on the search POST
+  ok   shuts down cleanly and releases the port
+  ok   fails every cache-miss lookup after an unrelated conflicting durable duplicate appears
+  ok   replays and binds a real memory creation after live eviction and restart
+  ok   replays an evicted real rotation with exactly the original credential bytes
+  ok   fails closed on malformed startup evidence without changing authority bytes
+  ok   keeps an append-failed assistant outcome only in the same-process replay cache
+  ok   rejects hostile matrices, impossible dates, secrets, and malformed rows beyond the suffix
+  ok   dedupes identical durable rows in first order and returns independent deep-frozen suffixes
+  ok   honors the audit reader's partial-tail and no-follow behavior
+  ok   rejects conflicting durable duplicates instead of selecting a last writer
+  ok   requires an explicit v2 selector for mutation filters
+  ok   uses exact frozen coverage and accepted owning snapshots
+  ok   composes more than 100 receipts plus events without truncation
+  ok   rejects contradictory v2 coverage and source caps once without echo
+  ok   keeps v1 raw-id duplicates distinct from v2 kind-pair identity and selector versions
+  ok   accepts exact v2 rows and rejects malformed coverage, row keys, and pair duplicates
+  ok   rejects invalid selectors locally and rejects a version or detail identity mismatch
+  ok   builds the browser owner entry without a runtime Node builtin
+  ok   fails fatal UTF-8 and oversized operational responses in one attempt
+  ok   keeps captured prefixes stable across appends with a bounded cursor
+  ok   keeps below-cap export, memory, and assistant prefixes stable
+  ok   invalidates a full mutation window rollover even with a receipt append
+  ok   rejects a malformed semantic event appended after capture
+  ok   rejects signed invalid cursor indices and offset and stays within the maximum budget
+  ok   invalidates restart, filter, prefix mutation, HMAC, and inventory changes
+  ok   does not mutate owning logs during reads
+  ok   keeps real pending, committed, and compacted imports identical on list and detail
+  ok   uses only the configured restore capability and keeps GET reads inert
+  ok   enforces owner, Host, and Origin gates on v2 list and detail
+  ok   isolates operational detail from unrelated broken sources while list fails closed
+  ok   accepts every exact owning activity branch and exact detail rows
+  ok   enforces closed fields, matrices, hashes, dates, and identity relations
+  ok   keeps v1 selection exact and validates explicit v2 selectors
+  ok   uses the kind and owning id pair for duplicate detection
+  ok   requires exact coverage constants and coherent absent source rows
+  ok   quarantines invalid records and fails a malformed persisted policy closed
+  ok   rebuilds the projection from filename-, vault-, schema-, and hash-valid records only
+  ok   rejects oversized writes before mutation and reloads accepted rendered records
+  ok   rejects oversized policy forms before mutation and reloads a near-boundary policy
+  ok   quarantines without overwrite and moves a broken link without following it
+  ok   allows a reachable global record for an authorized assistant
+  ok   denies when the assistant is disabled
+  ok   denies when the policy has expired
+  ok   denies a memory type not in the allow-list
+  ok   denies a record above the sensitivity ceiling
+  ok   denies a purpose outside the allow-list
+  ok   denies when no purpose is declared
+  ok   denies unknown record and policy enum values even with a matching hash
+  ok   denies a project scope that mismatches the request project
+  ok   requires an explicit global allow and a concrete matching project
+  ok   enforces per-record allowed projects for allow and deny sharing shapes
+  ok   denies records that are not active
+  ok   per-record sharing override denies an otherwise-permissive policy
+  ok   explicit denied scope beats an allow
+  ok   uses only the identity passed by the daemon, not tool input
+  ok   filterByPolicy never returns a denied (highly-sensitive) item
+  ok   serializes equivalent inputs to identical fixed-header bytes
+  ok   round-trips canonical LF sections and preserves active/tombstone filtering
+  ok   feeds validated files into idempotent tombstone-first merge
+  ok   rejects manifest, record, and tombstone tampering through object validation
+  ok   rejects every alternate header, order, BOM, CRLF, truncation, and trailing form
+  ok   bounds exact byte input, manifests, rows, counts, and fatal UTF-8
+  ok   writes private bytes and reads a path-with-spaces and Unicode leaf
+  ok   rejects absolute, traversal, separator, control, reserved, and unsafe leaf names
+  ok   rejects symlink parents and symlink/nonregular input without following
+  ok   publishes exclusively and never replaces regular or symlink targets
+  ok   completes partial writes and removes exact temp state after zero writes
+  ok   rolls back the exact linked target on post-publication failures
+  ok   fails closed and retries every owned descriptor close
+  ok   detects same-size read mutation and closes both descriptors
+  ok   previews and commits an exact active-only owner export without changing the vault
+  ok   requires owner-issued exact approval and detects stale vault or destination state
+  ok   rejects inherited, accessor, symbolic, non-enumerable, and unknown portable inputs before property reads
+  ok   binds approval to the exact external directory inode and real path
+  ok   returns deterministic independent plans and evicts the seventeenth issued plan
+  ok   keeps only bounded metadata and export ext in the issued-plan cache
+  ok   previews deterministic create, update, retain, no-op, and tombstone actions without mutation
+  ok   reports equal-version, sensitivity, non-active, and tombstone-ID conflicts without mutation
+  ok   rejects cross-vault and caps large import action plans at 512
+  ok   fails closed when either required canonical directory is missing
+  ok   rejects an audit-directory swap after observing the optional tombstone leaf missing
+  ok   hashes raw tombstone order and detects hidden tombstone-ID authority conflicts
+  ok   fails malformed, symlink, and nonregular canonical inputs without quarantine or byte mutation
+  ok   detects an in-place canonical file change during descriptor reading
+  ok   rejects malformed portable sources without changing the destination vault
+  ok   rejects a valid raw prefix above 64 MiB before a later malformed record
+  ok   marks an import noncommittable when its exact prior stage would exceed the stage cap
+  ok   detects Unicode-expanded projection bytes before staging or intent
+  ok   fails before mutation on a preexisting over-cap projection
+  ok   rejects a merged canonical output above the strict loader aggregate cap
+  ok   rejects a final record inventory above the strict loader count cap
+  ok   commits exact add, update, and tombstone actions and reopens reads
+  ok   rejects non-owner import commit without creating transaction state
+  ok   reopens committed reads but blocks the next import until cleanup recovery
+  ok   recovers an admitted add from internal stages after the external source disappears
+  ok   retains bounded committed import outcomes across later compaction and restart
+  ok   never deletes unrecorded publication-temp sentinels during recovery
+  ok   does not recreate a missing manifest ahead of pending recovery
+  ok   checks an over-cap recovery projection before any additional roll-forward mutation
+  ok   requires a strict manifest for every transaction-directory state
+  ok   resumes from the exact durable tombstone prefix without duplicates
+  ok   rolls forward every durable publication phase exactly once
+  ok   closes admission synchronously and drains an active read before intent
+  ok   lets an already-admitted queued mutation finish before import freshness is checked
+  ok   leaves canonical vault state and transaction storage unchanged on stale pre-intent admission
+  ok   preserves ambiguous unjournaled stage residue and reports cleanup pending
+  ok   rejects omitted, substituted, and extra recovery actions not bound to the owner plan
+  ok   preserves admitted stages and exact bytes for partial intent and partial commit tails
+  ok   fails closed on malformed and duplicate ordered journal authority
+  ok   bounds and no-follows every strict transaction journal form
+  ok   exports canonical sorted components with final-LF and empty JSONL hashes
+  ok   is deterministic across record object order and input array order
+  ok   rejects malformed envelope, manifest, vault, date, and checksum forms
+  ok   rejects accessors before invocation and every non-JSON object shape
+  ok   rejects unpaired surrogate field names before access, sorting, or byte accounting
+  ok   returns fresh input-independent data and safely preserves prototype-sensitive ext keys
+  ok   strictly validates every source/direct record and memory tombstone
+  ok   rejects duplicates, record/tombstone contradictions, and early count overflow
+  ok   enforces UTF-8 extension bounds and integrity-covers all metadata/ext
+  ok   applies memory tombstones to stale local/incoming records and is deeply idempotent
+  ok   keeps handoff tombstone authority isolated from same-ID memory
+  ok   preserves local tombstone metadata and rejects ambiguous cross-input IDs
+  ok   uses higher versions, dedupes exact equals, and rejects equal-version conflicts
+  ok   rejects cross-vault/nonactive/duplicate local authority and returns stable fresh order
+  ok   rejects incrementally hashed canonical components above 64 MiB
+  ok   stops export at the aggregate ceiling before a later invalid row
+  ok   binds opaque export IDs to private inputs and keeps a failed publication recorded
+  ok   projects an actual committed import with canonical opaque identity and no private plan fields
+  ok   retains the newest 32 compacted outcomes in durable order with no fabricated times
+  ok   rejects duplicate checkpoint plan identities but keeps valid un-compacted same-plan transactions distinct
+  ok   projects actual pending and cleanup-pending stages without mutating them
+  ok   fails closed with sanitized errors for noncanonical, conflicting, oversized, and unsafe journals
+  ok   reports durable export admission as a frozen recorded attempt without path fields
+  ok   returns fresh immutable empty import evidence with explicit bounded coverage
+  ok   projects a proven current import commit by transaction identity
+  ok   retains only the bounded durable export-attempt suffix in append order
+  ok   approves a create proposal into a hash-verified propose-only record
+  ok   approves an update proposal as a new version with history
+  ok   approves a supersede proposal with symmetric supersede links
+  ok   approves an expire proposal by expiring the target only
+  ok   approves a delete_request through the audited deletion service
+  ok   persists the edited candidate for edit-and-approve decisions
+  ok   rejects a proposal without touching canonical authority
+  ok   merges duplicates with symmetric duplicate links and capped scope
+  ok   refuses merge decisions without eligible duplicates
+  ok   replays an identical decision and refuses a conflicting one
+  ok   survives daemon restart with decided statuses persisted
+  ok   makes approved create proposals assistant-searchable through the index
+  ok   refuses assistant callers before proposal existence is probed
+  ok   decides through the exact owner route and returns the bounded contract
+  ok   requires owner authority before existence and body parsing
+  ok   rejects malformed decision bodies with exact field enforcement
+  ok   reports unknown proposals and refuses wildcard path shapes
+  ok   enforces CSRF for browser-origin decision posts only
+  ok   returns a definitive conflict for a differing re-decision
+  ok   decides and replays through the Node owner client
+  ok   refuses malformed decision responses in the Node client
+  ok   runs the browser decision transport with CSRF and no blind retry
+  ok   tests 255 ASCII boundary for .mem/.mbak acceptance and rejection
+  ok   tests astral UTF-8 exact 255 byte boundary
+  ok   tests rejection of invalid leaf names and device names
+  ok   tests copied object freshness and mutation isolation
+  ok   rejects accessors, symbols, and hostile proxies
+  ok   copies data descriptors and rejects invalid runtime extensions
+  ok   ranks a lexical match above an unrelated record
+  ok   applies a stale penalty to superseded records
+  ok   user-confirmed beats inferred in scoring
+  ok   never emits more tokens than the budget and omits whole items
+  ok   estimated token counts are deterministic
+  ok   is object-key-order independent (deterministic)
+  ok   content hash is stable across identical content+version
+  ok   changed content or version yields a different hash
+  ok   hashes every authorization and persisted-metadata field
+  ok   round-trips through JSON without changing the hash
+  ok   rejects fractional versions, null nesting, unknown fields, dates, and hashes
+  ok   rejects malformed persisted policy identity, enums, arrays, dates, and literals
+  ok   rejects aggregate escaped policy JSON above its byte cap
+  ok   requires canonical record scope identifiers
+  ok   rejects aggregate records above the serialized byte cap
+  ok   accepts only plain accessor-free JSON data objects
+  ok   accepts a complete pending proposal and an exact decided shape
+  ok   rejects malformed proposal ids, enums, source/candidate/decision shapes
+  ok   rejects inherited, accessor, sparse, and aggregate-overflow proposal data
+  ok   automated logic may raise but never lower sensitivity
+  ok   exposes the optional active-handoff selector as a boolean
+  ok   rejects traversal and symlink escape attempts
+  ok   handles paths containing spaces
+  ok   keeps the auditable Meter Bridge direction contract first in body
+  ok   provides a skip link and semantic page landmarks
+  ok   labels the health form and announces state changes politely
+  ok   keeps the owner bearer ceremony explicit, inline, and constrained
+  ok   defines visible focus and minimum action target contracts
+  ok   supports system, light, dark, high-contrast, and reduced behaviors
+  ok   keeps all required health states recoverable through retry
+  ok   models stable owner session states and a read-only review boundary
+  ok   requires unchanged health verification before owner unlock
+  ok   passes page origin and actual service-worker controller state
+  ok   ships the IPv6 listener through localhost without weakening CSP
+  ok   locks and aborts owner authority on explicit and lifecycle exits
+  ok   uses semantic, keyboard-operable review list and detail regions
+  ok   loads only strict owner list and explicitly selected detail reads
+  ok   keeps list rows content-free and reveals full content only in detail
+  ok   purges proposal objects and DOM across every authority loss
+  ok   rejects late list and detail results with independent stale guards
+  ok   renders hostile daemon strings only through text DOM APIs
+  ok   provides fixed loading, empty, error, rejection, and retry states
+  ok   gates proposal decision controls behind the owner session with no persistence surface
+  ok   keeps review responsive, readable, and mode-safe
+  ok   preserves the finish-review corrections
+  ok   moves focus before responsive detail loading and preserves auth rejection
+  ok   stores presentation preferences only and keeps owner bearer private
+  ok   uses authored interface geometry and never ships the raster comp
+  ok   provides accessible, semantic Memory Library, Quick Capture, and CRUD modal controls
+  ok   is reachable from the explicit assistant profile workflow
+  ok   collects only the supported preview inputs with accessible labels
+  ok   uses the owner preview route and guards stale output by epoch, session, and assistant
+  ok   purges preview, cancels its request, and invalidates copying on authority loss
+  ok   identifies the selected profile inside the composer before composition
+  ok   clears prior content and copying immediately whenever an input changes
+  ok   purges hidden context content on every modal dismissal and profile boundary
+  ok   renders server canonical Markdown and structure through text-only DOM sinks
+  ok   copies only the current canonical Markdown and reports clipboard failures
+  ok   keeps a bounded readable output surface at narrow widths
+  ok   accepts only exact explicit-port HTTP loopback roots
+  ok   sends a bodyless GET with omitted credentials and no authority headers
+  ok   rejects redirect-shaped responses
+  ok   rejects an oversized declared content length before reading
+  ok   enforces the byte cap while streaming an undeclared body
+  ok   rejects malformed UTF-8 and JSON without exposing response content
+  ok   requires the exact health record with no missing or extra fields
+  ok   returns a stable timeout result
+  ok   keeps the timeout active while a response body is streaming
+  ok   honors caller cancellation without relabeling it as a timeout
+  ok   returns every exact boolean/vault combination for truthful UI classification
+  ok   uses the honest combined result for opaque fetch failures
+  ok   admits only matching exact HTTP loopback page and daemon hosts
+  ok   refuses controlled service workers and invalid credentials before fetch
+  ok   authenticates with one exact credentialed no-store GET and exposes no bearer field
+  ok   hard-locks rejected credentials and keeps server details sanitized
+  ok   keeps redirect, CORS, and network rejection inside one opaque class
+  ok   requires exact bounded status records and fatal UTF-8
+  ok   uses only exact bounded GET proposal inbox routes and locks rejected owner access
+  ok   gets one fresh CSRF value immediately before each exact verify POST
+  ok   rejects malformed CSRF without POST and refuses a concurrent ceremony
+  ok   never retries an ambiguous dispatched POST
+  ok   hard-locks on owner rejection and treats CSRF rejection as known
+  ok   locks explicitly and on idle without any persistence or late reuse
+  ok   keeps the browser owner entry Node-free, persistence-free, and narrow
+  ok   runs the browser memory list and detail transport with CSRF and schema validation
+  ok   adds primary navigation for Assistant Profiles with locked state text
+  ok   keeps the assistant section labelled, status-announced, and content-free
+  ok   exposes exactly nine assistant action surfaces in the detail panel
+  ok   creates assistants with explicit conservative deny-all defaults
+  ok   structures the Policy Editor with canonical vocabularies only
+  ok   submits versioned updates and handles conflicts by preserving the draft
+  ok   resolves outcome_unknown through the durable mutation-status route
+  ok   rotates credentials without touching the policy version
+  ok   reports connection tests as pass/fail and never as online
+  ok   discloses only the token file path and never raw credential content
+  ok   copies Generic and Qwen configuration blocks from the config view
+  ok   keeps the simulator content-free, animation-free, and owner-only
+  ok   purges assistant state synchronously on lock and authentication rejection
+  ok   gates assistant creation behind the unlocked owner session
+  ok   persists the intended selection across post-mutation list reloads
+  ok   keeps the assistant nav anchor locked-state styling in sync with the review and memory navs
+  ok   announces the assistant library state through the shared status shape
+  ok   maps owner error codes to fail-closed assistant states without retry storms
+  ok   keeps epoch guards and abort wiring on every assistant request path
+  ok   locks the whole owner session when the daemon rejects assistant authentication
+  ok   renders the policy snapshot with deny-all surfaces and propose-only writes
+  ok   reflects enabled state and configuration availability on the detail header
+  ok   populates the editor from the loaded policy and resets on purge
+  ok   validates editor input before dispatching versioned updates
+  ok   keeps two-step confirmation for enable and disable with explicit consequences
+  ok   treats the daemon clock as authoritative for expiry and clears to none
+  ok   renders connection test checks, duration, and tool counts without status invention
+  ok   keeps the simulation request free of identity, credentials, and authority time
+  ok   declares assistant list selection semantics identical to the memory library
+  ok   wires escape, backdrop, focus-trap, and retry semantics for every assistant dialog
+  ok   keeps the HTML modals dialog-semantic with labelled titles and status regions
+  ok   never adds counters, fake lights, or animations to assistant administration
+  ok   loads assistant profiles automatically after unlock when the vault is available
+  ok   ships the built-browser policy gate with the exact assistant route counters
+  ok   keeps strict text DOM APIs with no HTML injection sinks or browser secrets
+
+[ran 977/977 in filter=all]

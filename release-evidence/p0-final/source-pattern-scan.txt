@@ -1,0 +1,809 @@
+apps/web/src/recovery-view.ts:68:  fn.placeholder = "notes.mem";
+apps/daemon/src/auth.ts:93:  if (lower.startsWith("tmp") || lower.startsWith("temp")) return false;
+apps/daemon/src/auth.ts:94:  if (lower.endsWith("tmp") || lower.endsWith("temp")) return false;
+apps/daemon/src/auth.ts:267: * Atomically write an owner-only credential file. The temporary file is
+apps/daemon/src/auth.ts:282:  let temp = "";
+apps/daemon/src/auth.ts:283:  let tempLive = false;
+apps/daemon/src/auth.ts:293:    temp = path.join(
+apps/daemon/src/auth.ts:298:      temp,
+apps/daemon/src/auth.ts:305:    tempLive = true;
+apps/daemon/src/auth.ts:319:    fs.renameSync(temp, target);
+apps/daemon/src/auth.ts:320:    tempLive = false;
+apps/daemon/src/auth.ts:359:      if (tempLive) unlinkExact(temp, written);
+apps/mcp/src/index.ts:65:    !lower.startsWith("temp") &&
+apps/mcp/src/index.ts:67:    !lower.endsWith("temp")
+apps/mcp/src/index.ts:78:    !lower.startsWith("temp") &&
+apps/mcp/src/index.ts:80:    !lower.endsWith("temp")
+apps/mcp/src/index.ts:94:  "temporary",
+packages/audit/src/receipts.ts:287:    lower.startsWith("temp") ||
+packages/audit/src/receipts.ts:289:    lower.endsWith("temp")
+packages/vault/src/backup.ts:468:function placeholderChecksums(): BackupChecksumsV1 {
+packages/vault/src/backup.ts:486:    checksums: placeholderChecksums(),
+packages/index/src/sqlite-fts.ts:158:    !lower.startsWith("temp") &&
+packages/index/src/sqlite-fts.ts:160:    !lower.endsWith("temp")
+packages/index/src/sqlite-fts.ts:583:    // The unique private temporary name is cleaned only while still regular.
+packages/index/src/sqlite-fts.ts:587:function cleanupOwnedTemporary(
+packages/index/src/sqlite-fts.ts:611:  db.exec("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;");
+packages/index/src/sqlite-fts.ts:659:      "CREATE VIRTUAL TABLE temp.fts_capability_probe USING fts5(value); " +
+packages/index/src/sqlite-fts.ts:660:        "DROP TABLE temp.fts_capability_probe;",
+packages/index/src/sqlite-fts.ts:960:  const temporary = path.join(
+packages/index/src/sqlite-fts.ts:974:      temporary,
+packages/index/src/sqlite-fts.ts:994:    db = openDatabase(temporary, false);
+packages/index/src/sqlite-fts.ts:1038:    const finalTemporary = verifyBuiltDatabase(
+packages/index/src/sqlite-fts.ts:1039:      temporary,
+packages/index/src/sqlite-fts.ts:1045:      temporary,
+packages/index/src/sqlite-fts.ts:1051:          finalTemporary,
+packages/index/src/sqlite-fts.ts:1069:    fs.renameSync(temporary, target);
+packages/index/src/sqlite-fts.ts:1074:    if (!sameRegularFile(finalTemporary, published)) {
+packages/index/src/sqlite-fts.ts:1107:    cleanupOwnedTemporary(temporary, createdStats);
+packages/index/src/sqlite-fts.ts:1173:    const placeholders = ids.map(() => "?").join(", ");
+packages/index/src/sqlite-fts.ts:1178:            `SELECT id FROM indexed_records WHERE id IN (${placeholders}) ORDER BY id`,
+packages/index/src/sqlite-fts.ts:1181:            `SELECT id FROM records_fts WHERE records_fts MATCH ? AND id IN (${placeholders}) ORDER BY id`,
+scripts/benchmark.ts:49:  "temporary",
+scripts/benchmark-fixtures.ts:36:  "temporary",
+scripts/benchmark-fixtures.ts:222:      title: "Expired synthetic temporary memory",
+scripts/benchmark-fixtures.ts:224:        "Synthetic temporary detail that expired before the fixture clock.",
+scripts/benchmark-fixtures.ts:225:      type: "temporary",
+scripts/lint.mjs:25:// Rule 1: no raw "TODO", "FIXME", "lorem", "placeholder", "FAKE" in src/ of
+scripts/lint.mjs:40:    for (const bad of ["LOREM", "FAKE_", "TODO(FIX", "placeholder feature"]) {
+scripts/lint.mjs:56:    for (const bad of ["LOREM", "FAKE_", "TODO(FIX", "placeholder feature"])
+scripts/lint.mjs:73:console.log("LINT PASS: no placeholder/leak patterns in maintained source");
+packages/portable-memory/src/index.ts:362:    lower.startsWith("temp") ||
+packages/portable-memory/src/index.ts:364:    lower.endsWith("temp")
+packages/portable-memory/src/index.ts:1262:  for (let attempt = 0; attempt < 2; attempt++) {
+packages/portable-memory/src/index.ts:1267:      // Preserve the primary error and make only a bounded cleanup attempt.
+packages/portable-memory/src/index.ts:1475:function cleanupExactTemp(
+packages/portable-memory/src/index.ts:1476:  tempPath: string,
+packages/portable-memory/src/index.ts:1484:    const current = fs.lstatSync(tempPath, { bigint: true });
+packages/portable-memory/src/index.ts:1491:      fs.unlinkSync(tempPath);
+packages/portable-memory/src/index.ts:1532:  tempPath: string | undefined,
+packages/portable-memory/src/index.ts:1533:  tempIdentity: FileIdentity | undefined,
+packages/portable-memory/src/index.ts:1557:    if (tempPath !== undefined && tempIdentity !== undefined)
+packages/portable-memory/src/index.ts:1558:      cleanupExactTemp(
+packages/portable-memory/src/index.ts:1559:        tempPath,
+packages/portable-memory/src/index.ts:1560:        tempIdentity,
+packages/portable-memory/src/index.ts:1584:  let tempDescriptor: number | undefined;
+packages/portable-memory/src/index.ts:1585:  let tempPath: string | undefined;
+packages/portable-memory/src/index.ts:1586:  let tempIdentity: FileIdentity | undefined;
+packages/portable-memory/src/index.ts:1602:    tempPath = path.join(
+packages/portable-memory/src/index.ts:1606:    tempDescriptor = fs.openSync(
+packages/portable-memory/src/index.ts:1607:      tempPath,
+packages/portable-memory/src/index.ts:1614:    const openedTempStats = fs.fstatSync(tempDescriptor, { bigint: true });
+packages/portable-memory/src/index.ts:1615:    if (!openedTempStats.isFile())
+packages/portable-memory/src/index.ts:1617:    tempIdentity = fileIdentity(openedTempStats);
+packages/portable-memory/src/index.ts:1618:    if (process.platform !== "win32") fs.fchmodSync(tempDescriptor, 0o600);
+packages/portable-memory/src/index.ts:1619:    writeAll(tempDescriptor, serialized);
+packages/portable-memory/src/index.ts:1620:    const completeTempStats = fs.fstatSync(tempDescriptor, { bigint: true });
+packages/portable-memory/src/index.ts:1622:      !completeTempStats.isFile() ||
+packages/portable-memory/src/index.ts:1623:      completeTempStats.dev !== tempIdentity.dev ||
+packages/portable-memory/src/index.ts:1624:      completeTempStats.ino !== tempIdentity.ino ||
+packages/portable-memory/src/index.ts:1625:      completeTempStats.size !== BigInt(serialized.byteLength) ||
+packages/portable-memory/src/index.ts:1627:        (completeTempStats.mode & 0o777n) !== 0o600n)
+packages/portable-memory/src/index.ts:1630:    fs.fsyncSync(tempDescriptor);
+packages/portable-memory/src/index.ts:1631:    const syncedTempStats = fs.fstatSync(tempDescriptor, { bigint: true });
+packages/portable-memory/src/index.ts:1633:      !syncedTempStats.isFile() ||
+packages/portable-memory/src/index.ts:1634:      syncedTempStats.dev !== tempIdentity.dev ||
+packages/portable-memory/src/index.ts:1635:      syncedTempStats.ino !== tempIdentity.ino ||
+packages/portable-memory/src/index.ts:1636:      syncedTempStats.size !== BigInt(serialized.byteLength) ||
+packages/portable-memory/src/index.ts:1638:        (syncedTempStats.mode & 0o777n) !== 0o600n)
+packages/portable-memory/src/index.ts:1641:    tempIdentity = fileIdentity(syncedTempStats);
+packages/portable-memory/src/index.ts:1642:    const completedTempDescriptor = tempDescriptor;
+packages/portable-memory/src/index.ts:1643:    tempDescriptor = undefined;
+packages/portable-memory/src/index.ts:1644:    closeDescriptorChecked(completedTempDescriptor);
+packages/portable-memory/src/index.ts:1649:    const finalTempPathStats = fs.lstatSync(tempPath, { bigint: true });
+packages/portable-memory/src/index.ts:1651:      !finalTempPathStats.isFile() ||
+packages/portable-memory/src/index.ts:1652:      finalTempPathStats.isSymbolicLink() ||
+packages/portable-memory/src/index.ts:1653:      !sameIdentity(tempIdentity, fileIdentity(finalTempPathStats))
+packages/portable-memory/src/index.ts:1655:      memFileInvalid("temp_changed", "portable file temporary changed");
+packages/portable-memory/src/index.ts:1656:    fs.linkSync(tempPath, targetPath);
+packages/portable-memory/src/index.ts:1660:      dev: tempIdentity.dev,
+packages/portable-memory/src/index.ts:1661:      ino: tempIdentity.ino,
+packages/portable-memory/src/index.ts:1665:    const linkedTempIdentity = verifyExactRegularFile(
+packages/portable-memory/src/index.ts:1666:      tempPath,
+packages/portable-memory/src/index.ts:1667:      tempIdentity,
+packages/portable-memory/src/index.ts:1673:      tempIdentity,
+packages/portable-memory/src/index.ts:1677:    if (!sameIdentity(linkedTempIdentity, linkedFileIdentity))
+packages/portable-memory/src/index.ts:1679:    fs.unlinkSync(tempPath);
+packages/portable-memory/src/index.ts:1682:      tempIdentity,
+packages/portable-memory/src/index.ts:1690:      tempIdentity,
+packages/portable-memory/src/index.ts:1708:        tempPath,
+packages/portable-memory/src/index.ts:1709:        tempIdentity,
+packages/portable-memory/src/index.ts:1717:    if (tempDescriptor !== undefined) closeDescriptorCleanup(tempDescriptor);
+packages/portable-memory/src/index.ts:1735:      tempPath !== undefined &&
+packages/portable-memory/src/index.ts:1736:      tempIdentity !== undefined &&
+packages/portable-memory/src/index.ts:1740:      cleanupExactTemp(
+packages/portable-memory/src/index.ts:1741:        tempPath,
+packages/portable-memory/src/index.ts:1742:        tempIdentity,
+scripts/smoke-built.mjs:6:  mkdtempSync,
+scripts/smoke-built.mjs:299:    !html.includes(".impeccable/mocks") &&
+scripts/smoke-built.mjs:300:      !script.includes(".impeccable/mocks") &&
+scripts/smoke-built.mjs:301:      !styles.includes(".impeccable/mocks"),
+scripts/smoke-built.mjs:501:  mkdtempSync(join(tmpdir(), "memori built smoke with spaces ")),
+scripts/web-handoff-e2e.mjs:11:  mkdtempSync,
+scripts/web-handoff-e2e.mjs:634:    .selectOption("todo");
+scripts/web-handoff-e2e.mjs:1666:  const vault = mkdtempSync(join(tmpdir(), "memori-handoff-e2e-"));
+apps/daemon/src/portable-transaction.ts:139:  state: "recorded_attempt";
+apps/daemon/src/portable-transaction.ts:177:    exports: "recent_recorded_attempts";
+apps/daemon/src/portable-transaction.ts:1749:/** Durably bind one approved export attempt before exclusive publication. */
+apps/daemon/src/portable-transaction.ts:1750:export function recordPortableExportAttempt(
+apps/daemon/src/portable-transaction.ts:3007:function assertNoUnownedPublishTemps(
+apps/daemon/src/portable-transaction.ts:3018:function cleanupRecoveryPublishTemps(root: string): void {
+apps/daemon/src/portable-transaction.ts:3030:      assertNoUnownedPublishTemps(directory, opened);
+apps/daemon/src/portable-transaction.ts:3160:  const tempName = `.portable-${randomBytes(16).toString("hex")}.tmp`;
+apps/daemon/src/portable-transaction.ts:3161:  const tempPath = path.join(directory, tempName);
+apps/daemon/src/portable-transaction.ts:3164:  let tempStats: fs.Stats | undefined;
+apps/daemon/src/portable-transaction.ts:3185:      tempPath,
+apps/daemon/src/portable-transaction.ts:3192:    tempStats = fs.fstatSync(descriptor);
+apps/daemon/src/portable-transaction.ts:3193:    if (!tempStats.isFile())
+apps/daemon/src/portable-transaction.ts:3215:    const tempPathStats = fs.lstatSync(tempPath);
+apps/daemon/src/portable-transaction.ts:3217:      tempStats === undefined ||
+apps/daemon/src/portable-transaction.ts:3218:      tempPathStats.isSymbolicLink() ||
+apps/daemon/src/portable-transaction.ts:3219:      !tempPathStats.isFile() ||
+apps/daemon/src/portable-transaction.ts:3220:      !sameInode(tempPathStats, tempStats)
+apps/daemon/src/portable-transaction.ts:3237:      fs.linkSync(tempPath, targetPath);
+apps/daemon/src/portable-transaction.ts:3238:      fs.unlinkSync(tempPath);
+apps/daemon/src/portable-transaction.ts:3240:      fs.renameSync(tempPath, targetPath);
+apps/daemon/src/portable-transaction.ts:3257:        const temp = fs.lstatSync(tempPath);
+apps/daemon/src/portable-transaction.ts:3259:          tempStats !== undefined &&
+apps/daemon/src/portable-transaction.ts:3260:          temp.isFile() &&
+apps/daemon/src/portable-transaction.ts:3261:          !temp.isSymbolicLink() &&
+apps/daemon/src/portable-transaction.ts:3262:          sameInode(temp, tempStats)
+apps/daemon/src/portable-transaction.ts:3265:          fs.unlinkSync(tempPath);
+apps/daemon/src/portable-transaction.ts:3268:        // Owned temp cleanup is exact and best effort.
+apps/daemon/src/portable-transaction.ts:3704:  cleanupRecoveryPublishTemps(root);
+apps/daemon/src/portable-transaction.ts:4081:    assertNoUnownedPublishTemps(bound.path, bound.opened);
+apps/daemon/src/portable-transaction.ts:4545:      state: "recorded_attempt" as const,
+apps/daemon/src/portable-transaction.ts:4637:          exports: "recent_recorded_attempts" as const,
+tests/owner-operational-client-security.test.ts:45:  portableExport: { scope: "recent_recorded_attempts", limit: 32 },
+tests/owner-operational-client-security.test.ts:64:  state: "recorded_attempt",
+tests/operational-event-proof-security.test.ts:46:    portableExport: { scope: "recent_recorded_attempts", limit: 32 },
+scripts/web-context-e2e.mjs:10:  mkdtempSync,
+scripts/web-context-e2e.mjs:982:  const vault = mkdtempSync(join(tmpdir(), "memori-context-e2e-"));
+apps/daemon/src/related-record-files.ts:63:    lower.startsWith("temp") ||
+apps/daemon/src/related-record-files.ts:65:    lower.endsWith("temp")
+apps/daemon/src/related-record-files.ts:255:      value.type !== "temporary" &&
+tests/operational-restore-observation-security.test.ts:35:    fs.mkdtempSync(path.join(os.tmpdir(), "memori-restore-observation-")),
+tests/owner-mutation-snapshot.test.ts:12:function temporaryRoot(label: string): string {
+tests/owner-mutation-snapshot.test.ts:13:  return fs.mkdtempSync(path.join(os.tmpdir(), `memori-${label}-`));
+tests/owner-mutation-snapshot.test.ts:60:    const root = temporaryRoot("owner-rotation");
+tests/owner-mutation-snapshot.test.ts:134:    const root = temporaryRoot("owner-malformed");
+tests/owner-mutation-snapshot.test.ts:191:    const root = temporaryRoot("owner-append-gap");
+tests/owner-mutation-snapshot.test.ts:248:    const root = temporaryRoot("owner-matrix");
+tests/owner-mutation-snapshot.test.ts:310:        const caseRoot = temporaryRoot("owner-hostile");
+tests/owner-mutation-snapshot.test.ts:349:    const root = temporaryRoot("owner-suffix");
+tests/owner-mutation-snapshot.test.ts:397:    const root = temporaryRoot("owner-audit-reader");
+tests/owner-mutation-snapshot.test.ts:427:    const root = temporaryRoot("owner-duplicate");
+tests/backup-v2-security.test.ts:97:      const directory = fs.mkdtempSync(
+tests/backup-v2-security.test.ts:198:      const directory = fs.mkdtempSync(
+apps/daemon/src/handoff-writer.ts:154:function removeTemporary(temporary: string | undefined): void {
+apps/daemon/src/handoff-writer.ts:155:  if (temporary === undefined) return;
+apps/daemon/src/handoff-writer.ts:157:    fs.unlinkSync(temporary);
+apps/daemon/src/handoff-writer.ts:224:  const temporary = path.join(
+apps/daemon/src/handoff-writer.ts:232:      temporary,
+apps/daemon/src/handoff-writer.ts:243:    if (exactBytes(temporary, data) === undefined)
+apps/daemon/src/handoff-writer.ts:246:    return temporary;
+apps/daemon/src/handoff-writer.ts:255:      removeTemporary(temporary);
+apps/daemon/src/handoff-writer.ts:294:  let archiveTemporary: string | undefined,
+apps/daemon/src/handoff-writer.ts:295:    currentTemporary: string | undefined,
+apps/daemon/src/handoff-writer.ts:319:      archiveTemporary = stagedFile(
+apps/daemon/src/handoff-writer.ts:326:        fs.linkSync(archiveTemporary, archivePath);
+apps/daemon/src/handoff-writer.ts:333:      removeTemporary(archiveTemporary);
+apps/daemon/src/handoff-writer.ts:334:      archiveTemporary = undefined;
+apps/daemon/src/handoff-writer.ts:337:    currentTemporary = stagedFile(
+apps/daemon/src/handoff-writer.ts:348:      currentTemporary,
+apps/daemon/src/handoff-writer.ts:352:    currentTemporary = undefined;
+apps/daemon/src/handoff-writer.ts:363:    removeTemporary(archiveTemporary);
+apps/daemon/src/handoff-writer.ts:364:    removeTemporary(currentTemporary);
+tests/owner-operational-security.test.ts:82:    fs.mkdtempSync(path.join(os.tmpdir(), "memori-op-security-")),
+apps/daemon/src/related-record-loader-worker.ts:71:    lower.startsWith("temp") ||
+apps/daemon/src/related-record-loader-worker.ts:73:    lower.endsWith("temp")
+apps/daemon/src/authority.ts:271:  recordPortableExportAttempt,
+apps/daemon/src/authority.ts:313:  "temporary",
+apps/daemon/src/authority.ts:377:    !lower.startsWith("temp") &&
+apps/daemon/src/authority.ts:379:    !lower.endsWith("temp")
+apps/daemon/src/authority.ts:1467:   * The owner inbox is deliberately all-or-nothing: any malformed proposal
+apps/daemon/src/authority.ts:1949:      for (let attempt = 0; attempt < 1024; attempt++) {
+apps/daemon/src/authority.ts:1950:        const suffix = attempt === 0 ? "" : `-${attempt}`;
+apps/daemon/src/authority.ts:2253:    for (let attempt = 0; attempt < 2; attempt++) {
+apps/daemon/src/authority.ts:2261:          attempt === 0
+apps/daemon/src/authority.ts:2759:      for (let attempt = 0; attempt < 2; attempt++) {
+apps/daemon/src/authority.ts:2803:            attempt === 0
+apps/daemon/src/authority.ts:4896:        recordPortableExportAttempt(this.root, current);
+apps/daemon/src/authority.ts:5421:        "temporary",
+apps/daemon/src/authority.ts:7489:          scope: "recent_recorded_attempts" as const,
+apps/daemon/src/authority.ts:8272:        "temporary",
+apps/daemon/src/authority.ts:8397:      /^(?:tmp|temp)/.test(value.toLowerCase()) ||
+apps/daemon/src/authority.ts:8398:      /(?:tmp|temp)$/.test(value.toLowerCase())
+apps/daemon/src/owner-handoff-mutations.ts:45:    !lower.startsWith("temp") &&
+apps/daemon/src/owner-handoff-mutations.ts:47:    !lower.endsWith("temp")
+packages/vault/src/index-projection.ts:133:function cleanupProjectionTemp(tempPath: string, expected?: fs.Stats): void {
+packages/vault/src/index-projection.ts:136:    const current = fs.lstatSync(tempPath);
+packages/vault/src/index-projection.ts:142:      fs.unlinkSync(tempPath);
+packages/vault/src/index-projection.ts:154:  const temp = path.join(
+packages/vault/src/index-projection.ts:159:  let tempStats: fs.Stats | undefined;
+packages/vault/src/index-projection.ts:163:      temp,
+packages/vault/src/index-projection.ts:170:    tempStats = fs.fstatSync(descriptor);
+packages/vault/src/index-projection.ts:171:    if (!tempStats.isFile())
+packages/vault/src/index-projection.ts:172:      throw new Error("index projection temporary file is invalid");
+packages/vault/src/index-projection.ts:178:    if (!sameInode(final, tempStats) || final.size !== bytes.length)
+packages/vault/src/index-projection.ts:184:    const currentTemp = fs.lstatSync(temp);
+packages/vault/src/index-projection.ts:186:      currentTemp.isSymbolicLink() ||
+packages/vault/src/index-projection.ts:187:      !currentTemp.isFile() ||
+packages/vault/src/index-projection.ts:188:      !sameInode(currentTemp, tempStats)
+packages/vault/src/index-projection.ts:190:      throw new Error("index projection temporary file changed");
+packages/vault/src/index-projection.ts:193:    fs.renameSync(temp, target);
+packages/vault/src/index-projection.ts:194:    tempStats = undefined;
+packages/vault/src/index-projection.ts:205:    cleanupProjectionTemp(temp, tempStats);
+packages/vault/src/index-projection.ts:379:    !lower.startsWith("temp") &&
+packages/vault/src/index-projection.ts:381:    !lower.endsWith("temp")
+tests/owner-assistant-profile.test.ts:40:  const base = fs.mkdtempSync(
+tests/owner-assistant-profile.test.ts:304:          "temp",
+tests/owner-assistant-profile.test.ts:1670:      const base = fs.mkdtempSync(
+apps/daemon/src/http.ts:94:    !lower.startsWith("temp") &&
+apps/daemon/src/http.ts:96:    !lower.endsWith("temp")
+apps/daemon/src/http.ts:426:  "temporary",
+apps/daemon/src/http.ts:930:      !lower.startsWith("temp") &&
+apps/daemon/src/http.ts:932:      !lower.endsWith("temp")
+apps/daemon/src/http.ts:1058:            status: z.enum(["todo", "doing", "blocked"]),
+apps/daemon/src/http.ts:3414:        // strict validation with this valid placeholder, then recomputes the
+tests/backup-v2-storage.test.ts:17:    const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-v2-store-"));
+apps/web/src/styles.css:193:  grid-template-columns: auto minmax(0, 1fr) auto;
+apps/web/src/styles.css:366:  grid-template-columns: minmax(200px, 0.55fr) minmax(520px, 1.45fr);
+apps/web/src/styles.css:413:  grid-template-columns: minmax(220px, 1fr) auto;
+apps/web/src/styles.css:490:  grid-template-columns: minmax(0, 1fr) auto;
+apps/web/src/styles.css:608:  grid-template-columns: repeat(3, 1fr);
+apps/web/src/styles.css:660:  grid-template-columns: auto 1fr;
+apps/web/src/styles.css:736:  grid-template-columns: minmax(220px, 0.65fr) minmax(0, 1.35fr);
+apps/web/src/styles.css:762:  grid-template-columns: 1fr 1.4fr;
+apps/web/src/styles.css:795:  grid-template-columns: repeat(3, minmax(0, 1fr));
+apps/web/src/styles.css:912:  grid-template-columns: minmax(130px, 0.72fr) minmax(0, 1.28fr);
+apps/web/src/styles.css:917:    grid-template-columns: repeat(2, minmax(0, 1fr));
+apps/web/src/styles.css:923:  grid-template-columns: minmax(260px, 1fr) auto;
+apps/web/src/styles.css:940:  grid-template-columns: auto 1fr;
+apps/web/src/styles.css:1004:  grid-template-columns: minmax(300px, 0.8fr) minmax(0, 1.2fr);
+apps/web/src/styles.css:1142:.review-placeholder {
+apps/web/src/styles.css:1256:  grid-template-columns: minmax(110px, 0.45fr) minmax(0, 1fr);
+apps/web/src/styles.css:1392:    grid-template-columns: minmax(0, 1fr) auto;
+apps/web/src/styles.css:1415:    grid-template-columns: 1fr;
+apps/web/src/styles.css:1437:    grid-template-columns: 1fr;
+apps/web/src/styles.css:1493:    grid-template-columns: 1fr;
+apps/web/src/styles.css:1518:    grid-template-columns: 1fr;
+apps/web/src/styles.css:1528:    grid-template-columns: 20px 1fr;
+apps/web/src/styles.css:1570:    grid-template-columns: 1fr 1.3fr;
+apps/web/src/styles.css:1581:    grid-template-columns: 1fr;
+apps/web/src/styles.css:1585:    grid-template-columns: 1fr;
+apps/web/src/styles.css:1596:    grid-template-columns: 1fr;
+apps/web/src/styles.css:1608:    grid-template-columns: 1fr;
+apps/web/src/styles.css:1626:  grid-template-columns: minmax(260px, 1fr) auto;
+apps/web/src/styles.css:1678:  grid-template-columns: auto 1fr;
+apps/web/src/styles.css:1738:  grid-template-columns: minmax(240px, 1fr) auto;
+apps/web/src/styles.css:1826:  grid-template-columns: minmax(300px, 0.85fr) minmax(0, 1.15fr);
+apps/web/src/styles.css:2038:  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+apps/web/src/styles.css:2237:  grid-template-columns: 1fr 1fr;
+apps/web/src/styles.css:2324:    grid-template-columns: 1fr;
+apps/web/src/styles.css:2336:    grid-template-columns: 1fr;
+apps/web/src/styles.css:2361:    grid-template-columns: 1fr;
+apps/web/src/styles.css:2385:    grid-template-columns: 1fr;
+apps/web/src/styles.css:2390:    grid-template-columns: 1fr 1fr;
+apps/web/src/styles.css:2430:  grid-template-columns: minmax(140px, max-content) 1fr;
+apps/web/src/styles.css:2461:  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+apps/web/src/styles.css:2533:  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+apps/web/src/styles.css:2775:  grid-template-columns: repeat(2, minmax(0, 1fr));
+apps/web/src/styles.css:2835:  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+apps/web/src/styles.css:2843:  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+apps/web/src/styles.css:2904:    grid-template-columns: 1fr;
+apps/web/src/styles.css:2911:    grid-template-columns: 1fr;
+apps/web/src/styles.css:2916:    grid-template-columns: 1fr;
+apps/web/src/styles.css:2930:  grid-template-columns: repeat(2, minmax(0, 1fr));
+apps/web/src/styles.css:2974:    grid-template-columns: 1fr;
+apps/cli/src/index.ts:75:  "temporary",
+apps/cli/src/index.ts:256:    lower.startsWith("temp") ||
+apps/cli/src/index.ts:258:    lower.endsWith("temp")
+tests/helpers.ts:114:      "temporary",
+tests/operational-event-client.test.ts:40:  portableExport: { scope: "recent_recorded_attempts", limit: 32 },
+tests/owner-operational-activity.test.ts:13:  recordPortableExportAttempt,
+tests/owner-operational-activity.test.ts:38:  const base = fs.mkdtempSync(
+tests/owner-operational-activity.test.ts:83:      recordPortableExportAttempt(f.root, prepared);
+tests/owner-operational-activity.test.ts:91:        scope: "recent_recorded_attempts",
+tests/isolated-restore-snapshot.test.ts:16:  const base = fs.mkdtempSync(
+apps/daemon/src/owner-handoff-reads.ts:90:    !lower.startsWith("temp") &&
+apps/daemon/src/owner-handoff-reads.ts:92:    !lower.endsWith("temp")
+tests/owner-activity-security.test.ts:82:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-activity-sec-"));
+tests/operational-event-writers.test.ts:12:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-event-writers-"));
+tests/operational-event-contract.test.ts:103:    portableExport: { scope: "recent_recorded_attempts", limit: 32 },
+tests/handoff-capacity-security.test.ts:60:    const base = fs.mkdtempSync(
+tests/vault-paths.test.ts:8:  it("rejects traversal and symlink escape attempts", () => {
+tests/vault-paths.test.ts:9:    const root = fs.mkdtempSync(path.join(os.tmpdir(), "memori-safe-"));
+tests/vault-paths.test.ts:23:    const root = fs.mkdtempSync(path.join(os.tmpdir(), "memori-spaces "));
+tests/backup-v2-faults.test.ts:60:        const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-v2-fault-"));
+tests/browser-owner-recovery-security.test.ts:22:const MOCK_STATUS = {
+tests/browser-owner-recovery-security.test.ts:166:interface MockCall {
+tests/browser-owner-recovery-security.test.ts:176:    handleAdmin?: (call: MockCall) => Promise<Response> | Response;
+tests/browser-owner-recovery-security.test.ts:177:    handleCsrf?: (call: MockCall) => Promise<Response> | Response;
+tests/browser-owner-recovery-security.test.ts:178:    handleStatus?: (call: MockCall) => Promise<Response> | Response;
+tests/browser-owner-recovery-security.test.ts:181:  const calls: MockCall[] = [];
+tests/browser-owner-recovery-security.test.ts:182:  const adminCalls: MockCall[] = [];
+tests/browser-owner-recovery-security.test.ts:212:    const call: MockCall = { url, pathname, method, headers: headerObj, body };
+tests/browser-owner-recovery-security.test.ts:217:      return jsonResponse(MOCK_STATUS);
+tests/browser-owner-recovery-security.test.ts:767:      let adminAttempts = 0;
+tests/browser-owner-recovery-security.test.ts:770:          adminAttempts++;
+tests/browser-owner-recovery-security.test.ts:786:      assert.eq(adminAttempts, 1);
+tests/browser-owner-recovery-security.test.ts:791:      let adminAttempts = 0;
+tests/browser-owner-recovery-security.test.ts:794:          adminAttempts++;
+tests/browser-owner-recovery-security.test.ts:810:      assert.eq(adminAttempts, 1);
+tests/browser-owner-recovery-security.test.ts:815:      let adminAttempts = 0;
+tests/browser-owner-recovery-security.test.ts:818:          adminAttempts++;
+tests/browser-owner-recovery-security.test.ts:833:      assert.eq(adminAttempts, 1);
+tests/browser-owner-recovery-security.test.ts:838:      let adminAttempts = 0;
+tests/browser-owner-recovery-security.test.ts:841:          adminAttempts++;
+tests/browser-owner-recovery-security.test.ts:858:      assert.eq(adminAttempts, 1);
+tests/browser-owner-recovery-security.test.ts:863:      let adminAttempts = 0;
+tests/browser-owner-recovery-security.test.ts:866:          adminAttempts++;
+tests/browser-owner-recovery-security.test.ts:885:      assert.eq(adminAttempts, 1);
+tests/browser-owner-recovery-security.test.ts:890:      let adminAttempts = 0;
+tests/browser-owner-recovery-security.test.ts:893:          adminAttempts++;
+tests/browser-owner-recovery-security.test.ts:909:      assert.eq(adminAttempts, 1);
+packages/vault/src/manifest.ts:12:  for (let attempt = 0; attempt < 2; attempt++) {
+tests/daemon-http.test.ts:61:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-http-"));
+tests/daemon-http.test.ts:106:    fs.mkdtempSync(path.join(os.tmpdir(), "memori-http-portable-")),
+tests/daemon-http.test.ts:164:    fs.mkdtempSync(path.join(os.tmpdir(), "memori-http-backup-")),
+tests/daemon-http.test.ts:639:          "resource_temp",
+tests/daemon-http.test.ts:1886:        const base = fs.mkdtempSync(
+tests/daemon-http.test.ts:1997:        const base = fs.mkdtempSync(
+tests/daemon-http.test.ts:2872:          fs.mkdtempSync(
+tests/daemon-http.test.ts:3380:          fs.mkdtempSync(path.join(os.tmpdir(), "memori-http-backup-config-")),
+packages/vault/src/persist.ts:5: * Atomic write: write to a temp file, fsync where supported, then atomic rename.
+packages/vault/src/persist.ts:73:  // consistently for both the lexical fallback and the realpath attempt.
+packages/vault/src/persist.ts:82:  // Only attempt a real symlink resolve when the target already exists.
+tests/web-policy-ui.test.ts:112:      "temporary",
+tests/daemon-auth.test.ts:46:  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+tests/daemon-auth.test.ts:124:          "tempfile",
+tests/daemon-auth.test.ts:125:          "temp_identity",
+tests/daemon-auth.test.ts:127:          "identity_temp",
+tests/daemon-auth.test.ts:128:          "mytemp",
+tests/daemon-auth.test.ts:169:          "exclusive temporary files are removed",
+tests/daemon-auth.test.ts:174:      assert.ok(!fs.existsSync(root), "exact temporary root is removed");
+tests/daemon-auth.test.ts:249:    it("closes the temp descriptor before exact cleanup after a post-open failure", () => {
+tests/daemon-auth.test.ts:261:      let tempFd: number | undefined;
+tests/daemon-auth.test.ts:278:          if (path.basename(file).startsWith(".credential-")) tempFd = fd;
+tests/daemon-auth.test.ts:284:          if (fd === tempFd) events.push("close");
+tests/daemon-auth.test.ts:308:          tempFd !== undefined,
+tests/daemon-auth.test.ts:309:          "failure is injected only after temp open",
+tests/daemon-auth.test.ts:325:          "no target or temp artifact remains",
+tests/backup-v2-restore.test.ts:22:    const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-v2-restore-"));
+tests/backup-v2-restore.test.ts:51:    const base = fs.mkdtempSync(
+tests/backup-v1-restore-compat.test.ts:29:  const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "memori-v1-compat-"));
+tests/owner-handoff-mutation-http.test.ts:68:    openTasks: [{ text: "Run HTTP mutation suite", status: "todo" }],
+tests/owner-handoff-mutation-http.test.ts:90:  const base = fs.mkdtempSync(
+tests/owner-handoff-mutation-http.test.ts:219:          let parsed: any;
+tests/owner-handoff-mutation-http.test.ts:628:          // Second attempt with the SAME CSRF token must fail (token was consumed)
+packages/vault/src/backup-restore.ts:493:  for (let attempt = 0; attempt < 2; attempt++) {
+tests/deletion.test.ts:19:async function tempVault(prefix: string): Promise<string> {
+tests/deletion.test.ts:20:  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+tests/deletion.test.ts:73:      const root = await tempVault("memori-del-");
+tests/deletion.test.ts:138:      const root = await tempVault("memori-del-special-");
+tests/deletion.test.ts:180:      const base = await tempVault("memori-projection-link-");
+tests/deletion.test.ts:244:      const root = await tempVault("memori-authority-delete-");
+tests/deletion.test.ts:397:      const root = await tempVault("memori-delete-append-fail-");
+tests/deletion.test.ts:460:      const canonicalRoot = await tempVault("memori-delete-canonical-fail-");
+tests/deletion.test.ts:461:      const projectionRoot = await tempVault("memori-delete-projection-fail-");
+tests/deletion.test.ts:582:      const root = await tempVault("memori-delete-handoff-");
+tests/deletion.test.ts:692:      const root = await tempVault("memori-delete-zombie-");
+tests/deletion.test.ts:764:      const createFirstRoot = await tempVault("memori-create-first-");
+tests/deletion.test.ts:765:      const deleteFirstRoot = await tempVault("memori-delete-first-");
+tests/deletion.test.ts:854:      const root = await tempVault("memori-rebuild-delete-race-");
+tests/deletion.test.ts:956:      const malformedRoot = await tempVault("memori-tombstone-malformed-");
+tests/deletion.test.ts:957:      const duplicateRoot = await tempVault("memori-tombstone-duplicate-");
+packages/vault/src/handoff-snapshot.ts:746:    !lower.startsWith("temp") &&
+packages/vault/src/handoff-snapshot.ts:748:    !lower.endsWith("temp")
+packages/vault/src/handoff-snapshot.ts:1049:      } catch {}
+packages/vault/src/handoff-snapshot.ts:1198:      } catch {}
+packages/vault/src/handoff-snapshot.ts:1366:        } catch {}
+packages/vault/src/handoff-snapshot.ts:1371:        } catch {}
+packages/vault/src/handoff-snapshot.ts:1439:        } catch {}
+packages/vault/src/handoff-snapshot.ts:1493:    } catch {}
+tests/handoff.test.ts:29:    openTasks: [{ text: "do Y", status: "todo" }],
+packages/vault/src/backup-storage.ts:235:  for (let attempt = 0; attempt < 2; attempt++) {
+packages/vault/src/backup-storage.ts:1243:    fail("temp_changed", "backup temporary file changed");
+packages/vault/src/backup-storage.ts:1252:  tempPath: string | undefined,
+packages/vault/src/backup-storage.ts:1253:  tempOwner: DirectoryIdentity | undefined,
+packages/vault/src/backup-storage.ts:1261:    if (tempPath !== undefined && tempOwner !== undefined)
+packages/vault/src/backup-storage.ts:1262:      cleanupExact(tempPath, tempOwner, parent);
+packages/vault/src/backup-storage.ts:1294:  let tempDescriptor: number | undefined;
+packages/vault/src/backup-storage.ts:1295:  let tempPath: string | undefined;
+packages/vault/src/backup-storage.ts:1296:  let tempOwner: DirectoryIdentity | undefined;
+packages/vault/src/backup-storage.ts:1310:    tempPath = path.join(
+packages/vault/src/backup-storage.ts:1314:    tempDescriptor = fs.openSync(
+packages/vault/src/backup-storage.ts:1315:      tempPath,
+packages/vault/src/backup-storage.ts:1322:    const openedTemp = fs.fstatSync(tempDescriptor, { bigint: true });
+packages/vault/src/backup-storage.ts:1323:    if (!openedTemp.isFile() || openedTemp.nlink !== 1n)
+packages/vault/src/backup-storage.ts:1325:    tempOwner = { dev: openedTemp.dev, ino: openedTemp.ino };
+packages/vault/src/backup-storage.ts:1326:    if (POSIX_MODES) fs.fchmodSync(tempDescriptor, Number(BACKUP_FILE_MODE));
+packages/vault/src/backup-storage.ts:1327:    const privateTemp = fs.fstatSync(tempDescriptor, { bigint: true });
+packages/vault/src/backup-storage.ts:1329:      !privateTemp.isFile() ||
+packages/vault/src/backup-storage.ts:1330:      privateTemp.dev !== tempOwner.dev ||
+packages/vault/src/backup-storage.ts:1331:      privateTemp.ino !== tempOwner.ino ||
+packages/vault/src/backup-storage.ts:1332:      privateTemp.nlink !== 1n ||
+packages/vault/src/backup-storage.ts:1333:      (POSIX_MODES && (privateTemp.mode & 0o7777n) !== BACKUP_FILE_MODE)
+packages/vault/src/backup-storage.ts:1336:    writeAll(tempDescriptor, bytes);
+packages/vault/src/backup-storage.ts:1337:    const completeTemp = fs.fstatSync(tempDescriptor, { bigint: true });
+packages/vault/src/backup-storage.ts:1339:      !completeTemp.isFile() ||
+packages/vault/src/backup-storage.ts:1340:      completeTemp.dev !== tempOwner.dev ||
+packages/vault/src/backup-storage.ts:1341:      completeTemp.ino !== tempOwner.ino ||
+packages/vault/src/backup-storage.ts:1342:      completeTemp.size !== BigInt(bytes.length) ||
+packages/vault/src/backup-storage.ts:1343:      completeTemp.nlink !== 1n ||
+packages/vault/src/backup-storage.ts:1344:      (POSIX_MODES && (completeTemp.mode & 0o7777n) !== BACKUP_FILE_MODE)
+packages/vault/src/backup-storage.ts:1347:    fs.fsyncSync(tempDescriptor);
+packages/vault/src/backup-storage.ts:1348:    const syncedTemp = fs.fstatSync(tempDescriptor, { bigint: true });
+packages/vault/src/backup-storage.ts:1350:      !syncedTemp.isFile() ||
+packages/vault/src/backup-storage.ts:1351:      syncedTemp.dev !== tempOwner.dev ||
+packages/vault/src/backup-storage.ts:1352:      syncedTemp.ino !== tempOwner.ino ||
+packages/vault/src/backup-storage.ts:1353:      syncedTemp.size !== BigInt(bytes.length) ||
+packages/vault/src/backup-storage.ts:1354:      syncedTemp.nlink !== 1n ||
+packages/vault/src/backup-storage.ts:1355:      (POSIX_MODES && (syncedTemp.mode & 0o7777n) !== BACKUP_FILE_MODE)
+packages/vault/src/backup-storage.ts:1358:    const completedTemp = tempDescriptor;
+packages/vault/src/backup-storage.ts:1359:    tempDescriptor = undefined;
+packages/vault/src/backup-storage.ts:1360:    closeChecked(completedTemp);
+packages/vault/src/backup-storage.ts:1364:    const tempStats = fs.lstatSync(tempPath, { bigint: true });
+packages/vault/src/backup-storage.ts:1366:      tempStats.isSymbolicLink() ||
+packages/vault/src/backup-storage.ts:1367:      !tempStats.isFile() ||
+packages/vault/src/backup-storage.ts:1368:      tempStats.nlink !== 1n ||
+packages/vault/src/backup-storage.ts:1369:      tempStats.dev !== tempOwner.dev ||
+packages/vault/src/backup-storage.ts:1370:      tempStats.ino !== tempOwner.ino ||
+packages/vault/src/backup-storage.ts:1371:      tempStats.size !== BigInt(bytes.length) ||
+packages/vault/src/backup-storage.ts:1372:      (POSIX_MODES && (tempStats.mode & 0o7777n) !== BACKUP_FILE_MODE)
+packages/vault/src/backup-storage.ts:1374:      fail("temp_changed", "backup temporary file changed");
+packages/vault/src/backup-storage.ts:1375:    fs.linkSync(tempPath, targetPath);
+packages/vault/src/backup-storage.ts:1376:    linkedTargetOwner = tempOwner;
+packages/vault/src/backup-storage.ts:1379:    const tempLinked = verifyExactRegularFile(
+packages/vault/src/backup-storage.ts:1380:      tempPath,
+packages/vault/src/backup-storage.ts:1381:      tempOwner,
+packages/vault/src/backup-storage.ts:1388:      tempOwner,
+packages/vault/src/backup-storage.ts:1393:    if (!sameDirectory(tempLinked, targetLinked))
+packages/vault/src/backup-storage.ts:1395:    unlinkExactOwned(tempPath, tempOwner, parent, 2n);
+packages/vault/src/backup-storage.ts:1396:    verifyExactRegularFile(targetPath, tempOwner, bytes, noFollow, 1n);
+packages/vault/src/backup-storage.ts:1399:    verifyExactRegularFile(targetPath, tempOwner, bytes, noFollow, 1n);
+packages/vault/src/backup-storage.ts:1412:        tempPath,
+packages/vault/src/backup-storage.ts:1413:        tempOwner,
+packages/vault/src/backup-storage.ts:1422:    if (tempDescriptor !== undefined) closeCleanup(tempDescriptor);
+packages/vault/src/backup-storage.ts:1426:      if (tempPath !== undefined && tempOwner !== undefined)
+packages/vault/src/backup-storage.ts:1427:        cleanupExact(tempPath, tempOwner, parent);
+packages/vault/src/backup-storage.ts:1443:        tempPath,
+packages/vault/src/backup-storage.ts:1444:        tempOwner,
+packages/vault/src/backup-storage.ts:1538:  // identity: any swapped or grown file must fail before the read allocates.
+tests/mcp-bridge.test.ts:2:import { existsSync, mkdtempSync, rmSync, readFileSync } from "node:fs";
+tests/mcp-bridge.test.ts:375:  const root = mkdtempSync(join(tmpdir(), "memori-mcp-sdk-"));
+tests/mcp-bridge.test.ts:520:  const root = mkdtempSync(join(tmpdir(), "memori-mcp-process-"));
+tests/mcp-bridge.test.ts:962:        const attempts: Array<Record<string, unknown>> = [
+tests/mcp-bridge.test.ts:979:        for (const args of attempts) {
+tests/mcp-bridge.test.ts:1099:        const mismatchAttempt = await rejectedStartup(
+tests/mcp-bridge.test.ts:1105:          mismatchAttempt.stderr,
+tests/mcp-bridge.test.ts:1130:        let ownerAttempt: { message: string; stderr: string };
+tests/mcp-bridge.test.ts:1132:          ownerAttempt = await rejectedStartup(
+tests/mcp-bridge.test.ts:1140:        assert.ok(ownerAttempt.message.length < 4_096);
+tests/mcp-bridge.test.ts:1142:          ownerAttempt.stderr,
+tests/mcp-bridge.test.ts:1162:          assert.ok(!ownerAttempt.message.includes(secret));
+tests/mcp-bridge.test.ts:1163:          assert.ok(!ownerAttempt.stderr.includes(secret));
+tests/mcp-bridge.test.ts:1167:        const reservedAttempt = await rejectedStartup(
+tests/mcp-bridge.test.ts:1173:          reservedAttempt.stderr,
+packages/api-client/src/recovery-response.ts:101:    lower.startsWith("temp") ||
+packages/api-client/src/recovery-response.ts:103:    lower.endsWith("temp")
+tests/owner-handoff-approval-preview.test.ts:58:  const base = fs.mkdtempSync(
+tests/owner-handoff-approval-preview.test.ts:93:    openTasks: [{ text: "Evaluate preview", status: "todo" }],
+tests/index.test.ts:29:function tempVault(prefix: string): string {
+tests/index.test.ts:30:  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+tests/index.test.ts:203:    const temporary = path.join(workerData.root, ".manifest-index-test.tmp");
+tests/index.test.ts:204:    fs.writeFileSync(temporary, workerData.manifestJson, { mode: 0o600 });
+tests/index.test.ts:205:    fs.renameSync(temporary, path.join(workerData.root, "manifest.json"));
+tests/index.test.ts:222:      const root = tempVault("memori index café space ");
+tests/index.test.ts:287:      const root = tempVault("memori-index-recovery-");
+tests/index.test.ts:374:      const root = tempVault("memori-index-stale-publication-");
+tests/index.test.ts:425:      const root = tempVault("memori-index-schema-semantics-");
+tests/index.test.ts:473:      const root = tempVault("memori-index-concurrent-winner-");
+tests/index.test.ts:505:      const root = tempVault("memori-index-authority-retry-");
+tests/index.test.ts:567:      const root = tempVault("memori-index-fail-closed-");
+tests/index.test.ts:568:      const external = tempVault("memori-index-external-");
+tests/index.test.ts:674:      const root = tempVault("memori-index-authority-");
+tests/index.test.ts:772:      const root = tempVault("memori-index-delete-manifest-failure-");
+tests/index.test.ts:825:      const root = tempVault("memori-index-authority-failure-");
+tests/index.test.ts:826:      const external = tempVault("memori-index-authority-external-");
+tests/index.test.ts:878:      const root = tempVault("memori-index-weakened-schema-");
+tests/index.test.ts:1061:      const root = tempVault("memori-index-query-limits-");
+tests/index.test.ts:1134:      const root = tempVault("memori-index-authority-query-");
+tests/index.test.ts:1185:      const root = tempVault("memori-index-wal-sidecars-");
+tests/index.test.ts:1267:      const root = tempVault("memori-index-interleaved-stale-");
+tests/index.test.ts:1290:        // (its private temporary exists), which is the interleaving window a
+tests/index.test.ts:1360:      const root = tempVault("memori-index-node-floor-");
+packages/schema/src/handoff.ts:44:const TASK_STATUSES = ["todo", "doing", "blocked"] as const;
+packages/schema/src/handoff.ts:110:    lower.startsWith("temp") ||
+packages/schema/src/handoff.ts:112:    lower.endsWith("temp")
+packages/api-client/src/client.ts:540:    lower.startsWith("temp") ||
+packages/api-client/src/client.ts:542:    lower.endsWith("temp")
+packages/api-client/src/client.ts:647:    candidate.type !== "temporary" &&
+packages/api-client/src/client.ts:808:    row.type !== "temporary" &&
+packages/api-client/src/client.ts:1030:  "temporary",
+packages/api-client/src/client.ts:1262:    lower.startsWith("temp") ||
+packages/api-client/src/client.ts:1264:    lower.endsWith("temp")
+packages/api-client/src/client.ts:1459:    lower.startsWith("temp") ||
+packages/api-client/src/client.ts:1461:    lower.endsWith("temp")
+packages/api-client/src/client.ts:1616:    lower.startsWith("temp") ||
+packages/api-client/src/client.ts:1618:    lower.endsWith("temp")
+packages/api-client/src/client.ts:1696:    lower.startsWith("temp") ||
+packages/api-client/src/client.ts:1698:    lower.endsWith("temp")
+packages/api-client/src/client.ts:1725:    lower.startsWith("temp") ||
+packages/api-client/src/client.ts:1727:    lower.endsWith("temp")
+tests/audit-log.test.ts:21:  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+tests/audit-log.test.ts:81:        { ...valid, targetId: "temp_target" },
+tests/owner-operational-wire.test.ts:29:    portableExport: { scope: "recent_recorded_attempts", limit: 32 },
+tests/owner-operational-wire.test.ts:76:    state: "recorded_attempt",
+tests/owner-operational-wire.test.ts:297:        portableExport: { scope: "recent_recorded_attempts", limit: 31 },
+tests/operational-event-activity.test.ts:45:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-event-activity-"));
+packages/schema/src/owner-handoff-mutations.ts:203:    lower.startsWith("temp") ||
+packages/schema/src/owner-handoff-mutations.ts:205:    lower.endsWith("temp")
+packages/schema/src/owner-handoff-approval-preview.ts:265:    lower.startsWith("temp") ||
+packages/schema/src/owner-handoff-approval-preview.ts:267:    lower.endsWith("temp")
+tests/owner-handoff-approval-preview-security.test.ts:25:    const base = fs.mkdtempSync(
+packages/schema/src/types.ts:12:  | "temporary"
+packages/schema/src/types.ts:196:  status: "todo" | "doing" | "blocked";
+packages/schema/src/validate.ts:75:  "temporary",
+packages/schema/src/validate.ts:322:    lower.startsWith("temp") ||
+packages/schema/src/validate.ts:324:    lower.endsWith("temp")
+packages/schema/src/validate.ts:1176:    if (row.state !== "recorded_attempt")
+packages/schema/src/validate.ts:1342:    portableExport.scope !== "recent_recorded_attempts" ||
+tests/api-client.test.ts:335:      const root = fs.mkdtempSync(
+tests/api-client.test.ts:582:        const root = fs.mkdtempSync(
+tests/api-client.test.ts:1077:    it("makes a single attempt for proposal mutations and sanitizes server errors", async () => {
+tests/api-client.test.ts:1414:          "backup and restore mutations are single-attempt",
+tests/api-client.test.ts:1628:        assert.eq(requests, 4, "portable mutations make exactly one attempt");
+tests/owner-handoff-clients.test.ts:23:// ---- shared client-test plumbing (stub daemon) ------------------------------
+tests/owner-handoff-clients.test.ts:685:  it("rejects malformed list rows in one attempt", async () => {
+tests/owner-handoff-clients.test.ts:818:  it("fails fatal UTF-8 and oversized handoff responses in one attempt", async () => {
+tests/owner-handoff-clients.test.ts:851:        assert.eq(ownerCalls, 1, "one owner attempt; no retry after malformed");
+tests/portable-operation-snapshot.test.ts:12:  recordPortableExportAttempt,
+tests/portable-operation-snapshot.test.ts:16:  const base = fs.mkdtempSync(
+tests/portable-operation-snapshot.test.ts:37:  it("reports durable export admission as a frozen recorded attempt without path fields", () => {
+tests/portable-operation-snapshot.test.ts:46:      recordPortableExportAttempt(f.root, prepared);
+tests/portable-operation-snapshot.test.ts:56:      assert.eq(snapshot.exports[0]?.state, "recorded_attempt");
+tests/portable-operation-snapshot.test.ts:73:        exports: "recent_recorded_attempts",
+tests/portable-operation-snapshot.test.ts:117:  it("retains only the bounded durable export-attempt suffix in append order", () => {
+tests/portable-operation-snapshot.test.ts:124:          filename: `attempt-${index}.mem`,
+tests/portable-operation-snapshot.test.ts:127:        recordPortableExportAttempt(f.root, prepared);
+tests/portable-operation-snapshot.test.ts:132:        snapshot.exports.every((entry) => entry.state === "recorded_attempt"),
+tests/operational-event-writer-security.test.ts:12:  const base = fs.mkdtempSync(
+tests/operational-startup-observation-security.test.ts:22:  const base = fs.mkdtempSync(
+tests/owner-memory-read.test.ts:30:// ---- shared client-test plumbing (stub daemon) -----------------------------
+tests/owner-memory-read.test.ts:620:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-memread-"));
+tests/cli.test.ts:4:  mkdtempSync,
+tests/cli.test.ts:825:        ["read_handoff", "--handoff", "temp_escape"],
+tests/cli.test.ts:992:      const root = mkdtempSync(join(tmpdir(), "memori-cli-config-"));
+tests/cli.test.ts:1078:      const root = mkdtempSync(join(tmpdir(), "memori-cli-smoke-"));
+tests/cli.test.ts:1240:      const root = mkdtempSync(join(tmpdir(), "memori-cli-path-"));
+scripts/web-recovery-e2e.mjs:10:  mkdtempSync,
+scripts/web-recovery-e2e.mjs:228:    } catch {}
+scripts/web-recovery-e2e.mjs:563:  const fixtureDir = mkdtempSync(join(baseTmpDir, "gate-run-"));
+tests/owner-handoff-reads.test.ts:51:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-handoff-reads-"));
+tests/backup-restore.test.ts:109:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-restore-"));
+tests/backup-restore.test.ts:401:      const base = fs.mkdtempSync(
+scripts/web-policy-e2e.mjs:9:  mkdtempSync,
+scripts/web-policy-e2e.mjs:1279:  const vaultRoot = mkdtempSync(join(tmpdir(), "memori-policy-e2e-"));
+tests/owner-handoff-approval-preview-http.test.ts:60:      { text: "Run approval preview tests", status: "todo" as const },
+tests/owner-handoff-approval-preview-http.test.ts:83:  const base = fs.mkdtempSync(
+tests/owner-handoff-approval-preview-http.test.ts:183:          let parsed: any;
+tests/owner-handoff-approval-preview-http.test.ts:351:        "/v1/owner/handoffs/temp123/approval-preview",
+scripts/web-activity-e2e.mjs:9:  mkdtempSync,
+scripts/web-activity-e2e.mjs:227:    state: "recorded_attempt",
+scripts/web-activity-e2e.mjs:309:  portableExport: { scope: "recent_recorded_attempts", limit: 32 },
+scripts/web-activity-e2e.mjs:571:      "Recorded attempt",
+scripts/web-activity-e2e.mjs:1377:  const vault = mkdtempSync(join(tmpdir(), "memori-activity-e2e-"));
+tests/handoff-capacity.test.ts:34:  const base = fs.mkdtempSync(
+tests/handoff-capacity.test.ts:154:      // Verify no temporary files exist in handoffs directory
+tests/handoff-capacity.test.ts:428:  it("unreadable or symlink source fails closed without materializing temp dirs", () => {
+tests/owner-mutation-snapshot-security.test.ts:12:function temporaryRoot(label: string): string {
+tests/owner-mutation-snapshot-security.test.ts:13:  return fs.mkdtempSync(path.join(os.tmpdir(), `memori-${label}-`));
+tests/owner-mutation-snapshot-security.test.ts:53:    const root = temporaryRoot("owner-late-duplicate");
+tests/owner-mutation-snapshot-security.test.ts:132:    const root = temporaryRoot("owner-memory-eviction");
+tests/owner-handoff-mutation-security.test.ts:31:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-handoff-sec-"));
+tests/owner-handoff-mutation-security.test.ts:64:    openTasks: [{ text: "Verify policy authorization", status: "todo" }],
+tests/owner-handoff-mutation-security.test.ts:781:            draft: sampleDraft({ title: "Attacker Overwrite Attempt" }),
+tests/owner-handoff-mutation-security.test.ts:952:          draft: sampleDraft({ title: "Attempt Bad Version" }),
+tests/owner-handoff-mutation-security.test.ts:968:          draft: sampleDraft({ title: "Attempt Bad Hash" }),
+tests/owner-activity.test.ts:39:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-activity-"));
+tests/proposal-decision.test.ts:47:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-decision-"));
+tests/proposal-decision.test.ts:303:          canonicalText: "A temporary commitment that the owner will expire",
+tests/proposal-decision.test.ts:309:          canonicalText: "Expiry request for the temporary commitment note",
+tests/proposal-decision.test.ts:320:          "A temporary commitment that the owner will expire",
+tests/handoff-file-reader-security.test.ts:30:  const base = fs.mkdtempSync(
+tests/handoff-file-reader-security.test.ts:55:    openTasks: [{ text: `${marker} task`, status: "todo" }],
+tests/handoff-backup-snapshot-security.test.ts:59:    const base = fs.mkdtempSync(
+tests/handoff-backup-snapshot-security.test.ts:80:    const base = fs.mkdtempSync(
+tests/operational-event-reader-security.test.ts:80:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-event-reader-"));
+tests/operational-event-reader-security.test.ts:257:      portableExport: { scope: "recent_recorded_attempts", limit: 32 },
+tests/operational-event-reader-security.test.ts:430:          portableExport: { scope: "recent_recorded_attempts", limit: 32 },
+tests/operational-snapshots-security.test.ts:23:  const base = fs.mkdtempSync(
+tests/handoff-backup-snapshot.test.ts:45:  const base = fs.mkdtempSync(
+tests/operational-observation-proofs.test.ts:22:  recordPortableExportAttempt,
+tests/operational-observation-proofs.test.ts:28:  const base = fs.mkdtempSync(
+tests/operational-observation-proofs.test.ts:103:      recordPortableExportAttempt(f.root, prepared);
+tests/owner-memory-mutation.test.ts:43:    failureHooks?: any;
+tests/owner-memory-mutation.test.ts:46:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-mutation-"));
+tests/owner-memory-mutation.test.ts:269:        // Attempt downgrade to normal
+tests/owner-memory-mutation.test.ts:317:            expireNote: "Temporary replacement preference expired",
+tests/owner-memory-mutation.test.ts:874:        (f.authority as any).ownerCreateMemory = async (...args: any[]) => {
+apps/web/index.html:492:              <p id="proposal-detail-placeholder" class="review-placeholder">
+apps/web/index.html:612:              placeholder="Search memories (full-text SQLite FTS5)…"
+apps/web/index.html:641:                <option value="temporary">Temporary</option>
+apps/web/index.html:739:              <p id="memory-detail-placeholder" class="review-placeholder">
+apps/web/index.html:805:                placeholder="Concise title"
+apps/web/index.html:816:                placeholder="Memory content in markdown or plain text…"
+apps/web/index.html:832:                    <option value="temporary">Temporary</option>
+apps/web/index.html:878:                    placeholder="e.g. preferences, routing"
+apps/web/index.html:945:                    <option value="temporary">Temporary</option>
+apps/web/index.html:1127:                placeholder="e.g. obsolete, private, requested"
+apps/web/index.html:1276:              <p id="assistant-detail-placeholder" class="review-placeholder">
+apps/web/index.html:1347:                placeholder="e.g. research-copilot"
+apps/web/index.html:1358:                placeholder="Human-readable name"
+apps/web/index.html:1507:                    ><input type="checkbox" value="temporary" /><span
+apps/web/index.html:1508:                      >Temporary</span
+apps/web/index.html:1532:                placeholder="e.g. research, planning"
+apps/web/index.html:1615:              <p class="review-placeholder">No configuration loaded.</p>
+apps/web/index.html:1655:              <p class="review-placeholder">No connection test result yet.</p>
+apps/web/index.html:1754:              <p class="review-placeholder">No simulation result yet.</p>
+apps/web/index.html:1875:                <p class="review-placeholder">
+apps/web/index.html:2184:              <p class="review-placeholder">
+tests/assistant-outcome-order.test.ts:20:  const base = fs.mkdtempSync(
+tests/portable-memory-file.test.ts:111:  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+tests/portable-memory-file.test.ts:476:    it("completes partial writes and removes exact temp state after zero writes", () => {
+tests/portable-memory-file.test.ts:597:              throw new Error("injected temp unlink failure");
+tests/portable-memory-file.test.ts:657:          "replacement failure left an owned temp",
+tests/portable-memory-file.test.ts:685:        assert.eq(preLinkError.code, "temp_changed");
+tests/portable-memory-file.test.ts:698:          "pre-link mutation left an owned temp",
+tests/portable-memory-file.test.ts:734:          "post-link mutation left an owned temp",
+tests/portable-memory-file.test.ts:788:        for (const kind of ["temp", "verifier", "parent"] as const) {
+tests/portable-memory-file.test.ts:796:            return kind === "temp"
+tests/portable-memory-file.test.ts:809:            `${kind} close left a temporary file`,
+tests/handoff-owner-writer.test.ts:45:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-handoff-writer-"));
+tests/persistence-gate.test.ts:74:      const root = fs.mkdtempSync(
+tests/persistence-gate.test.ts:205:      const root = fs.mkdtempSync(path.join(os.tmpdir(), "memori-projection-"));
+tests/persistence-gate.test.ts:294:      const root = fs.mkdtempSync(path.join(os.tmpdir(), "memori-size-gate-"));
+tests/persistence-gate.test.ts:356:      const root = fs.mkdtempSync(
+tests/persistence-gate.test.ts:437:      const root = fs.mkdtempSync(
+tests/owner-context-preview.test.ts:58:      const base = fs.mkdtempSync(
+tests/owner-context-preview.test.ts:405:        const assistantAttempt = await request(
+tests/owner-context-preview.test.ts:416:          assistantAttempt.status,
+tests/owner-handoff-mutations.test.ts:56:  const base = fs.mkdtempSync(
+tests/owner-handoff-mutations.test.ts:84:    openTasks: [{ text: "Verify replica consistency", status: "todo" }],
+tests/owner-handoff-mutations.test.ts:149:        const invalid1: any = { draft: sampleDraft() };
+tests/owner-handoff-mutations.test.ts:156:        const invalid2: any = {
+tests/owner-handoff-mutations.test.ts:166:        const invalid3: any = {
+tests/owner-handoff-mutations.test.ts:176:        const invalid4: any = {
+tests/owner-handoff-mutations.test.ts:321:        // Now attempt ownerCreateHandoff with that mutationId (no log entry exists)
+tests/owner-handoff-mutations.test.ts:324:          draft: sampleDraft({ title: "New Attempt" }),
+tests/portable-operation-snapshot-security.test.ts:16:  recordPortableExportAttempt,
+tests/portable-operation-snapshot-security.test.ts:34:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-snapshot-sec-"));
+tests/portable-operation-snapshot-security.test.ts:121:        recordPortableExportAttempt(f.root, first);
+tests/portable-operation-snapshot-security.test.ts:122:        recordPortableExportAttempt(f.root, second);
+tests/portable-operation-snapshot-security.test.ts:131:        assert.eq(snapshot.exports[0]!.state, "recorded_attempt");
+tests/owner-handoff-approval-preview-clients.test.ts:22:// ---- shared client-test plumbing (stub daemon) ------------------------------
+tests/owner-handoff-approval-preview-clients.test.ts:345:      "temp1",
+tests/owner-handoff-approval-preview-clients.test.ts:544:      "temp_x",
+tests/owner-memory-mutation-wire.test.ts:278:      expireNote: "Temporary preference expired",
+tests/owner-memory-mutation-wire.test.ts:596:    // Stub client.request
+tests/owner-memory-mutation-wire.test.ts:627:    // Stub client.request
+tests/owner-handoff-read-integration.test.ts:67:  const base = fs.mkdtempSync(
+tests/owner-operational-cursor.test.ts:12:  recordPortableExportAttempt,
+tests/owner-operational-cursor.test.ts:61:  const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-v2-cursor-"));
+tests/owner-operational-cursor.test.ts:124:      recordPortableExportAttempt(f.root, prepared);
+tests/owner-operational-cursor.test.ts:145:      recordPortableExportAttempt(f.root, later);
+tests/owner-handoff-mutation-clients.test.ts:288:        // Invalid mutationId: temporary prefix
+tests/owner-handoff-mutation-clients.test.ts:579:        // Temp prefixes/suffixes rejected
+tests/owner-handoff-mutation-clients.test.ts:580:        for (const temp of ["tmp_id", "temp_id", "id_tmp", "id_temp"]) {
+tests/owner-handoff-mutation-clients.test.ts:582:            client.handoffMutationStatus(temp),
+tests/owner-handoff-mutation-clients.test.ts:977:    it("network drop after dispatch yields outcome_unknown with exactly one attempt", async () => {
+tests/owner-handoff-mutation-clients.test.ts:978:      let attempts = 0;
+tests/owner-handoff-mutation-clients.test.ts:980:        attempts++;
+tests/owner-handoff-mutation-clients.test.ts:994:        assert.eq(attempts, 1, "never automatically retried after drop");
+tests/owner-handoff-mutation-clients.test.ts:1001:      let attempts = 0;
+tests/owner-handoff-mutation-clients.test.ts:1003:        attempts++;
+tests/owner-handoff-mutation-clients.test.ts:1028:        assert.eq(attempts, 1, "no automatic retry on 504 outcome_unknown");
+tests/owner-handoff-mutation-clients.test.ts:1202:      // Temp prefixes/suffixes rejected
+tests/owner-handoff-mutation-clients.test.ts:1203:      for (const temp of ["tmp_id", "temp_id", "id_tmp", "id_temp"]) {
+tests/owner-handoff-mutation-clients.test.ts:1204:        const badTemp = await session.handoffMutationStatus(temp);
+tests/owner-handoff-mutation-clients.test.ts:1205:        assert.eq(badTemp.ok, false);
+tests/owner-handoff-mutation-clients.test.ts:1206:        if (badTemp.ok) throw new Error("expected badTemp to fail");
+tests/owner-handoff-mutation-clients.test.ts:1207:        assert.eq(badTemp.error.code, "invalid_options");
+tests/owner-handoff-mutation-clients.test.ts:1444:      let postAttempts = 0;
+tests/owner-handoff-mutation-clients.test.ts:1447:          postAttempts++;
+tests/owner-handoff-mutation-clients.test.ts:1459:      assert.eq(postAttempts, 1, "no automatic resend/retry");
+tests/owner-handoff-mutation-clients.test.ts:1530:      // Attempt second operation concurrently
+tests/handoff-writer-faults.test.ts:42:  const base = fs.mkdtempSync(
+tests/handoff-writer-faults.test.ts:104:  it("cleans a failed archive staged write without publishing a partial archive or temp debris", async () => {
+tests/handoff-writer-faults.test.ts:137:        "failed archive write left staged temp debris",
+tests/handoff-writer-faults.test.ts:245:      // Replacement order: archive temp, archive directory, current temp.
+tests/owner-operational-clients.test.ts:111:  portableExport: { scope: "recent_recorded_attempts", limit: 32 },
+tests/owner-operational-clients.test.ts:168:      state: "recorded_attempt",
+tests/owner-operational-clients.test.ts:188:            portableExport: { scope: "recent_recorded_attempts", limit: 31 },
+tests/owner-operational-clients.test.ts:210:        state: "recorded_attempt",
+tests/owner-operational-clients.test.ts:247:        state: "recorded_attempt",
+tests/owner-operational-clients.test.ts:300:  it("fails fatal UTF-8 and oversized operational responses in one attempt", async () => {
+packages/schema/src/wire.ts:123:  state: "recorded_attempt";
+packages/schema/src/wire.ts:338:  portableExport: { scope: "recent_recorded_attempts"; limit: 32 };
+tests/backup-storage.test.ts:188:  const base = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+tests/backup-storage.test.ts:901:      const base = fs.mkdtempSync(
+tests/backup-storage.test.ts:957:    it("publishes canonical bytes once with a private mode and no temp residue", () => {
+tests/backup-storage.test.ts:959:      const directory = fs.mkdtempSync(
+tests/backup-storage.test.ts:991:      const directory = fs.mkdtempSync(
+tests/backup-storage.test.ts:1042:      const directory = fs.mkdtempSync(
+tests/backup-storage.test.ts:1093:      const directory = fs.mkdtempSync(
+tests/backup-storage.test.ts:1127:    it("detects temp mutation and preserves a replacement target outside rollback authority", () => {
+tests/backup-storage.test.ts:1129:      const directory = fs.mkdtempSync(
+tests/backup-storage.test.ts:1196:      const directory = fs.mkdtempSync(
+tests/backup-storage.test.ts:1383:      const base = fs.mkdtempSync(
+tests/backup-storage.test.ts:1441:      const base = fs.mkdtempSync(
+tests/backup-storage.test.ts:1511:      const base = fs.mkdtempSync(
+tests/backup-storage.test.ts:1535:            openTasks: [{ text: "Verify backup loading", status: "todo" }],
+packages/api-client/src/browser-owner.ts:140:  "todo",
+packages/api-client/src/browser-owner.ts:268:  | "temporary"
+packages/api-client/src/browser-owner.ts:1104:  | "temporary"
+packages/api-client/src/browser-owner.ts:1700:      value.state === "recorded_attempt" &&
+packages/api-client/src/browser-owner.ts:2033:    e.scope === "recent_recorded_attempts" &&
+packages/api-client/src/browser-owner.ts:2619:    lower.startsWith("temp") ||
+packages/api-client/src/browser-owner.ts:2621:    lower.endsWith("temp")
+packages/api-client/src/browser-owner.ts:2729:    value === "temporary" ||
+packages/api-client/src/browser-owner.ts:3712:  "temporary",
+tests/daemon-e2e.test.ts:7:  mkdtempSync,
+tests/daemon-e2e.test.ts:98:    openTasks: [{ text: `${input.marker} task`, status: "todo" }],
+tests/daemon-e2e.test.ts:142:      const root = mkdtempSync(join(tmpdir(), "memori-daemon-e2e-"));
+tests/daemon-e2e.test.ts:451:              id: "handoff_e2e_attempted_on_corrupt",
+tests/daemon-e2e.test.ts:453:              marker: "E2E_ATTEMPTED_ON_CORRUPT_8f3d1b22",
+tests/daemon-e2e.test.ts:461:          "attempted create on corrupt source fails with AuthorityError",
+tests/daemon-e2e.test.ts:466:          "attempted create on corrupt source fails closed with conflict",
+tests/daemon-e2e.test.ts:472:              "handoff_e2e_attempted_on_corrupt.json",
+tests/daemon-e2e.test.ts:475:          "attempted create on corrupt source adds no file",
+tests/daemon-e2e.test.ts:1133:          "owner-only receipt retains a missing attempted reference",
+tests/daemon-e2e.test.ts:1143:          "the attempted explicit selector is owner-auditable only as a hash",
+tests/daemon-e2e.test.ts:1228:        mkdtempSync(join(tmpdir(), "memori-daemon-backup-e2e-")),
+tests/daemon-e2e.test.ts:1412:      const base = mkdtempSync(join(tmpdir(), "memori-handoff-cwd-race-"));
+tests/daemon-e2e.test.ts:1530:      const base = mkdtempSync(join(tmpdir(), "memori-handoff-entry-cap-"));
+tests/daemon-e2e.test.ts:1575:      const base = mkdtempSync(join(tmpdir(), "memori-handoff-raw-cap-"));
+tests/daemon-e2e.test.ts:1619:      const base = mkdtempSync(
+tests/local-backup-snapshot.test.ts:52:  const base = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+apps/web/src/handoff-ui.ts:520:    status: "todo" | "doing" | "blocked";
+apps/web/src/handoff-ui.ts:528:    for (const statusValue of ["todo", "doing", "blocked"] as const) {
+apps/web/src/handoff-ui.ts:533:        value?.status === statusValue || (!value && statusValue === "todo");
+apps/web/src/handoff-ui.ts:574:        "todo" | "doing" | "blocked",
+tests/portable-memory-transaction.test.ts:54:  const base = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+tests/portable-memory-transaction.test.ts:1705:    it("never deletes unrecorded publication-temp sentinels during recovery", async () => {
+tests/portable-memory-transaction.test.ts:1706:      const f = fixture("memori-portable-transaction-unowned-temp-");
+tests/portable-memory-transaction.test.ts:1712:        const addition = record({ id: "mem_unowned_temp_add" });
+tests/portable-memory-transaction.test.ts:1714:        writeSource(f.transfer, "unowned-temp.mem", sourceBundle([addition]));
+tests/portable-memory-transaction.test.ts:1717:          filename: "unowned-temp.mem",
+tests/portable-memory-transaction.test.ts:1734:            filename: "unowned-temp.mem",
+tests/portable-memory-transaction.test.ts:2438:          const temp = path.join(stage, `.memori-123-${"a".repeat(24)}.tmp`);
+tests/portable-memory-transaction.test.ts:2439:          fs.writeFileSync(temp, "owned stage residue", { mode: 0o600 });
+tests/portable-memory-transaction.test.ts:2440:          if (linked) fs.linkSync(temp, path.join(stage, "incoming.mem"));
+tests/portable-memory-transaction.test.ts:2443:          assert.eq(fs.readFileSync(temp, "utf8"), "owned stage residue");
+scripts/web-review-e2e.mjs:10:  mkdtempSync,
+scripts/web-review-e2e.mjs:2268:  fixtureRoot = mkdtempSync(join(tmpdir(), "memori-web-review-e2e-"));
+apps/web/src/main.ts:216:const memoryDetailPlaceholder = required<HTMLElement>(
+apps/web/src/main.ts:217:  "#memory-detail-placeholder",
+apps/web/src/main.ts:278:const assistantDetailPlaceholder = required<HTMLElement>(
+apps/web/src/main.ts:279:  "#assistant-detail-placeholder",
+apps/web/src/main.ts:1365:    textElement("p", "review-placeholder", detailStateCopy(state)),
+apps/web/src/main.ts:1962:    memoryDetailContent.replaceChildren(memoryDetailPlaceholder);
+apps/web/src/main.ts:1971:    p.className = "review-placeholder";
+apps/web/src/main.ts:1980:    p.className = "review-placeholder";
+apps/web/src/main.ts:1989:    p.className = "review-placeholder";
+apps/web/src/main.ts:3516:    assistantDetailContent.replaceChildren(assistantDetailPlaceholder);
+apps/web/src/main.ts:3524:    p.className = "review-placeholder";
+apps/web/src/main.ts:3533:    p.className = "review-placeholder";
+apps/web/src/main.ts:4385:  loading.className = "review-placeholder";
+apps/web/src/main.ts:4399:    p.className = "review-placeholder";
+apps/web/src/main.ts:4506:  loading.className = "review-placeholder";
+apps/web/src/main.ts:4521:    p.className = "review-placeholder";
+apps/web/src/main.ts:4704:  p.className = "review-placeholder";
+apps/web/src/main.ts:5315:      "review-placeholder",
+apps/web/src/main.ts:5495:  activityCoverage.textContent = `Retained Activity history is limited, not complete. Receipts: ${String(coverage.receipts.capturedCount)} captured in a bounded log (up to ${String(coverage.receipts.entryLimit)} entries, ${String(coverage.receipts.byteLimit)} bytes). Audit events: ${String(coverage.auditEvents.capturedCount)} captured in a bounded log (up to ${String(coverage.auditEvents.entryLimit)} entries, ${String(coverage.auditEvents.byteLimit)} bytes). Exports: ${String(coverage.portableExport.limit)} recent recorded attempts. Imports: ${String(coverage.portableImport.recentLimit)} recent checkpoints plus ${String(coverage.portableImport.pendingLimit)} pending journal. Backups: current artifacts; storage ${coverage.backupArtifact.directory}; up to ${String(coverage.backupArtifact.artifactLimit)} artifacts and ${String(coverage.backupArtifact.aggregateByteLimit)} bytes total. ${restore} Memory mutations: ${String(coverage.ownerMemoryMutation.limit)} recent durable outcomes. Assistant mutations: ${String(coverage.ownerAssistantMutation.limit)} recent durable outcomes.`;
+apps/web/src/main.ts:5503:    return `Recorded attempt ${row.preparedAt}`;
+apps/web/src/main.ts:5812:      "review-placeholder",
+apps/web/src/main.ts:5846:        "review-placeholder",
+apps/web/src/main.ts:5872:        "review-placeholder",

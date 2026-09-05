@@ -1,0 +1,5 @@
+
+> memori@0.0.0 format:check /Users/parthsingh/Developer/MEMORI
+> node scripts/format-check.mjs
+
+format check passed: 292 files
