@@ -36,6 +36,7 @@ import {
   validateOwnerHandoffMutateRequest,
   validateOwnerHandoffMutationResult,
   validateOwnerHandoffMutationStatusResult,
+  validateOwnerHandoffApprovalPreviewResult,
   verifyMemoryRecordHash,
   MAX_MEMORY_RECORD_BYTES,
   type AccessReceiptV1,
@@ -84,6 +85,10 @@ import {
   type OwnerHandoffMutationStatusResult,
   type OwnerHandoffOperation,
   type OwnerHandoffDraft,
+  type OwnerHandoffApprovalPreviewReason,
+  type OwnerHandoffApprovalPreviewPolicy,
+  type OwnerHandoffApprovalPreviewReferenceCounts,
+  type OwnerHandoffApprovalPreviewResult,
 } from "@memori/schema";
 import {
   type BackupFileRequest,
@@ -157,6 +162,7 @@ export const OWNER_HANDOFF_HISTORY_RESPONSE_BYTES = 512 * 1024;
 export const OWNER_HANDOFF_VERSION_RESPONSE_BYTES = 512 * 1024;
 export const OWNER_HANDOFF_MUTATION_RESPONSE_BYTES = 512 * 1024;
 export const OWNER_HANDOFF_MUTATION_STATUS_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_HANDOFF_APPROVAL_PREVIEW_RESPONSE_BYTES = 16 * 1024;
 
 export type {
   OwnerHandoffCreateRequest,
@@ -165,6 +171,10 @@ export type {
   OwnerHandoffMutationStatusResult,
   OwnerHandoffOperation,
   OwnerHandoffDraft,
+  OwnerHandoffApprovalPreviewReason,
+  OwnerHandoffApprovalPreviewPolicy,
+  OwnerHandoffApprovalPreviewReferenceCounts,
+  OwnerHandoffApprovalPreviewResult,
 };
 
 /** Credential files are deliberately tiny; this bounds reads during races. */
@@ -1567,6 +1577,27 @@ function ownerHandoffVersionResult(
   )
     return fail("invalid_response", "handoff version response is invalid");
   return payload;
+}
+
+function ownerHandoffApprovalPreviewResult(
+  expectedHandoffId: string,
+  payload: unknown,
+): OwnerHandoffApprovalPreviewResult {
+  try {
+    validateOwnerHandoffApprovalPreviewResult(payload);
+  } catch {
+    return fail(
+      "invalid_response",
+      "handoff approval preview response is invalid",
+    );
+  }
+  const result = payload as OwnerHandoffApprovalPreviewResult;
+  if (result.handoffId !== expectedHandoffId)
+    return fail(
+      "invalid_response",
+      "handoff approval preview response is invalid",
+    );
+  return result;
 }
 
 function ownerHandoffMutationIdForRequest(value: string): string {
@@ -3295,6 +3326,34 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
       Math.min(this.maxResponseBytes, OWNER_HANDOFF_VERSION_RESPONSE_BYTES),
     );
     return ownerHandoffVersionResult(id, version, payload);
+  }
+
+  /** Owner-only preview of handoff approval eligibility and reference counts. */
+  async handoffApprovalPreview(
+    handoffId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffApprovalPreviewResult> {
+    const id = ownerHandoffIdForRequest(handoffId);
+    const payload = await this.request<unknown>(
+      "GET",
+      `/v1/owner/handoffs/${encodeURIComponent(id)}/approval-preview`,
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(
+        this.maxResponseBytes,
+        OWNER_HANDOFF_APPROVAL_PREVIEW_RESPONSE_BYTES,
+      ),
+    );
+    return ownerHandoffApprovalPreviewResult(id, payload);
+  }
+
+  ownerHandoffApprovalPreview(
+    handoffId: string,
+    options?: RequestOptions,
+  ): Promise<OwnerHandoffApprovalPreviewResult> {
+    return this.handoffApprovalPreview(handoffId, options);
   }
 
   /** Owner-only creation of a new draft handoff capsule under deterministic identity. */

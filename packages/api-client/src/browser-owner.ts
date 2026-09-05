@@ -38,6 +38,14 @@ import type {
   OwnerHandoffMutationStatusResult,
   OwnerHandoffOperation,
 } from "@memori/schema/src/owner-handoff-mutation-types.ts";
+import {
+  MAX_OWNER_HANDOFF_APPROVAL_PREVIEW_BYTES,
+  validateOwnerHandoffApprovalPreviewResult,
+  type OwnerHandoffApprovalPreviewReason,
+  type OwnerHandoffApprovalPreviewPolicy,
+  type OwnerHandoffApprovalPreviewReferenceCounts,
+  type OwnerHandoffApprovalPreviewResult,
+} from "@memori/schema/src/owner-handoff-approval-preview.ts";
 
 export const DEFAULT_BROWSER_OWNER_TIMEOUT_MS = 10_000;
 export const DEFAULT_BROWSER_OWNER_IDLE_TIMEOUT_MS = 15 * 60_000;
@@ -70,6 +78,8 @@ const OWNER_HANDOFF_HISTORY_RESPONSE_BYTES = 512 * 1024;
 const OWNER_HANDOFF_VERSION_RESPONSE_BYTES = 512 * 1024;
 const OWNER_HANDOFF_MUTATION_RESPONSE_BYTES = 512 * 1024;
 const OWNER_HANDOFF_MUTATION_STATUS_RESPONSE_BYTES = 512 * 1024;
+const OWNER_HANDOFF_APPROVAL_PREVIEW_RESPONSE_BYTES =
+  MAX_OWNER_HANDOFF_APPROVAL_PREVIEW_BYTES;
 // Mirrors the owning capsule byte cap; summaries share the envelope cap.
 const MAX_BROWSER_OWNER_HANDOFF_CAPSULE_BYTES = 256 * 1024;
 const MAX_BROWSER_OWNER_HANDOFF_ROWS = 100;
@@ -421,6 +431,21 @@ export type BrowserOwnerHandoffMutationResult = OwnerHandoffMutationResult;
 export type BrowserOwnerHandoffMutationStatusResult =
   OwnerHandoffMutationStatusResult;
 export type BrowserOwnerHandoffOperation = OwnerHandoffOperation;
+export type BrowserOwnerHandoffApprovalPreviewReason =
+  OwnerHandoffApprovalPreviewReason;
+export type BrowserOwnerHandoffApprovalPreviewPolicy =
+  OwnerHandoffApprovalPreviewPolicy;
+export type BrowserOwnerHandoffApprovalPreviewReferenceCounts =
+  OwnerHandoffApprovalPreviewReferenceCounts;
+export type BrowserOwnerHandoffApprovalPreviewResult =
+  OwnerHandoffApprovalPreviewResult;
+
+export type {
+  OwnerHandoffApprovalPreviewReason,
+  OwnerHandoffApprovalPreviewPolicy,
+  OwnerHandoffApprovalPreviewReferenceCounts,
+  OwnerHandoffApprovalPreviewResult,
+};
 
 /** Locally validated list/history query input; limit is always pinned. */
 interface BrowserOwnerHandoffWireInput {
@@ -872,6 +897,15 @@ export interface BrowserOwnerSession {
     version: number,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerHandoffVersionResult>>;
+  /** Owner-only preview of handoff approval eligibility and reference counts. */
+  handoffApprovalPreview(
+    handoffId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<OwnerHandoffApprovalPreviewResult>>;
+  ownerHandoffApprovalPreview(
+    handoffId: string,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<OwnerHandoffApprovalPreviewResult>>;
   /**
    * Owner-only creation of a new draft handoff capsule under deterministic identity.
    * A protected CSRF POST: outcome is never retried blindly; unconfirmable outcome
@@ -6212,6 +6246,19 @@ function parseBrowserOwnerHandoffVersionResult(
   };
 }
 
+export function parseBrowserOwnerHandoffApprovalPreviewResult(
+  value: unknown,
+  expectedHandoffId: string,
+): OwnerHandoffApprovalPreviewResult | undefined {
+  try {
+    const validated = validateOwnerHandoffApprovalPreviewResult(value);
+    if (validated.handoffId !== expectedHandoffId) return;
+    return validated;
+  } catch {
+    return;
+  }
+}
+
 function handoffListWireInput(
   input: BrowserOwnerHandoffListRequest | undefined,
 ): BrowserOwnerHandoffWireInput | undefined {
@@ -7745,6 +7792,35 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     return result;
   }
 
+  async handoffApprovalPreview(
+    handoffIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<OwnerHandoffApprovalPreviewResult>> {
+    const id = proposalId(handoffIdInput);
+    if (id === undefined) return failure("invalid_options");
+    if (this.closed) return failure("session_closed");
+    const route: `/v1/owner/handoffs/${string}/approval-preview` = `/v1/owner/handoffs/${id}/approval-preview`;
+    const result = await this.#request(
+      "GET",
+      route,
+      undefined,
+      OWNER_HANDOFF_APPROVAL_PREVIEW_RESPONSE_BYTES,
+      (value: unknown) =>
+        parseBrowserOwnerHandoffApprovalPreviewResult(value, id),
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  ownerHandoffApprovalPreview(
+    handoffIdInput: string,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<OwnerHandoffApprovalPreviewResult>> {
+    return this.handoffApprovalPreview(handoffIdInput, options);
+  }
+
   async createHandoff(
     request: BrowserOwnerHandoffCreateRequest,
     options: BrowserOwnerRequestOptions = {},
@@ -7933,6 +8009,7 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | `/v1/owner/handoffs/${string}/history`
       | `/v1/owner/handoffs/${string}/history?${string}`
       | `/v1/owner/handoffs/${string}/versions/${string}`
+      | `/v1/owner/handoffs/${string}/approval-preview`
       | `/v1/owner/handoff-mutations/${string}`,
     body: unknown,
     maximumResponseBytes: number,

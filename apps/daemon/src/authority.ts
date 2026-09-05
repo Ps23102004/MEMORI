@@ -69,6 +69,10 @@ import type {
   OwnerHandoffMutationResult,
   OwnerHandoffMutationStatusResult,
   OwnerHandoffMutationRecord,
+  OwnerHandoffApprovalPreviewReason,
+  OwnerHandoffApprovalPreviewPolicy,
+  OwnerHandoffApprovalPreviewReferenceCounts,
+  OwnerHandoffApprovalPreviewResult,
 } from "@memori/schema";
 import {
   contentHashOf,
@@ -116,6 +120,8 @@ import {
   validateHandoffCapsule,
   OWNER_HANDOFF_MUTATION_SCHEMA,
   OWNER_HANDOFF_MUTATION_STATUS_SCHEMA,
+  OWNER_HANDOFF_APPROVAL_PREVIEW_SCHEMA,
+  validateOwnerHandoffApprovalPreviewResult,
   validateAccessReceipt,
 } from "@memori/schema";
 import { filterByPolicy } from "@memori/policy";
@@ -5717,6 +5723,92 @@ export class Authority {
   }
 
   /**
+   * Owner-only read-only preview of handoff approval eligibility (C2).
+   * Advisory only; performs zero writes, creates no files or logs, and returns
+   * authoritative metadata and reference counts.
+   */
+  async ownerHandoffApprovalPreview(
+    caller: Caller,
+    id: string,
+  ): Promise<OwnerHandoffApprovalPreviewResult> {
+    this.assertOwner(caller);
+    if (!isValidOwnerHandoffRequestId(id)) {
+      throw new AuthorityError(
+        "invalid_request",
+        "handoff identifier is invalid",
+      );
+    }
+    return this.withPortableRead(() =>
+      this.serializeMemoryMutation(async () => {
+        const vaultRevision = this.vaultRevision;
+        const checkedAt = this.clock();
+
+        const tombstones = await this.strictTombstones();
+        if (isTombstoned(tombstones, id, "handoff")) {
+          throw new AuthorityError("not_found", "handoff is unavailable");
+        }
+
+        const source = loadOwnerHandoffCapsules(this.root);
+        if (!source.available) {
+          throw new AuthorityError("conflict", "handoff source is unavailable");
+        }
+        const current = source.capsules.find(
+          (candidate) => candidate.id === id,
+        );
+        if (current === undefined) {
+          throw new AuthorityError("not_found", "handoff is unavailable");
+        }
+
+        const history = readOwnerHandoffHistory(this.root, id);
+        if (!history.available) {
+          throw new AuthorityError("conflict", "handoff source is unavailable");
+        }
+        if (
+          history.current === null ||
+          canonicalStringify(history.current) !== canonicalStringify(current)
+        ) {
+          throw new AuthorityError("conflict", "handoff source is unavailable");
+        }
+
+        const evaluation = this.evaluateOwnerHandoffApproval(
+          current,
+          tombstones,
+          checkedAt,
+        );
+
+        const result: OwnerHandoffApprovalPreviewResult = {
+          kind: "owner_handoff_approval_preview",
+          schema: OWNER_HANDOFF_APPROVAL_PREVIEW_SCHEMA,
+          vaultId: this.vaultId,
+          vaultRevision,
+          checkedAt,
+          handoffId: current.id,
+          version: current.version,
+          contentHash: current.contentHash,
+          projectId: current.projectId,
+          targetAssistantId: evaluation.targetAssistantId,
+          reason: evaluation.reason,
+          targetPolicy: evaluation.targetPolicy,
+          requestedTokenBudget: current.tokenBudget,
+          effectiveTokenBudget: evaluation.effectiveTokenBudget,
+          referenceCounts: evaluation.referenceCounts,
+        };
+
+        try {
+          validateOwnerHandoffApprovalPreviewResult(result);
+        } catch {
+          throw new AuthorityError(
+            "memory_unavailable",
+            "approval preview is unavailable",
+          );
+        }
+
+        return result;
+      }),
+    );
+  }
+
+  /**
    * Owner handoff history: strict, contiguous descending projection from the
    * current version within the retained span. The page reports the retained
    * baseline only; no completeness claim is made before it. Cursors bind the
@@ -6309,154 +6401,68 @@ export class Authority {
     }
 
     // req.operation === "approve"
-    if (current.status !== "draft") {
+    const evalResult = this.evaluateOwnerHandoffApproval(
+      current,
+      tombstones,
+      nowIso,
+    );
+    if (evalResult.reason === "version_exhausted") {
+      throw new AuthorityError("conflict", "handoff version is invalid");
+    }
+    if (evalResult.reason === "not_draft") {
       throw new AuthorityError(
         "conflict",
         "only draft handoffs can be approved",
       );
     }
-    if (current.expiresAt !== undefined) {
-      const expiresAtMs = Date.parse(current.expiresAt);
-      if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.parse(nowIso)) {
-        throw new AuthorityError("conflict", "handoff is expired");
-      }
+    if (evalResult.reason === "handoff_expired") {
+      throw new AuthorityError("conflict", "handoff is expired");
     }
-    if (current.targetAssistantId === undefined) {
+    if (evalResult.reason === "target_required") {
       throw new AuthorityError(
         "conflict",
         "target assistant is required for approval",
       );
     }
-    const targetAssistantId = current.targetAssistantId;
-    const policy = this.readPolicies().get(targetAssistantId);
-    if (policy === undefined) {
+    if (evalResult.reason === "policy_unavailable") {
       throw new AuthorityError(
         "conflict",
         "target assistant policy is unavailable",
       );
     }
-    if (
-      current.tokenBudget > policy.tokenBudget ||
-      current.tokenBudget > 20_000
-    ) {
+    if (evalResult.reason === "budget_exceeded") {
       throw new AuthorityError(
         "conflict",
         "handoff token budget exceeds policy limit",
       );
     }
-
-    const allMemoryIds = Array.from(
-      new Set([
-        ...current.memoryIds,
-        ...current.decisions.flatMap((d) => d.memoryIds),
-      ]),
-    );
-    this.assertHandoffReferencesActive(current, tombstones);
-    for (const mId of allMemoryIds) {
-      if (isTombstoned(tombstones, mId, "memory")) {
-        throw new AuthorityError("conflict", "handoff reference is deleted");
-      }
+    if (evalResult.reason === "reference_deleted") {
+      throw new AuthorityError("conflict", "handoff reference is deleted");
     }
-
-    const resolvedRecords: MemoryRecordV1[] = [];
-    for (const mId of allMemoryIds) {
-      try {
-        const record = this.strictMemoryRecord(mId);
-        resolvedRecords.push(record);
-      } catch (error) {
-        if (error instanceof AuthorityError && error.code === "not_found") {
-          throw new AuthorityError(
-            "conflict",
-            "referenced memory is unavailable",
-          );
-        }
-        throw error;
-      }
+    if (evalResult.reason === "reference_unavailable") {
+      throw new AuthorityError("conflict", "referenced memory is unavailable");
     }
-
-    const filtered = filterByPolicy(
-      policy,
-      resolvedRecords,
-      {
-        assistantId: targetAssistantId,
-        purpose: "handoff",
-        projectId: current.projectId,
-      },
-      nowIso,
-    );
-    if (
-      filtered.allowed.length !== resolvedRecords.length ||
-      filtered.decisions.some((d) => !d.allowed)
-    ) {
+    if (evalResult.reason === "reference_denied") {
       throw new AuthorityError(
         "conflict",
         "referenced memory is not eligible for target assistant under policy",
       );
     }
-
-    const approvedPayload: Omit<HandoffCapsuleV1, "contentHash"> = {
-      schemaVersion: 1,
-      id: current.id,
-      version: current.version + 1,
-      status: "approved",
-      createdAt: current.createdAt,
-      updatedAt: nowIso,
-      projectId: current.projectId,
-      title: current.title,
-      goal: current.goal,
-      currentState: current.currentState,
-      completed: current.completed,
-      decisions: current.decisions,
-      openTasks: current.openTasks,
-      blockers: current.blockers,
-      constraints: current.constraints,
-      failedApproaches: current.failedApproaches,
-      relevantFiles: current.relevantFiles,
-      nextRecommendedAction: current.nextRecommendedAction,
-      memoryIds: current.memoryIds,
-      tokenBudget: current.tokenBudget,
-      ...(current.sourceAssistantId !== undefined
-        ? { sourceAssistantId: current.sourceAssistantId }
-        : {}),
-      targetAssistantId,
-      ...(current.expiresAt !== undefined
-        ? { expiresAt: current.expiresAt }
-        : {}),
-    };
-
-    let validatedApprovedPayload: Omit<HandoffCapsuleV1, "contentHash">;
-    try {
-      validatedApprovedPayload = validateHandoffCapsulePayload(approvedPayload);
-    } catch {
-      throw new AuthorityError("invalid_request", "handoff is invalid");
-    }
-    const proposedApprovedCap: HandoffCapsuleV1 = {
-      ...validatedApprovedPayload,
-      contentHash: capsuleContentHash(validatedApprovedPayload),
-    };
-    validateHandoffCapsule(proposedApprovedCap);
-
-    const targetCaller: Caller = {
-      role: "assistant",
-      assistantId: targetAssistantId,
-      policy,
-    };
-    const selection = selectHandoff({
-      caller: targetCaller,
-      capsules: [proposedApprovedCap],
-      nowIso,
-      mode: "read",
-      handoffId: proposedApprovedCap.id,
-      projectId: proposedApprovedCap.projectId,
-    });
-    if (selection.selected === undefined || selection.reason !== "selected") {
+    if (
+      evalResult.reason === "target_not_authorized" ||
+      evalResult.reason === "not_deliverable" ||
+      evalResult.reason !== "eligible" ||
+      evalResult.validatedApprovedPayload === undefined
+    ) {
       throw new AuthorityError(
         "conflict",
         "handoff cannot be delivered to target assistant under current policy",
       );
     }
 
-    const cap = await this.performCreateHandoff(validatedApprovedPayload);
+    const cap = await this.performCreateHandoff(
+      evalResult.validatedApprovedPayload,
+    );
 
     const recordOutcome: OwnerHandoffMutationRecord = {
       mutationId: req.mutationId,
@@ -6490,6 +6496,286 @@ export class Authority {
     };
     validateOwnerHandoffMutationResult(result);
     return result;
+  }
+
+  /**
+   * Internal shared approval evaluator used by both owner handoff approval preview
+   * and authoritative ownerMutateHandoff("approve").
+   */
+  private evaluateOwnerHandoffApproval(
+    capsule: HandoffCapsuleV1,
+    tombstones: Tombstone[],
+    nowIso: string,
+  ): {
+    reason: OwnerHandoffApprovalPreviewReason;
+    targetAssistantId: string | null;
+    targetPolicy: OwnerHandoffApprovalPreviewPolicy | null;
+    effectiveTokenBudget: number | null;
+    referenceCounts: OwnerHandoffApprovalPreviewReferenceCounts | null;
+    validatedApprovedPayload?: Omit<HandoffCapsuleV1, "contentHash">;
+  } {
+    // 1. Resolve target policy metadata once per evaluation even if an earlier gate stops
+    const targetAssistantId = capsule.targetAssistantId ?? null;
+    let rawPolicy: AssistantPolicyV1 | undefined;
+    let targetPolicy: OwnerHandoffApprovalPreviewPolicy | null = null;
+    if (capsule.targetAssistantId !== undefined) {
+      rawPolicy = this.readPolicies().get(capsule.targetAssistantId);
+      if (rawPolicy !== undefined) {
+        targetPolicy = {
+          assistantId: rawPolicy.assistantId,
+          policyId: rawPolicy.policyId,
+          policyVersion: rawPolicy.version,
+          enabled: rawPolicy.enabled,
+          expiresAt: rawPolicy.expiresAt ?? null,
+          tokenBudget: rawPolicy.tokenBudget,
+        };
+      }
+    }
+    const effectiveTokenBudget =
+      targetPolicy === null ? null : targetPolicy.tokenBudget;
+
+    // Gate 1: Next-version exhaustion
+    if (capsule.version >= Number.MAX_SAFE_INTEGER) {
+      return {
+        reason: "version_exhausted",
+        targetAssistantId,
+        targetPolicy,
+        effectiveTokenBudget,
+        referenceCounts: null,
+      };
+    }
+
+    // Gate 2: Draft status
+    if (capsule.status !== "draft") {
+      return {
+        reason: "not_draft",
+        targetAssistantId,
+        targetPolicy,
+        effectiveTokenBudget,
+        referenceCounts: null,
+      };
+    }
+
+    // Gate 3: Handoff expiry
+    if (capsule.expiresAt !== undefined) {
+      const expiresAtMs = Date.parse(capsule.expiresAt);
+      if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.parse(nowIso)) {
+        return {
+          reason: "handoff_expired",
+          targetAssistantId,
+          targetPolicy,
+          effectiveTokenBudget,
+          referenceCounts: null,
+        };
+      }
+    }
+
+    // Gate 4: Target required
+    if (capsule.targetAssistantId === undefined) {
+      return {
+        reason: "target_required",
+        targetAssistantId: null,
+        targetPolicy: null,
+        effectiveTokenBudget: null,
+        referenceCounts: null,
+      };
+    }
+
+    // Gate 5: Policy availability
+    if (rawPolicy === undefined) {
+      return {
+        reason: "policy_unavailable",
+        targetAssistantId,
+        targetPolicy: null,
+        effectiveTokenBudget: null,
+        referenceCounts: null,
+      };
+    }
+
+    // Gate 6: Budget limit
+    if (capsule.tokenBudget > effectiveTokenBudget!) {
+      return {
+        reason: "budget_exceeded",
+        targetAssistantId,
+        targetPolicy,
+        effectiveTokenBudget,
+        referenceCounts: null,
+      };
+    }
+
+    // Gate 7: Bounded reference stage
+    const allMemoryIds = Array.from(
+      new Set([
+        ...capsule.memoryIds,
+        ...capsule.decisions.flatMap((d) => d.memoryIds),
+      ]),
+    );
+
+    let deletedCount = 0;
+    let missingCount = 0;
+    const resolvedRecords: MemoryRecordV1[] = [];
+
+    for (const mId of allMemoryIds) {
+      if (isTombstoned(tombstones, mId, "memory")) {
+        deletedCount++;
+        continue;
+      }
+      try {
+        const record = this.strictMemoryRecord(mId);
+        resolvedRecords.push(record);
+      } catch (error) {
+        if (error instanceof AuthorityError && error.code === "not_found") {
+          missingCount++;
+        } else {
+          // Corrupt/unsafe memory errors propagate existing Authority unavailable errors, never ordinary absence
+          throw error;
+        }
+      }
+    }
+
+    const filtered = filterByPolicy(
+      rawPolicy,
+      resolvedRecords,
+      {
+        assistantId: capsule.targetAssistantId,
+        purpose: "handoff",
+        projectId: capsule.projectId,
+      },
+      nowIso,
+    );
+
+    const eligibleCount = filtered.allowed.length;
+    const deniedCount = resolvedRecords.length - eligibleCount;
+    const referenceCounts: OwnerHandoffApprovalPreviewReferenceCounts = {
+      total: allMemoryIds.length,
+      eligible: eligibleCount,
+      denied: deniedCount,
+      deleted: deletedCount,
+      unavailable: missingCount,
+    };
+
+    if (deletedCount > 0) {
+      return {
+        reason: "reference_deleted",
+        targetAssistantId,
+        targetPolicy,
+        effectiveTokenBudget,
+        referenceCounts,
+      };
+    }
+
+    if (missingCount > 0) {
+      return {
+        reason: "reference_unavailable",
+        targetAssistantId,
+        targetPolicy,
+        effectiveTokenBudget,
+        referenceCounts,
+      };
+    }
+
+    if (deniedCount > 0) {
+      return {
+        reason: "reference_denied",
+        targetAssistantId,
+        targetPolicy,
+        effectiveTokenBudget,
+        referenceCounts,
+      };
+    }
+
+    // All references are eligible; run canonical selectHandoff for deliverability and authorization
+    const approvedPayload: Omit<HandoffCapsuleV1, "contentHash"> = {
+      schemaVersion: 1,
+      id: capsule.id,
+      version: capsule.version + 1,
+      status: "approved",
+      createdAt: capsule.createdAt,
+      updatedAt: nowIso,
+      projectId: capsule.projectId,
+      title: capsule.title,
+      goal: capsule.goal,
+      currentState: capsule.currentState,
+      completed: capsule.completed,
+      decisions: capsule.decisions,
+      openTasks: capsule.openTasks,
+      blockers: capsule.blockers,
+      constraints: capsule.constraints,
+      failedApproaches: capsule.failedApproaches,
+      relevantFiles: capsule.relevantFiles,
+      nextRecommendedAction: capsule.nextRecommendedAction,
+      memoryIds: capsule.memoryIds,
+      tokenBudget: capsule.tokenBudget,
+      ...(capsule.sourceAssistantId !== undefined
+        ? { sourceAssistantId: capsule.sourceAssistantId }
+        : {}),
+      targetAssistantId: capsule.targetAssistantId,
+      ...(capsule.expiresAt !== undefined
+        ? { expiresAt: capsule.expiresAt }
+        : {}),
+    };
+
+    let validatedApprovedPayload: Omit<HandoffCapsuleV1, "contentHash">;
+    try {
+      validatedApprovedPayload = validateHandoffCapsulePayload(approvedPayload);
+    } catch {
+      return {
+        reason: "not_deliverable",
+        targetAssistantId,
+        targetPolicy,
+        effectiveTokenBudget,
+        referenceCounts,
+      };
+    }
+
+    const proposedApprovedCap: HandoffCapsuleV1 = {
+      ...validatedApprovedPayload,
+      contentHash: capsuleContentHash(validatedApprovedPayload),
+    };
+
+    const targetCaller: Caller = {
+      role: "assistant",
+      assistantId: capsule.targetAssistantId,
+      policy: rawPolicy,
+    };
+
+    const selection = selectHandoff({
+      caller: targetCaller,
+      capsules: [proposedApprovedCap],
+      nowIso,
+      mode: "read",
+      handoffId: proposedApprovedCap.id,
+      projectId: proposedApprovedCap.projectId,
+    });
+
+    if (selection.selected !== undefined && selection.reason === "selected") {
+      return {
+        reason: "eligible",
+        targetAssistantId,
+        targetPolicy,
+        effectiveTokenBudget,
+        referenceCounts,
+        validatedApprovedPayload,
+      };
+    }
+
+    if (selection.reason === "not_authorized") {
+      return {
+        reason: "target_not_authorized",
+        targetAssistantId,
+        targetPolicy,
+        effectiveTokenBudget,
+        referenceCounts,
+      };
+    }
+
+    return {
+      reason: "not_deliverable",
+      targetAssistantId,
+      targetPolicy,
+      effectiveTokenBudget,
+      referenceCounts,
+    };
   }
 
   /**

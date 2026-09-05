@@ -45,6 +45,9 @@ import {
   validateOwnerHandoffMutateRequest,
   validateOwnerHandoffMutationResult,
   validateOwnerHandoffMutationStatusResult,
+  validateOwnerHandoffApprovalPreviewResult,
+  MAX_OWNER_HANDOFF_APPROVAL_PREVIEW_BYTES,
+  type OwnerHandoffApprovalPreviewResult,
 } from "@memori/schema";
 import {
   MAX_PUBLIC_PORTABLE_SUMMARY_BYTES,
@@ -2108,6 +2111,7 @@ function ownerRoute(pathname: string): boolean {
     ownerMemoryMutationStatusTarget(pathname) !== undefined ||
     ownerMemoryDetailId(pathname) !== undefined ||
     pathname === "/v1/owner/handoffs" ||
+    ownerHandoffApprovalPreviewTarget(pathname) !== undefined ||
     ownerHandoffDetailId(pathname) !== undefined ||
     ownerHandoffHistoryTarget(pathname) !== undefined ||
     ownerHandoffVersionTarget(pathname) !== undefined ||
@@ -2259,6 +2263,18 @@ function handoffRouteSegment(value: string): string | undefined {
   return isSafeResourceId(value) ? value : undefined;
 }
 
+/** Exact owner handoff approval preview route; no wildcard dispatch. */
+function ownerHandoffApprovalPreviewTarget(
+  pathname: string,
+): string | undefined {
+  const prefix = "/v1/owner/handoffs/";
+  const suffix = "/approval-preview";
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return;
+  return handoffRouteSegment(
+    pathname.slice(prefix.length, pathname.length - suffix.length),
+  );
+}
+
 /** Exact one-segment owner handoff detail route; no wildcard dispatch. */
 function ownerHandoffDetailId(pathname: string): string | undefined {
   const prefix = "/v1/owner/handoffs/";
@@ -2266,6 +2282,7 @@ function ownerHandoffDetailId(pathname: string): string | undefined {
   if (
     pathname.endsWith("/history") ||
     pathname.endsWith("/mutations") ||
+    pathname.endsWith("/approval-preview") ||
     pathname.includes("/versions/")
   )
     return;
@@ -2776,6 +2793,32 @@ async function handleRequest(
           maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
         },
       );
+    const handoffApprovalPreviewId =
+      ownerHandoffApprovalPreviewTarget(pathname);
+    if (handoffApprovalPreviewId !== undefined && method === "GET") {
+      if (target.searchParams.size !== 0)
+        return fail(res, 400, "invalid_request", responseConfig);
+      const preview = await (
+        runtime.authority as Authority & {
+          ownerHandoffApprovalPreview: (
+            caller: Caller,
+            id: string,
+          ) => Promise<OwnerHandoffApprovalPreviewResult>;
+        }
+      ).ownerHandoffApprovalPreview(caller, handoffApprovalPreviewId);
+      try {
+        validateOwnerHandoffApprovalPreviewResult(preview);
+      } catch {
+        return fail(res, 500, "internal", responseConfig);
+      }
+      return send(res, 200, preview, {
+        ...responseConfig,
+        maxBytes: Math.min(
+          responseConfig.maxBytes,
+          MAX_OWNER_HANDOFF_APPROVAL_PREVIEW_BYTES,
+        ),
+      });
+    }
     const handoffDetailId = ownerHandoffDetailId(pathname);
     if (handoffDetailId !== undefined && method === "GET")
       return send(
