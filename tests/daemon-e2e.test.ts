@@ -41,11 +41,11 @@ import {
   HANDOFF_LOADER_PROTOCOL_VERSION,
   MAX_HANDOFF_DIRECTORY_ENTRIES,
   type HandoffLoaderSuccess,
-} from "../apps/daemon/src/handoff-loader-protocol.ts";
+} from "../packages/vault/src/handoff-loader-protocol.ts";
 import {
   runWorker,
   type WorkerWriter,
-} from "../apps/daemon/src/handoff-loader-worker.ts";
+} from "../packages/vault/src/handoff-loader-worker.ts";
 import { makeMemory } from "./helpers.ts";
 
 const FIXED_NOW = "2026-06-01T12:00:00.000Z";

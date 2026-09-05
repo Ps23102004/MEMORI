@@ -1,5 +1,17 @@
 # MEMORI engineering decisions
 
+## D1 checkpoint update — 2026-09-05
+
+D1 is accepted for the local checkpoint, backend only: `work/local-d1-daemon-integration.log` is 7/7 PASS, root verification is 97/97 exit 0, full typecheck and coherent build pass. Coverage includes real HTTP restore with fresh credentials. The initial AGY V1 review was FAIL, but adjudication re-evaluated the exact guards and withdrew both findings; preserve that history, alongside Ornith’s limited-scope PASS. Commit hash remains pending root.
+
+C2 has 34/34 synthetic PASS with explicit coverage `false` across zero viewports; the full 25-real + 34-synthetic gate is active and not passed. D2 controller is now landed with typecheck/build PASS; Muse view/CSS landed. Initial Gemini Low gate was rejected for wrong routes/false axe PASS; Flash High remains under review. Local Muse comparison helper was rejected as invalid async and not run; Terra fallback is active.
+
+## Current superseding checkpoint — 2026-09-05
+
+HEAD remains `8d93db14f86970c0ba4a21573f338a4f429b565f`; no commit or push. Routing is Astra orchestration, PrimeAgent SSD locals one at a time, agy Gemini 3.8 Flash Low supplementary, Terra small fixes, and Luna runtime/notes. Older no-local/quota-paused statements are historical.
+
+D1 backup V2 plus V1 compatibility is candidate-only: 97/97 focused, coherent build/typecheck PASS, Gemini repaired the 4/4 V1 baseline with fifth restart/source-absent and populated-history/tombstone coverage; fresh independent review remains pending. Ornith security fragments are limited-scope PASS, not full security PASS. C2 traversed 25 real cells then fault-matrix failure; Terra hidden-lock repair is in focused rerun. D2 client 41 focused PASS; Muse recovery view and E hooks landed, controller/browser evidence remain incomplete. F/G remain; P0 incomplete.
+
 ## Active resumed status — 2026-09-05
 
 This checkpoint accepts the bounded owner Handoff approval-preview API/schema/clients. C1 backend is `c41588c`, F1 harness is `f9d09a7`. Root focused preview verification passed 57/57, backend TypeScript and browser-only bundling passed, and native Terra independently accepted the core security boundary. Handoff UI remains incomplete; no UI files are part of this preview checkpoint.

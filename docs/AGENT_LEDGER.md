@@ -1,5 +1,13 @@
 # MEMORI agent ledger
 
+## D1 checkpoint update — 2026-09-05
+
+D1 is accepted for local checkpoint/backend scope: daemon integration 7/7, root 97/97, full typecheck/coherent build, and real HTTP restore with fresh credentials pass. AGY’s initial V1 FAIL was withdrawn by adjudication after exact-guard re-evaluation; retain the contradictory review as history. Ornith remains limited-scope PASS. C2 34 synthetic PASS is not full acceptance; D2 controller/view/CSS landed with typecheck/build PASS. Gemini Low gate was rejected; Flash High is under review; Muse helper rejected/not run; Terra fallback active.
+
+## Current superseding ledger state — 2026-09-05
+
+Actual routing is Astra, serial PrimeAgent SSD locals, Gemini Flash Low supplementary, Terra bounded fixes, and Luna runtime/notes. D1 evidence is 97/97 plus coherent build/typecheck PASS but review is pending; Gemini repaired V1 compatibility and Ornith fragments remain limited-scope. D2 client is 41 focused PASS; Muse recovery view landed, controller unlanded. C2’s 25 real cells reached a failed fault matrix; Terra rerun is active. E partial; F/G remain. HEAD stays uncommitted.
+
 ## Active resumed status — 2026-09-05
 
 This checkpoint accepts the bounded owner Handoff approval-preview API/schema/clients. C1 backend is `c41588c`, F1 harness is `f9d09a7`. Root focused preview verification passed 57/57, backend TypeScript and browser-only bundling passed, and native Terra independently accepted the core security boundary. Handoff UI remains incomplete; no UI files are part of this preview checkpoint.
@@ -393,3 +401,11 @@ Gemini original preview core and transport returned 16:14:07/01 UTC with actual 
 Native `gpt_5_6_terra_preview_core_fix` corrected the frozen schema/Authority/test: canonical vault ID and policy budgets, deleted/missing split, bounded count/precedence coherence, readonly parameter typing, real record sharing fixture and void test callbacks. Primary focused 30/30. Native `gpt_5_6_terra_preview_transport_fix` corrected actual response/error fixtures, removed the fake missing-method fallback, verified hash-free real Authority create and request boundaries; transport focused 26/26. That worker then independently reviewed core, added a separate security test and returned PASS. Root final focused 57/57, backend typecheck/browser bundle PASS. Gemini attribution remains primary; Terra is explicit authorized quota fallback.
 
 UI continuity: the initial Terra UI pass only delivered a scaffold/create wizard and twice stopped before completing revise/outcome recovery. No UI acceptance or checkpoint. Fresh native `gpt_5_6_terra_handoff_workflows` now owns all Handoff web files for revise/approve/outcome lifecycle completion. Canonical object collection controls, history diff and mobile focus gates still require completion/review. E Review and D Recovery audits are prepared, not implementation PASSes.
+
+## Handoff browser preparation / Recovery review — 2026-09-05T17:06:30.837538+00:00
+
+- Native GPT-5.6 Terra `/root/gpt_5_6_terra_handoff_workflows`: final wizard/history/diff/mobile packet returned, web typecheck/diff check reported passing; no browser acceptance. Root source inspection found initial detail identity, unknown-outcome duplicate-write control, metadata purge and async snapshot gaps. Correction followup was rejected by concurrency limit; no correction invocation/result attributed yet.
+- Native GPT-5.6 Terra `/root/gpt_5_6_terra_preview_transport_fix`: browser gate authored but unexecuted. Root required actual route/selector verification, single-deviation valid DTO fixtures, real Context/MCP policy proof, history/diff/mobile and full-page axe/cleanup evidence. Correction dispatch active.
+- Native GPT-5.6 Terra `/root/gpt_5_6_terra_handoff_workflows`: read-only Recovery contract returned; proposes backup/2 current/history components. Root requires complete portable import/export workflows in later D2, not only backup/restore. No D implementation yet.
+- Fresh native GPT-5.6 Terra `/root/gpt_5_6_terra_recovery_security`: independent D1 architecture/security review dispatched with no inherited history. Review-only file ownership.
+- Latest routing remains Astra orchestration, agy Gemini3.8Flash primary, Terra fallback/review. Gemini last reset estimate ~18:19UTC; not yet rechecked. Account measurement14% consumed/86% remaining; no reset redeemed.

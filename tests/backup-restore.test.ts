@@ -6,7 +6,6 @@ import { createHash } from "node:crypto";
 import { describe, it, assert } from "@memori/testkit";
 import {
   BackupRestoreError,
-  backupFileHash,
   bindRestoreDirectory,
   commitPreparedIsolatedRestore,
   createLocalBackup,
@@ -20,8 +19,9 @@ import {
   renderCanonicalRecordMarkdown,
   recoverIsolatedRestore,
   restoreBackupIsolated,
-  serializeBackupFile,
+  serializeBackupFileAny,
   vaultPaths,
+  type BackupBundle,
 } from "@memori/vault";
 import {
   contentHashOf,
@@ -35,6 +35,12 @@ import { isoNow, makeMemory, makePolicy } from "./helpers.ts";
 
 const VAULT_ID = "vault_backup_restore";
 const OWNER: Caller = { role: "owner" };
+
+function backupHash(bundle: BackupBundle): string {
+  return createHash("sha256")
+    .update(serializeBackupFileAny(bundle))
+    .digest("hex");
+}
 
 interface Fixture {
   base: string;
@@ -236,7 +242,7 @@ describe(
       const destination = path.join(value.destinationParent, destinationName);
       try {
         const sourceBundle = loadVaultBackup(value.source);
-        const sourceBytes = Buffer.from(serializeBackupFile(sourceBundle));
+        const sourceBytes = Buffer.from(serializeBackupFileAny(sourceBundle));
         const result = restoreBackupIsolated({
           backupDirectory: value.backupDirectory,
           backupFilename: value.backupFilename,
@@ -245,10 +251,10 @@ describe(
           expectedVaultId: VAULT_ID,
         });
         assert.eq(result.status, "restored");
-        assert.eq(result.fileHash, backupFileHash(sourceBundle));
+        assert.eq(result.fileHash, backupHash(sourceBundle));
         const restored = loadVaultBackup(destination);
         assert.eq(
-          Buffer.from(serializeBackupFile(restored)).toString("hex"),
+          Buffer.from(serializeBackupFileAny(restored)).toString("hex"),
           sourceBytes.toString("hex"),
         );
         assert.eq(restored.manifest.source, sourceBundle.manifest.source);
@@ -351,7 +357,7 @@ describe(
         );
         const sourceBundle = loadVaultBackup(value.source);
         assert.eq(canonical(sourceBundle.audit.events), canonical(events));
-        const sourceBytes = Buffer.from(serializeBackupFile(sourceBundle));
+        const sourceBytes = Buffer.from(serializeBackupFileAny(sourceBundle));
         assert.ok(!sourceBytes.toString("utf8").includes("SECRET_RESTORE"));
         createLocalBackup(value.source, backupFilename);
         const result = restoreBackupIsolated({
@@ -365,7 +371,7 @@ describe(
         const restored = loadVaultBackup(destination);
         assert.eq(canonical(restored.audit.events), canonical(events));
         assert.eq(
-          Buffer.from(serializeBackupFile(restored)).toString("hex"),
+          Buffer.from(serializeBackupFileAny(restored)).toString("hex"),
           sourceBytes.toString("hex"),
         );
         assert.eq(fs.readdirSync(vaultPaths(destination).audit).sort(), [

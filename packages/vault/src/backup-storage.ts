@@ -28,14 +28,16 @@ import {
 import {
   BACKUP_SAFETY,
   createBackupBundle,
-  parseBackupFile,
-  serializeBackupFile,
-  validateBackupBundle,
-  type BackupBundleV1,
+  createBackupBundleV2,
+  parseBackupFileAny,
+  serializeBackupFileAny,
+  validateBackupBundleAny,
+  type BackupBundle,
 } from "./backup.ts";
 import { vaultPaths } from "./persist.ts";
 import { ensurePrivateBackupDirectory } from "./manifest.ts";
 import { registerStrictRestoreVerifier } from "./backup-restore.ts";
+import { loadStrictHandoffSnapshot } from "./handoff-snapshot.ts";
 
 const POSIX_MODES = process.platform !== "win32";
 const BACKUP_DIRECTORY_MODE = 0o700n;
@@ -94,7 +96,7 @@ export interface BackupPublicationV1 {
 function publicationForBytes(
   filename: string,
   bytes: Buffer,
-  bundle: BackupBundleV1,
+  bundle: BackupBundle,
 ): BackupPublicationV1 {
   return {
     filename,
@@ -976,13 +978,12 @@ function closeBoundDirectories(
   if (closeFailure !== undefined) throw closeFailure;
 }
 
-/**
- * Strict, non-mutating authority snapshot for deterministic local backup.
- * Filesystem identity checks provide a finite observation point; callers that
- * need a coherent live-daemon snapshot must additionally drain in-process
- * authority reads and serialize this operation behind authority mutations.
- */
-export function loadVaultBackup(rootValue: string): BackupBundleV1 {
+function loadVaultBackupForRestore(
+  rootValue: string,
+  schema: BackupBundle["schema"],
+): BackupBundle {
+  if (schema !== "memori-backup/1" && schema !== "memori-backup/2")
+    fail("invalid_schema", "backup schema is unsupported");
   return boundary(() => {
     const rootPath = validateSourceRoot(rootValue);
     const paths = vaultPaths(rootPath);
@@ -1020,6 +1021,24 @@ export function loadVaultBackup(rootValue: string): BackupBundleV1 {
       );
       const policyState = strictPolicies(assistants, budget, captured);
       const auditState = strictAudit(audit, manifest, budget, captured, absent);
+      const handoffSnapshot = loadStrictHandoffSnapshot(rootPath);
+      if (
+        schema === "memori-backup/1" &&
+        (handoffSnapshot.current.length > 0 ||
+          handoffSnapshot.history.length > 0)
+      )
+        fail("invalid_handoffs", "backup source has unexpected handoffs");
+      const deletedHandoffs = new Set(
+        auditState.tombstones
+          .filter((tombstone) => tombstone.kind === "handoff")
+          .map((tombstone) => tombstone.targetId),
+      );
+      const handoffs = handoffSnapshot.current.filter(
+        (capsule) => !deletedHandoffs.has(capsule.id),
+      );
+      const handoffHistory = handoffSnapshot.history.filter(
+        (capsule) => !deletedHandoffs.has(capsule.id),
+      );
 
       for (const file of captured) assertCapturedFile(file);
       for (const file of absent) assertAbsentFile(file);
@@ -1046,16 +1065,31 @@ export function loadVaultBackup(rootValue: string): BackupBundleV1 {
         fail("storage_changed", "backup source changed during access");
       for (const directory of directories) assertDirectory(directory);
 
-      const bundle = createBackupBundle({
-        manifest,
-        records: recordState.records,
-        policies: policyState.policies,
-        tombstones: auditState.tombstones,
-        audit: {
-          receipts: auditState.receipts,
-          events: auditState.events,
-        },
-      });
+      handoffSnapshot.revalidate();
+      const bundle =
+        schema === "memori-backup/1"
+          ? createBackupBundle({
+              manifest,
+              records: recordState.records,
+              policies: policyState.policies,
+              tombstones: auditState.tombstones,
+              audit: {
+                receipts: auditState.receipts,
+                events: auditState.events,
+              },
+            })
+          : createBackupBundleV2({
+              manifest,
+              records: recordState.records,
+              policies: policyState.policies,
+              tombstones: auditState.tombstones,
+              audit: {
+                receipts: auditState.receipts,
+                events: auditState.events,
+              },
+              handoffs,
+              handoffHistory,
+            });
       succeeded = true;
       closeBoundDirectories(directories.splice(0), true);
       return bundle;
@@ -1064,6 +1098,16 @@ export function loadVaultBackup(rootValue: string): BackupBundleV1 {
         closeBoundDirectories(directories.splice(0), false);
     }
   });
+}
+
+/**
+ * Strict, non-mutating authority snapshot for deterministic local backup.
+ * Filesystem identity checks provide a finite observation point; callers that
+ * need a coherent live-daemon snapshot must additionally drain in-process
+ * authority reads and serialize this operation behind authority mutations.
+ */
+export function loadVaultBackup(rootValue: string): BackupBundle {
+  return loadVaultBackupForRestore(rootValue, "memori-backup/2");
 }
 
 function inspectTarget(filePath: string): TargetIdentity {
@@ -1231,8 +1275,8 @@ function publishBackupFileExclusiveInternal(
   expectedParent?: DirectoryIdentity,
   finalGuard?: () => void,
 ): BackupPublicationV1 {
-  const bundle = validateBackupBundle(value);
-  const bytes = Buffer.from(serializeBackupFile(bundle));
+  const bundle = validateBackupBundleAny(value);
+  const bytes = Buffer.from(serializeBackupFileAny(bundle));
   const fileHash = createHash("sha256").update(bytes).digest("hex");
   const directoryPath = validateDirectoryPath(directoryValue);
   const filename = validateBackupFilename(filenameValue);
@@ -1524,10 +1568,10 @@ function inspectPublishedBackup(
     )
       fail("storage_changed", "backup file changed during access");
     assertDirectory(directory);
-    let bundle: BackupBundleV1;
+    let bundle: BackupBundle;
     try {
-      bundle = parseBackupFile(bytes);
-      if (!Buffer.from(serializeBackupFile(bundle)).equals(bytes))
+      bundle = parseBackupFileAny(bytes);
+      if (!Buffer.from(serializeBackupFileAny(bundle)).equals(bytes))
         fail("invalid_backup", "backup file is invalid");
     } catch (error) {
       if (error instanceof BackupStorageError) throw error;
@@ -1808,6 +1852,13 @@ export function createLocalBackup(
         () => {
           assertDirectory(boundRoot!);
           assertDirectory(boundBackups!);
+          const finalBundle = loadVaultBackup(resolvedRoot);
+          if (
+            !Buffer.from(serializeBackupFileAny(finalBundle)).equals(
+              Buffer.from(serializeBackupFileAny(bundle)),
+            )
+          )
+            fail("storage_changed", "backup source changed during publication");
           const completedBackups = boundBackups!;
           closeChecked(completedBackups.descriptor);
           boundBackups = undefined;
@@ -1823,4 +1874,4 @@ export function createLocalBackup(
   });
 }
 
-registerStrictRestoreVerifier(loadVaultBackup);
+registerStrictRestoreVerifier(loadVaultBackupForRestore);

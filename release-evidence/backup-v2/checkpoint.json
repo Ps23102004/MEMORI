@@ -1,0 +1,30 @@
+{
+  "slice": "D1 backup V2 and exact V1 restore compatibility",
+  "accepted": true,
+  "baseRevision": "8d93db14f86970c0ba4a21573f338a4f429b565f",
+  "recordedAt": "2026-09-05T19:47:01.573027+00:00",
+  "focusedTests": {
+    "passed": 97,
+    "failed": 0
+  },
+  "daemonIntegration": {
+    "passed": 7,
+    "failed": 0
+  },
+  "typecheck": "PASS",
+  "coherentBuild": "PASS",
+  "logSha256": {
+    "local-d1-final-focused.log": "26373d403a0d34d9ccfeced6d93636c2a327a04ad7fa4c41bf8d8f5bf63f40a9",
+    "local-d1-daemon-integration.log": "fdd02a9cb1ef06bd29e8dc6186a1313db5a9e2b23d055e9bf94c532347997529",
+    "local-expanded-typecheck.log": "12f334abe4310df4a8f6bdf867f921e8b24ebffc74b62368ed8f620891753249",
+    "local-d1-compat-coherent-build.log": "50a8a0f6f67297de1f72afebbac981fedc0a65fd88e051ce87d463e11a75d981"
+  },
+  "independentReview": {
+    "agyGeminiFlashLow": "PASS after explicit adjudication of two withdrawn findings",
+    "ornithPrimeAgent": "PASS limited supplied functions"
+  },
+  "p0Complete": false,
+  "limitations": [
+    "Recovery UI and remaining browser/release gates are separate and incomplete."
+  ]
+}

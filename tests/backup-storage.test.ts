@@ -1,21 +1,21 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
+import { createHash } from "node:crypto";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { describe, it, assert } from "@memori/testkit";
 import {
   BackupStorageError,
-  backupFileHash,
   createLocalBackup,
   inspectLocalBackup,
   loadVaultBackup,
   openOrCreateVault,
-  parseBackupFile,
+  parseBackupFileAny,
   publishBackupFileExclusive,
   recordBody,
-  serializeBackupFile,
+  serializeBackupFileAny,
   vaultPaths,
-  type BackupBundleV1,
+  type BackupBundle,
 } from "@memori/vault";
 import {
   contentHashOf,
@@ -254,13 +254,19 @@ function cleanup(f: Fixture): void {
   fs.rmSync(f.base, { recursive: true, force: true });
 }
 
-function bundleForPublication(): BackupBundleV1 {
+function bundleForPublication(): BackupBundle {
   const f = fixture("memori-backup-publication-source-");
   try {
     return loadVaultBackup(f.root);
   } finally {
     cleanup(f);
   }
+}
+
+function backupHash(bundle: BackupBundle): string {
+  return createHash("sha256")
+    .update(serializeBackupFileAny(bundle))
+    .digest("hex");
 }
 
 describe(
@@ -296,10 +302,10 @@ describe(
           f.events.map((value) => value.event),
         );
         assert.eq(
-          Buffer.from(serializeBackupFile(first)).toString("hex"),
-          Buffer.from(serializeBackupFile(second)).toString("hex"),
+          Buffer.from(serializeBackupFileAny(first)).toString("hex"),
+          Buffer.from(serializeBackupFileAny(second)).toString("hex"),
         );
-        assert.eq(backupFileHash(first), backupFileHash(second));
+        assert.eq(backupHash(first), backupHash(second));
         assert.eq(
           fs
             .readFileSync(
@@ -540,8 +546,8 @@ describe(
         const loaded = loadVaultBackup(f.root);
         assert.eq(canonical(loaded.audit.events), canonical(modern));
         assert.eq(
-          Buffer.from(serializeBackupFile(loaded)).toString("hex"),
-          Buffer.from(serializeBackupFile(loadVaultBackup(f.root))).toString(
+          Buffer.from(serializeBackupFileAny(loaded)).toString("hex"),
+          Buffer.from(serializeBackupFileAny(loadVaultBackup(f.root))).toString(
             "hex",
           ),
         );
@@ -640,7 +646,7 @@ describe(
             loaded.audit.events.map((value) => value.event),
             f.events.map((value) => value.event),
           );
-          const bytes = Buffer.from(serializeBackupFile(loaded)).toString(
+          const bytes = Buffer.from(serializeBackupFileAny(loaded)).toString(
             "utf8",
           );
           assert.ok(!bytes.includes("SECRET_BACKUP_REGISTRY_TOKENPATH"));
@@ -959,17 +965,17 @@ describe(
         const result = publishBackupFileExclusive(directory, filename, bundle);
         const target = path.join(directory, filename);
         const bytes = fs.readFileSync(target);
-        assert.eq(parseBackupFile(bytes), bundle);
+        assert.eq(parseBackupFileAny(bytes), bundle);
         assert.eq(
           bytes.toString("hex"),
-          Buffer.from(serializeBackupFile(bundle)).toString("hex"),
+          Buffer.from(serializeBackupFileAny(bundle)).toString("hex"),
         );
         assert.eq(result, {
           filename,
           vaultId: VAULT_ID,
           sourceRevision: 7,
           byteLength: bytes.length,
-          fileHash: backupFileHash(bundle),
+          fileHash: backupHash(bundle),
         });
         const stats = fs.statSync(target);
         if (process.platform !== "win32") assert.eq(stats.mode & 0o7777, 0o600);
@@ -1059,8 +1065,9 @@ describe(
         syncBuiltinESMExports();
         publishBackupFileExclusive(directory, "partial.mbak", bundle);
         assert.eq(
-          parseBackupFile(fs.readFileSync(path.join(directory, "partial.mbak")))
-            .manifest.vaultId,
+          parseBackupFileAny(
+            fs.readFileSync(path.join(directory, "partial.mbak")),
+          ).manifest.vaultId,
           VAULT_ID,
         );
 
@@ -1412,7 +1419,7 @@ describe(
         });
         assert.ok(!JSON.stringify(result).includes(root));
         assert.eq(
-          parseBackupFile(
+          parseBackupFileAny(
             fs.readFileSync(
               path.join(vaultPaths(root).backups, "owner backup.mbak"),
             ),
@@ -1487,7 +1494,7 @@ describe(
         releaseRead!();
         await activeRead;
         await backup;
-        const restored = parseBackupFile(
+        const restored = parseBackupFileAny(
           fs.readFileSync(path.join(vaultPaths(root).backups, "drained.mbak")),
         );
         assert.eq(restored.audit.receipts.length, 1);
@@ -1553,12 +1560,12 @@ describe(
         assert.eq(loaded.manifest.vaultId, VAULT_ID);
         assert.ok(loaded.records.some((r) => r.id === "mem_authority_handoff"));
 
-        // Truthful: the bundle preserves backup/1 format and excludes the handoff mutation registry
-        const serialized = Buffer.from(serializeBackupFile(loaded)).toString(
+        // The V2 bundle preserves the current capsule but excludes its mutation registry.
+        const serialized = Buffer.from(serializeBackupFileAny(loaded)).toString(
           "utf8",
         );
         assert.ok(!serialized.includes("mut_handoff_integration_1"));
-        assert.ok(!serialized.includes("Handoff Integration Plan"));
+        assert.ok(serialized.includes("Handoff Integration Plan"));
 
         // Authority-level backup publication also succeeds
         const publication = await authority.createBackup(

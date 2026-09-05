@@ -1,5 +1,24 @@
 # MEMORI Acceptance Matrix
 
+## D1 checkpoint update — 2026-09-05
+
+| Slice             | Current evidence                                                             | State                                     |
+| ----------------- | ---------------------------------------------------------------------------- | ----------------------------------------- |
+| D1 backend        | Daemon 7/7, root 97/97, typecheck/build, real HTTP restore/fresh credentials | Accepted local checkpoint; commit pending |
+| D1 review history | Initial AGY FAIL; adjudication withdrew both findings; Ornith limited PASS   | Truthfully retained, scope-limited        |
+| C2 browser        | 25 real + 34 synthetic active; synthetic coverage false/zero viewports       | Not passed                                |
+| D2/E              | Controller/view/CSS landed; Terra fallback test active                       | Verification pending                      |
+
+## Current acceptance state — 2026-09-05
+
+| Slice        | Evidence                                                                  | State                                 |
+| ------------ | ------------------------------------------------------------------------- | ------------------------------------- |
+| D1 backup/V1 | 97/97; coherent build/typecheck; Gemini V1 repair and compatibility cases | Pending independent review/checkpoint |
+| D2 client    | 41 focused PASS (35 transport + 6 input)                                  | Focused PASS; UI pending              |
+| C2 browser   | 25 real cells; synthetic fault matrix failed                              | Not passed; Terra rerun               |
+| E Review     | Muse component and Gemini hooks landed; browser partial                   | Incomplete                            |
+| F/G          | Final evidence and release hardening                                      | Pending                               |
+
 ## Active resumed status — 2026-09-05
 
 This checkpoint accepts the bounded owner Handoff approval-preview API/schema/clients. C1 backend is `c41588c`, F1 harness is `f9d09a7`. Root focused preview verification passed 57/57, backend TypeScript and browser-only bundling passed, and native Terra independently accepted the core security boundary. Handoff UI remains incomplete; no UI files are part of this preview checkpoint.

@@ -1,5 +1,13 @@
 # MEMORI release evidence
 
+## D1 checkpoint update — 2026-09-05
+
+D1 local checkpoint acceptance is now supported by daemon integration 7/7, root 97/97 exit 0, full typecheck, coherent build, and real HTTP restore/fresh-credential evidence. This is backend-only and not yet a root commit. AGY V1 review findings were withdrawn by adjudication; the original FAIL remains historical. C2/D2/E/F/G still prevent release.
+
+## Current release checkpoint — 2026-09-05
+
+No release claim: HEAD `8d93db14f86970c0ba4a21573f338a4f429b565f` is unchanged. D1 is 97/97 plus coherent build/typecheck PASS but awaits fresh independent review; D2 client is 41 focused PASS. C2’s 25 real cells preceded synthetic fault failure; E browser evidence is partial, and F/G remain pending. Protected benchmark/screenshots are preserved; no vault sync.
+
 ## Active resumed status — 2026-09-05
 
 This checkpoint accepts the bounded owner Handoff approval-preview API/schema/clients. C1 backend is `c41588c`, F1 harness is `f9d09a7`. Root focused preview verification passed 57/57, backend TypeScript and browser-only bundling passed, and native Terra independently accepted the core security boundary. Handoff UI remains incomplete; no UI files are part of this preview checkpoint.

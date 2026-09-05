@@ -9,9 +9,9 @@ import {
 } from "@memori/schema";
 import {
   BACKUP_SAFETY,
-  parseBackupFile,
-  serializeBackupFile,
-  type BackupBundleV1,
+  parseBackupFileAny,
+  serializeBackupFileAny,
+  type BackupBundle,
 } from "./backup.ts";
 import {
   projectionEntriesForRecords,
@@ -113,7 +113,7 @@ interface RestoreIntentV1 extends RestoreIntentBaseV1 {
 }
 
 interface RestorePlan {
-  bundle: BackupBundleV1;
+  bundle: BackupBundle;
   backupBytes: Buffer;
   backupHash: string;
   outputs: RestoreOutputV1[];
@@ -1369,11 +1369,11 @@ function memoryBytes(record: MemoryRecordV1): Buffer {
 }
 
 function buildRestorePlan(
-  bundle: BackupBundleV1,
+  bundle: BackupBundle,
   backupBytesValue: Uint8Array,
 ): RestorePlan {
   const backupBytes = Buffer.from(backupBytesValue);
-  const canonical = Buffer.from(serializeBackupFile(bundle));
+  const canonical = Buffer.from(serializeBackupFileAny(bundle));
   if (!canonical.equals(backupBytes))
     fail("invalid_backup", "backup file is not canonical");
   const outputBytes = new Map<string, Buffer>();
@@ -1383,6 +1383,18 @@ function buildRestorePlan(
   outputBytes.set("audit/tombstones.jsonl", tombstones);
   outputBytes.set("audit/receipts.jsonl", receipts);
   outputBytes.set("audit/events.jsonl", events);
+  if (bundle.schema === "memori-backup/2") {
+    for (const capsule of bundle.handoffs)
+      outputBytes.set(
+        `handoffs/${capsule.id}.json`,
+        Buffer.from(JSON.stringify(capsule), "utf8"),
+      );
+    for (const capsule of bundle.handoffHistory)
+      outputBytes.set(
+        `history/handoffs/${capsule.id}.v${String(capsule.version)}.json`,
+        Buffer.from(JSON.stringify(capsule), "utf8"),
+      );
+  }
   let recordBytes = 0;
   for (const record of bundle.records) {
     const bytes = memoryBytes(record);
@@ -1469,9 +1481,9 @@ function loadExternalBackup(
       BACKUP_SAFETY.maxFileBytes,
       1n,
     );
-    let bundle: BackupBundleV1;
+    let bundle: BackupBundle;
     try {
-      bundle = parseBackupFile(loaded.bytes);
+      bundle = parseBackupFileAny(loaded.bytes);
     } catch {
       fail("invalid_backup", "backup file is invalid");
     }
@@ -2085,13 +2097,16 @@ function loadTransaction(
         BACKUP_SAFETY.maxFileBytes,
       ).bytes;
     } else if (inventory.has(CLEANUP_FILE)) {
-      let restored: BackupBundleV1;
+      let restored: BackupBundle;
       try {
-        restored = loadRestoredVault(path.join(parent.path, destinationName));
+        restored = loadRestoredVault(
+          path.join(parent.path, destinationName),
+          intent,
+        );
       } catch {
         fail("invalid_transaction", "restore cleanup authority is incomplete");
       }
-      incoming = Buffer.from(serializeBackupFile(restored));
+      incoming = Buffer.from(serializeBackupFileAny(restored));
     } else {
       fail("invalid_transaction", "staged backup is missing");
     }
@@ -2107,9 +2122,9 @@ function loadTransaction(
       INCOMING_FILE,
       incoming,
     );
-    let bundle: BackupBundleV1;
+    let bundle: BackupBundle;
     try {
-      bundle = parseBackupFile(incoming);
+      bundle = parseBackupFileAny(incoming);
     } catch {
       fail("invalid_transaction", "staged backup is invalid");
     }
@@ -2585,16 +2600,20 @@ function verifyStrictRoundTrip(
   transaction: LoadedTransaction,
   destination: BoundDirectory,
 ): void {
-  let loaded: BackupBundleV1;
+  let loaded: BackupBundle;
   try {
     // Deliberately late-bound to avoid using the lenient vault reader. The
     // implementation is imported synchronously through this module boundary.
-    loaded = loadRestoredVault(destination.path);
+    loaded = loadRestoredVault(
+      destination.path,
+      transaction.intent,
+      transaction.plan.bundle.schema,
+    );
   } catch (error) {
     if (error instanceof BackupRestoreError) throw error;
     fail("verification_failed", "restored authority failed strict validation");
   }
-  const bytes = Buffer.from(serializeBackupFile(loaded));
+  const bytes = Buffer.from(serializeBackupFileAny(loaded));
   if (
     !bytes.equals(transaction.plan.backupBytes) ||
     hash(bytes) !== transaction.intent.backupHash
@@ -2603,22 +2622,46 @@ function verifyStrictRoundTrip(
   assertDirectory(destination);
 }
 
-let strictVaultLoader: ((root: string) => BackupBundleV1) | undefined;
+let strictVaultLoader:
+  ((root: string, schema: BackupBundle["schema"]) => BackupBundle) | undefined;
 
 /** Internal injection point initialized by backup-storage to avoid a cycle. */
 export function registerStrictRestoreVerifier(
-  loader: (root: string) => BackupBundleV1,
+  loader: (root: string, schema: BackupBundle["schema"]) => BackupBundle,
 ): void {
   strictVaultLoader = loader;
 }
 
-function loadRestoredVault(root: string): BackupBundleV1 {
+function loadRestoredVault(
+  root: string,
+  binding: { backupHash: string; backupByteLength: number },
+  knownSchema?: BackupBundle["schema"],
+): BackupBundle {
   if (strictVaultLoader === undefined)
     fail(
       "verification_unavailable",
       "strict restore verification is unavailable",
     );
-  return strictVaultLoader(root);
+  const candidates: BackupBundle["schema"][] =
+    knownSchema !== undefined
+      ? [knownSchema]
+      : ["memori-backup/2", "memori-backup/1"];
+  for (const candidateSchema of candidates) {
+    try {
+      const candidate = strictVaultLoader(root, candidateSchema);
+      if (candidate.schema !== candidateSchema) continue;
+      const candidateBytes = Buffer.from(serializeBackupFileAny(candidate));
+      if (
+        candidateBytes.length === binding.backupByteLength &&
+        hash(candidateBytes) === binding.backupHash
+      ) {
+        return candidate;
+      }
+    } catch {
+      // Candidate format failures try the next format without leaking errors.
+    }
+  }
+  fail("verification_failed", "restored authority differs from its backup");
 }
 
 function commitTransaction(
@@ -2910,7 +2953,7 @@ function cleanupPreIntent(
         BACKUP_SAFETY.maxFileBytes,
       ).bytes;
       try {
-        const bundle = parseBackupFile(incoming);
+        const bundle = parseBackupFileAny(incoming);
         plan = buildRestorePlan(bundle, incoming);
       } catch {
         fail("cleanup_pending", "restore cleanup is pending");
@@ -3075,16 +3118,16 @@ function recoverTerminalCleanup(
       (expectedVaultId !== undefined && intent.vaultId !== expectedVaultId)
     )
       fail("invalid_intent", "restore terminal cleanup binding is invalid");
-    let bundle: BackupBundleV1;
+    let bundle: BackupBundle;
     try {
-      bundle = loadRestoredVault(destination.path);
+      bundle = loadRestoredVault(destination.path, intent);
     } catch {
       fail(
         "verification_failed",
         "restored authority failed strict validation",
       );
     }
-    const backupBytes = Buffer.from(serializeBackupFile(bundle));
+    const backupBytes = Buffer.from(serializeBackupFileAny(bundle));
     const plan = buildRestorePlan(bundle, backupBytes);
     if (
       plan.backupHash !== intent.backupHash ||
@@ -3289,16 +3332,19 @@ export function inspectIsolatedRestoreStatus(
           } catch (error) {
             if (errorCode(error) !== "ENOENT") throw error;
           }
-          let bundle: BackupBundleV1;
+          let bundle: BackupBundle;
           try {
-            bundle = loadRestoredVault(destination.path);
+            bundle = loadRestoredVault(destination.path, {
+              backupHash: prepared.fileHash,
+              backupByteLength: prepared.byteLength,
+            });
           } catch {
             fail(
               "verification_failed",
               "restored authority failed strict validation",
             );
           }
-          const bytes = Buffer.from(serializeBackupFile(bundle));
+          const bytes = Buffer.from(serializeBackupFileAny(bundle));
           const plan = buildRestorePlan(bundle, bytes);
           assertPlanMatchesPrepared(plan, activeParent, prepared);
           verifyCompletedDestination(destination, plan);

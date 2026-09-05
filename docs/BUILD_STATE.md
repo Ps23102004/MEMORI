@@ -1,5 +1,13 @@
 # Build State
 
+## D1 checkpoint update — 2026-09-05
+
+D1 backend is accepted for the local checkpoint: 7/7 daemon integration, 97/97 root verification, full typecheck, coherent build, and real HTTP restore with fresh credentials pass. Root commit/hash is pending. D2 controller plus Muse view/CSS now typecheck/build; C2 full gate remains active, and E Terra fallback plus F/G remain.
+
+## Current superseding build state — 2026-09-05
+
+D1 focused verification is 97/97 PASS; coherent compatibility build and expanded typecheck PASS. Gemini V1 repair covers the baseline plus restart/source-absent and populated-history/tombstone cases, but independent review and checkpoint are pending. D2 client is 41 focused PASS; Muse recovery view and E hooks/component landed, controller remains unlanded. C2 fault matrix failed after 25 real cells; Terra repaired hidden-lock status and rerun is active. P0 remains incomplete.
+
 ## Active resumed status — 2026-09-05
 
 This checkpoint accepts the bounded owner Handoff approval-preview API/schema/clients. C1 backend is `c41588c`, F1 harness is `f9d09a7`. Root focused preview verification passed 57/57, backend TypeScript and browser-only bundling passed, and native Terra independently accepted the core security boundary. Handoff UI remains incomplete; no UI files are part of this preview checkpoint.

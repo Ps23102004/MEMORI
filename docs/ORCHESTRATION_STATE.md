@@ -1,5 +1,13 @@
 # MEMORI Orchestration State
 
+## D1 checkpoint update — 2026-09-05
+
+D1 backup V2 + V1 compatibility backend is accepted for the local checkpoint after 7/7 daemon integration, 97/97 root verification, full typecheck/coherent build, and real HTTP restore/fresh credentials; root commit hash is pending. Initial AGY V1 FAIL was withdrawn by adjudication, with history preserved; Ornith remains limited-scope PASS. C2 34 synthetic PASS plus 25-real traversal is active but not full PASS. D2 controller/view/CSS landed; Gemini Low was rejected, Flash High is under review, Muse helper rejected/not run, Terra E fallback active. F/G and P0 remain incomplete.
+
+## Current superseding orchestration checkpoint — 2026-09-05
+
+Astra orchestrates; PrimeAgent SSD locals run serially; Gemini Flash Low is supplementary; Terra handles small fixes; Luna owns runtime/notes. HEAD `8d93db14f86970c0ba4a21573f338a4f429b565f` has no commit/push. D1 is candidate-only despite 97/97 and coherent build/typecheck PASS; fresh review pending. C2 has 25 real cells but no full PASS after synthetic fault failure. D2 client is 41 focused PASS; Muse recovery view and E hooks landed, controller/browser evidence remain incomplete. F/G pending; P0 incomplete; protected artifacts unchanged and no vault sync.
+
 ## Active resumed status — 2026-09-05
 
 This checkpoint accepts the bounded owner Handoff approval-preview API/schema/clients. C1 backend is `c41588c`, F1 harness is `f9d09a7`. Root focused preview verification passed 57/57, backend TypeScript and browser-only bundling passed, and native Terra independently accepted the core security boundary. Handoff UI remains incomplete; no UI files are part of this preview checkpoint.

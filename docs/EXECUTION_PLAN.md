@@ -1,5 +1,13 @@
 # MEMORI execution plan
 
+## D1 checkpoint update — 2026-09-05
+
+D1 backup V2 + V1 compatibility backend is accepted for the local checkpoint after 7/7 daemon integration, 97/97 root verification, full typecheck, coherent build, and real HTTP restore/fresh-credential evidence; root commit/hash is pending. Next gates are C2 full 25-real + 34-synthetic completion, D2 landed-controller verification, E Terra fallback test, then F/G. P0 remains incomplete.
+
+## Current superseding checkpoint — 2026-09-05
+
+Use Astra orchestration, one PrimeAgent SSD local at a time, Gemini Flash Low supplementary, Terra bounded fixes, and Luna runtime/notes. D1 needs fresh independent review and checkpoint; C2 needs the corrected fault matrix and full browser gate; D2 controller integration, partial E browser evidence, F benchmark evidence, and G release hardening remain. P0 is not complete; HEAD `8d93db14f86970c0ba4a21573f338a4f429b565f` has no new commit.
+
 ## Active resumed status — 2026-09-05
 
 This checkpoint accepts the bounded owner Handoff approval-preview API/schema/clients. C1 backend is `c41588c`, F1 harness is `f9d09a7`. Root focused preview verification passed 57/57, backend TypeScript and browser-only bundling passed, and native Terra independently accepted the core security boundary. Handoff UI remains incomplete; no UI files are part of this preview checkpoint.

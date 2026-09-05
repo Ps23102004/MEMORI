@@ -28,7 +28,10 @@ const packages = {
     entries: [
       ["apps/daemon/src/index.ts", "index.js"],
       ["apps/daemon/src/server.ts", "server.js"],
-      ["apps/daemon/src/handoff-loader-worker.ts", "handoff-loader-worker.js"],
+      [
+        "packages/vault/src/handoff-loader-worker.ts",
+        "handoff-loader-worker.js",
+      ],
       [
         "apps/daemon/src/proposal-loader-worker.ts",
         "proposal-loader-worker.js",
