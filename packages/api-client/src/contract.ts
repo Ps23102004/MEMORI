@@ -46,8 +46,14 @@ import type {
   OwnerAssistantContextPreviewRequest,
   OwnerAssistantContextPreviewResult,
   OwnerActivityFilters,
+  OwnerActivityV1Filters,
+  OwnerOperationalActivityFilters,
+  OwnerActivityDetailKind,
+  OwnerOperationalActivityDetailKind,
   OwnerActivityListResult,
   OwnerActivityDetailResult,
+  OwnerOperationalActivityListResult,
+  OwnerOperationalActivityDetailResult,
   ProposalResult,
   ProposeRequest,
   PortableCommitRequest,
@@ -130,6 +136,15 @@ export type {
   OwnerAssistantKnowledgeSimulationResult,
   OwnerAssistantContextPreviewRequest,
   OwnerAssistantContextPreviewResult,
+  OwnerActivityFilters,
+  OwnerActivityV1Filters,
+  OwnerOperationalActivityFilters,
+  OwnerActivityDetailKind,
+  OwnerOperationalActivityDetailKind,
+  OwnerActivityListResult,
+  OwnerActivityDetailResult,
+  OwnerOperationalActivityListResult,
+  OwnerOperationalActivityDetailResult,
 } from "@memori/schema";
 
 export interface Health {
@@ -201,15 +216,29 @@ export interface DaemonClient {
     options?: RequestOptions,
   ): Promise<{ indexRevision: number; entries: number }>;
   ownerReceipts(options?: RequestOptions): Promise<AccessReceiptV1[]>;
+  ownerActivityList?(): Promise<OwnerActivityListResult>;
   ownerActivityList?(
-    filters?: OwnerActivityFilters,
+    filters?: OwnerActivityV1Filters,
     options?: RequestOptions,
   ): Promise<OwnerActivityListResult>;
+  ownerActivityList?(
+    filters: OwnerOperationalActivityFilters,
+    options?: RequestOptions,
+  ): Promise<OwnerOperationalActivityListResult>;
+  ownerActivityList?(
+    filters: OwnerActivityFilters,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityListResult | OwnerOperationalActivityListResult>;
   ownerActivityDetail?(
-    kind: "receipt" | "audit_event",
+    kind: OwnerActivityDetailKind,
     id: string,
     options?: RequestOptions,
   ): Promise<OwnerActivityDetailResult>;
+  ownerActivityDetail?(
+    kind: OwnerOperationalActivityDetailKind,
+    id: string,
+    options?: RequestOptions,
+  ): Promise<OwnerOperationalActivityDetailResult>;
   ownerAssistantProfiles(
     options?: RequestOptions,
   ): Promise<OwnerAssistantProfileListResult>;

@@ -55,6 +55,8 @@ import type {
   OwnerActivity,
   OwnerActivityListResult,
   OwnerActivityDetailResult,
+  OwnerOperationalActivityListResult,
+  OwnerOperationalActivityDetailResult,
 } from "@memori/schema";
 import {
   contentHashOf,
@@ -128,6 +130,8 @@ import {
   type BackupPublicationV1,
   type PreparedIsolatedRestoreV1,
   type RestoreDirectoryIdentityV1,
+  readLocalBackupSnapshot,
+  readIsolatedRestoreSnapshot,
 } from "@memori/vault";
 import {
   tombstoneLog,
@@ -210,6 +214,7 @@ import {
   type PortableRecoveryResult,
   type PortablePlan,
   type PreparedPortablePlan,
+  readPortableOperationSnapshot,
 } from "./portable-transaction.ts";
 
 const OWNER_POLICY_ID = "__owner__";
@@ -5235,12 +5240,15 @@ export class Authority {
   }
 
   private activityFilters(
-    input: OwnerActivityFilters,
-  ): Required<Pick<OwnerActivityFilters, "limit">> & OwnerActivityFilters {
+    input: OwnerActivityFilters & { mutationOperation?: string },
+  ): Required<Pick<OwnerActivityFilters, "limit">> &
+    OwnerActivityFilters & { mutationOperation?: string } {
     const allowed = new Set([
       "kind",
+      "includeOperational",
       "assistantId",
       "operation",
+      "mutationOperation",
       "eventType",
       "projectId",
       "policyVersion",
@@ -5250,6 +5258,11 @@ export class Authority {
       "cursor",
     ]);
     for (const [key, value] of Object.entries(input)) {
+      if (key === "cursor" && value === "")
+        throw new AuthorityError(
+          "invalid_cursor",
+          "activity cursor is invalid",
+        );
       if (!allowed.has(key) || value === undefined || value === "")
         throw new AuthorityError(
           "invalid_request",
@@ -5259,9 +5272,72 @@ export class Authority {
     if (
       input.kind !== undefined &&
       input.kind !== "receipt" &&
-      input.kind !== "audit_event"
+      input.kind !== "audit_event" &&
+      ![
+        "portable_export",
+        "portable_import",
+        "backup_artifact",
+        "isolated_restore",
+        "owner_memory_mutation",
+        "owner_assistant_mutation",
+      ].includes(input.kind)
     )
       throw new AuthorityError("invalid_request", "activity kind is invalid");
+    if (
+      input.includeOperational !== undefined &&
+      typeof input.includeOperational !== "boolean"
+    )
+      throw new AuthorityError(
+        "invalid_request",
+        "activity selector is invalid",
+      );
+    if (
+      input.includeOperational === false &&
+      input.kind !== undefined &&
+      [
+        "portable_export",
+        "portable_import",
+        "backup_artifact",
+        "isolated_restore",
+        "owner_memory_mutation",
+        "owner_assistant_mutation",
+      ].includes(input.kind)
+    )
+      throw new AuthorityError(
+        "invalid_request",
+        "activity selector is invalid",
+      );
+    const selectsOperational =
+      input.includeOperational === true ||
+      (input.kind !== undefined &&
+        input.kind !== "receipt" &&
+        input.kind !== "audit_event");
+    if (
+      input.mutationOperation !== undefined &&
+      (!selectsOperational || input.includeOperational === false)
+    )
+      throw new AuthorityError(
+        "invalid_request",
+        "activity selector is invalid",
+      );
+    if (
+      input.mutationOperation !== undefined &&
+      ![
+        "create",
+        "update",
+        "supersede",
+        "expire",
+        "delete",
+        "enable",
+        "disable",
+        "set_expiry",
+        "rotate_credential",
+      ].includes(input.mutationOperation)
+    )
+      throw new AuthorityError(
+        "invalid_request",
+        "activity mutation operation is invalid",
+      );
     if (
       input.operation !== undefined &&
       !["search", "preview", "deliver", "read_handoff"].includes(
@@ -5311,7 +5387,7 @@ export class Authority {
       input.cursor !== undefined &&
       Buffer.byteLength(input.cursor, "utf8") > 512
     )
-      throw new AuthorityError("invalid_request", "activity cursor is invalid");
+      throw new AuthorityError("invalid_cursor", "activity cursor is invalid");
     return { ...input, limit: input.limit ?? 50 };
   }
 
@@ -5583,6 +5659,479 @@ export class Authority {
     return { ...projection, id } as OwnerActivity;
   }
 
+  async ownerOperationalActivityList(
+    input: OwnerActivityFilters & { mutationOperation?: string } = {},
+    restoreParentDirectory?: { path: string; dev: bigint; ino: bigint },
+  ): Promise<OwnerOperationalActivityListResult> {
+    const filters = this.activityFilters(input);
+    const operational =
+      filters.includeOperational === true ||
+      (filters.kind !== undefined &&
+        filters.kind !== "receipt" &&
+        filters.kind !== "audit_event");
+    if (!operational)
+      throw new AuthorityError(
+        "invalid_request",
+        "activity selector is invalid",
+      );
+    return this.withPortableRead(async () => {
+      const continuation = filters.cursor !== undefined;
+      let receipts: AccessReceiptV1[];
+      let events: Array<Record<string, unknown>>;
+      let portable: ReturnType<typeof readPortableOperationSnapshot>;
+      let backup: ReturnType<typeof readLocalBackupSnapshot>;
+      let restore: ReturnType<typeof readIsolatedRestoreSnapshot> | undefined;
+      let mutations: OwnerMutationOutcomeSnapshotV1;
+      try {
+        receipts = await receiptLog(this.root).readAll();
+        events = await eventLog(this.root).readAll();
+      } catch {
+        throw new AuthorityError(
+          continuation ? "invalid_cursor" : "activity_unavailable",
+          continuation
+            ? "activity cursor is invalid"
+            : "activity is unavailable",
+        );
+      }
+      let projectedEvents: OwnerActivity[];
+      try {
+        projectedEvents = events.map((event, ordinal) =>
+          this.projectEvent(event, ordinal),
+        );
+      } catch {
+        throw new AuthorityError(
+          continuation ? "invalid_cursor" : "activity_unavailable",
+          continuation
+            ? "activity cursor is invalid"
+            : "activity is unavailable",
+        );
+      }
+      try {
+        portable = readPortableOperationSnapshot(this.root);
+        backup = readLocalBackupSnapshot(this.root);
+        if (restoreParentDirectory !== undefined)
+          restore = readIsolatedRestoreSnapshot(this.root, {
+            path: restoreParentDirectory.path,
+            dev: restoreParentDirectory.dev.toString(),
+            ino: restoreParentDirectory.ino.toString(),
+          });
+        mutations = await this.ownerMutationOutcomeSnapshot({ role: "owner" });
+      } catch {
+        throw new AuthorityError(
+          "activity_unavailable",
+          "activity is unavailable",
+        );
+      }
+      const normalized = { ...filters };
+      delete (normalized as { cursor?: string }).cursor;
+      const filterHash = crypto
+        .createHash("sha256")
+        .update(canonicalStringify(normalized))
+        .digest("hex");
+      let capturedReceipts = receipts.length;
+      let capturedEvents = events.length;
+      let capturedExports = portable.exports.length;
+      let capturedImports = portable.imports.length;
+      let capturedMemoryMutations = mutations.memory.length;
+      let capturedAssistantMutations = mutations.assistants.length;
+      let offset = 0;
+      let cursorDigest: string | undefined;
+      if (filters.cursor !== undefined) {
+        try {
+          const [body, mac, extra] = filters.cursor.split(".");
+          const expected = crypto
+            .createHmac("sha256", this.activityCursorKey)
+            .update(body!)
+            .digest("base64url");
+          const state = JSON.parse(
+            Buffer.from(body!, "base64url").toString("utf8"),
+          ) as Record<string, unknown>;
+          if (
+            extra !== undefined ||
+            mac !== expected ||
+            state.v !== 2 ||
+            state.f !== filterHash ||
+            typeof state.d !== "string" ||
+            !/^[0-9a-f]{64}$/.test(state.d) ||
+            !Number.isSafeInteger(state.o) ||
+            (state.o as number) < 0 ||
+            !Number.isSafeInteger(state.r) ||
+            (state.r as number) < 0 ||
+            (state.r as number) > 10_000 ||
+            !Number.isSafeInteger(state.e) ||
+            (state.e as number) < 0 ||
+            (state.e as number) > 10_000 ||
+            !Array.isArray(state.c) ||
+            state.c.length !== 8 ||
+            !state.c.every(Number.isSafeInteger) ||
+            (state.c[0] as number) < 0 ||
+            (state.c[0] as number) > 32 ||
+            (state.c[1] as number) < 0 ||
+            (state.c[1] as number) > 33 ||
+            ![0, 1].includes(state.c[2] as number) ||
+            (state.c[3] as number) < 0 ||
+            (state.c[3] as number) > 32 ||
+            ![-1, 0, 1].includes(state.c[4] as number) ||
+            (state.c[5] as number) < 0 ||
+            (state.c[5] as number) > 32 ||
+            (state.c[6] as number) < 0 ||
+            (state.c[6] as number) > 32 ||
+            (state.c[7] as number) < 0 ||
+            (state.c[7] as number) > 32 ||
+            receipts.length < (state.r as number) ||
+            events.length < (state.e as number) ||
+            portable.exports.length < (state.c[0] as number) ||
+            portable.imports.length < (state.c[1] as number) ||
+            mutations.memory.length < (state.c[6] as number) ||
+            mutations.assistants.length < (state.c[7] as number) ||
+            (backup.coverage.directory === "present" ? 1 : 0) !== state.c[2] ||
+            backup.artifacts.length !== state.c[3] ||
+            (restore === undefined
+              ? -1
+              : restore.registry === "present"
+                ? 1
+                : 0) !== state.c[4] ||
+            (restore?.restores.length ?? 0) !== state.c[5]
+          )
+            throw new Error("invalid cursor");
+          capturedReceipts = state.r as number;
+          capturedEvents = state.e as number;
+          offset = state.o as number;
+          cursorDigest = state.d;
+          capturedExports = state.c[0] as number;
+          capturedImports = state.c[1] as number;
+          capturedMemoryMutations = state.c[6] as number;
+          capturedAssistantMutations = state.c[7] as number;
+        } catch {
+          throw new AuthorityError(
+            "invalid_cursor",
+            "activity cursor is invalid",
+          );
+        }
+      }
+      const coverage = deepFreeze({
+        historicalComplete: false as const,
+        receipts: {
+          scope: "full_bounded_log" as const,
+          capturedCount: capturedReceipts,
+          entryLimit: 10_000 as const,
+          byteLimit: 8_388_608 as const,
+        },
+        auditEvents: {
+          scope: "full_bounded_log" as const,
+          capturedCount: capturedEvents,
+          entryLimit: 10_000 as const,
+          byteLimit: 8_388_608 as const,
+        },
+        portableExport: {
+          scope: "recent_recorded_attempts" as const,
+          limit: 32 as const,
+        },
+        portableImport: {
+          scope: "current_journal_plus_recent_checkpoint" as const,
+          recentLimit: 32 as const,
+          pendingLimit: 1 as const,
+        },
+        backupArtifact: {
+          scope: "current_artifacts" as const,
+          directory: backup.coverage.directory,
+          artifactLimit: 32 as const,
+          aggregateByteLimit: 67_108_864 as const,
+        },
+        isolatedRestore:
+          restore === undefined
+            ? ({ scope: "unavailable" as const } as const)
+            : ({
+                scope: "current_prepared_registry" as const,
+                registry: restore.registry,
+                planLimit: 32 as const,
+                statuses: "current_configured_destination_proof" as const,
+              } as const),
+        ownerMemoryMutation: {
+          scope: "recent_durable_outcomes" as const,
+          limit: 32 as const,
+        },
+        ownerAssistantMutation: {
+          scope: "recent_durable_outcomes" as const,
+          limit: 32 as const,
+        },
+      });
+      type CapturedRow = Record<string, unknown> & {
+        kind: string;
+        id: string;
+        ordinal: number;
+        source: string;
+        sortTime?: string;
+      };
+      const captured: CapturedRow[] = [];
+      for (const [ordinal, receipt] of receipts
+        .slice(0, capturedReceipts)
+        .entries()) {
+        try {
+          validateAccessReceipt(receipt);
+        } catch {
+          throw new AuthorityError(
+            continuation ? "invalid_cursor" : "activity_unavailable",
+            continuation
+              ? "activity cursor is invalid"
+              : "activity is unavailable",
+          );
+        }
+        captured.push({
+          kind: "receipt",
+          id: receipt.id,
+          timestamp: receipt.timestamp,
+          assistantId: receipt.assistantId,
+          operation: receipt.operation,
+          declaredPurpose: receipt.declaredPurpose,
+          ...(receipt.projectId === undefined
+            ? {}
+            : { projectId: receipt.projectId }),
+          policyId: receipt.policyId,
+          policyVersion: receipt.policyVersion,
+          vaultRevision: receipt.vaultRevision,
+          returnedCount: receipt.returnedMemoryIds.length,
+          redactedCount: receipt.redactedMemoryIds.length,
+          omittedCount: Object.values(receipt.omittedReasonCounts).reduce(
+            (sum, count) => sum + count,
+            0,
+          ),
+          payloadHash: receipt.payloadHash,
+          estimatedTokens: receipt.estimatedTokens,
+          durationMs: receipt.durationMs,
+          ...(receipt.outcome === undefined
+            ? {}
+            : { outcome: receipt.outcome }),
+          sortTime: receipt.timestamp,
+          ordinal,
+          source: "receipt",
+        });
+      }
+      for (const [ordinal, projected] of projectedEvents
+        .slice(0, capturedEvents)
+        .entries()) {
+        captured.push({
+          ...projected,
+          sortTime: projected.timestamp,
+          ordinal,
+          source: "event",
+        });
+      }
+      portable.exports.slice(0, capturedExports).forEach((row, ordinal) =>
+        captured.push({
+          ...row,
+          sortTime: row.preparedAt,
+          ordinal,
+          source: "portable_export",
+        }),
+      );
+      portable.imports.slice(0, capturedImports).forEach((row, ordinal) =>
+        captured.push({
+          ...row,
+          sortTime:
+            "committedAt" in row
+              ? row.committedAt
+              : "admittedAt" in row
+                ? row.admittedAt
+                : undefined,
+          ordinal,
+          source: "portable_import",
+        }),
+      );
+      backup.artifacts.forEach((row, ordinal) =>
+        captured.push({ ...row, ordinal, source: "backup_artifact" }),
+      );
+      restore?.restores.forEach((row, ordinal) =>
+        captured.push({ ...row, ordinal, source: "isolated_restore" }),
+      );
+      mutations.memory
+        .slice(0, capturedMemoryMutations)
+        .forEach((row, ordinal) =>
+          captured.push({
+            ...row,
+            sortTime: row.appliedAt,
+            ordinal,
+            source: "owner_memory_mutation",
+          }),
+        );
+      mutations.assistants
+        .slice(0, capturedAssistantMutations)
+        .forEach((row, ordinal) =>
+          captured.push({
+            ...row,
+            sortTime: row.appliedAt,
+            ordinal,
+            source: "owner_assistant_mutation",
+          }),
+        );
+      const identities = new Set<string>();
+      for (const row of captured) {
+        const identity = `${row.kind}\0${row.id}`;
+        if (identities.has(identity))
+          throw new AuthorityError(
+            continuation ? "invalid_cursor" : "activity_unavailable",
+            continuation
+              ? "activity cursor is invalid"
+              : "activity is unavailable",
+          );
+        identities.add(identity);
+      }
+      const currentState = [
+        capturedExports,
+        capturedImports,
+        backup.coverage.directory === "present" ? 1 : 0,
+        backup.artifacts.length,
+        restore === undefined ? -1 : restore.registry === "present" ? 1 : 0,
+        restore?.restores.length ?? 0,
+        capturedMemoryMutations,
+        capturedAssistantMutations,
+      ];
+      const digestRows = captured.map(
+        ({ ordinal, source, sortTime: _sortTime, ...row }) => ({
+          source,
+          ordinal,
+          row,
+        }),
+      );
+      const capturedDigest = crypto
+        .createHash("sha256")
+        .update(
+          canonicalStringify({
+            rows: digestRows,
+            coverage,
+            restoreBinding:
+              restoreParentDirectory === undefined
+                ? null
+                : {
+                    dev: restoreParentDirectory.dev.toString(),
+                    ino: restoreParentDirectory.ino.toString(),
+                  },
+          }),
+        )
+        .digest("hex");
+      if (cursorDigest !== undefined && cursorDigest !== capturedDigest)
+        throw new AuthorityError(
+          "invalid_cursor",
+          "activity cursor is invalid",
+        );
+      const applicable = (row: CapturedRow): boolean =>
+        (filters.kind === undefined || row.kind === filters.kind) &&
+        (filters.assistantId === undefined ||
+          ((row.kind === "receipt" ||
+            row.kind === "audit_event" ||
+            row.kind === "owner_assistant_mutation") &&
+            row.assistantId === filters.assistantId)) &&
+        (filters.operation === undefined ||
+          (row.kind === "receipt" && row.operation === filters.operation)) &&
+        (filters.mutationOperation === undefined ||
+          ((row.kind === "owner_memory_mutation" ||
+            row.kind === "owner_assistant_mutation") &&
+            row.operation === filters.mutationOperation)) &&
+        (filters.eventType === undefined ||
+          (row.kind === "audit_event" &&
+            row.eventType === filters.eventType)) &&
+        (filters.projectId === undefined ||
+          (row.kind === "receipt" && row.projectId === filters.projectId)) &&
+        (filters.policyVersion === undefined ||
+          ((row.kind === "receipt" ||
+            row.kind === "owner_assistant_mutation") &&
+            row.policyVersion === filters.policyVersion)) &&
+        (filters.from === undefined ||
+          (row.sortTime !== undefined && row.sortTime >= filters.from)) &&
+        (filters.to === undefined ||
+          (row.sortTime !== undefined && row.sortTime <= filters.to));
+      const kindRank = new Map(
+        [
+          "receipt",
+          "audit_event",
+          "portable_export",
+          "portable_import",
+          "backup_artifact",
+          "isolated_restore",
+          "owner_memory_mutation",
+          "owner_assistant_mutation",
+        ].map((kind, rank) => [kind, rank]),
+      );
+      const filtered = captured.filter(applicable).sort((left, right) => {
+        if (left.sortTime === undefined && right.sortTime !== undefined)
+          return 1;
+        if (left.sortTime !== undefined && right.sortTime === undefined)
+          return -1;
+        if (left.sortTime !== undefined && right.sortTime !== undefined) {
+          const dated = right.sortTime.localeCompare(left.sortTime);
+          if (dated !== 0) return dated;
+        }
+        return (
+          kindRank.get(left.kind)! - kindRank.get(right.kind)! ||
+          left.ordinal - right.ordinal
+        );
+      });
+      if (offset > filtered.length)
+        throw new AuthorityError(
+          "invalid_cursor",
+          "activity cursor is invalid",
+        );
+      const activities = filtered
+        .slice(offset, offset + filters.limit)
+        .map(
+          ({
+            ordinal: _ordinal,
+            source: _source,
+            sortTime: _sortTime,
+            ...row
+          }) => row,
+        ) as OwnerOperationalActivityListResult["activities"];
+      const makeCursor = (): string | undefined => {
+        if (offset + activities.length >= filtered.length) return;
+        const body = Buffer.from(
+          JSON.stringify({
+            v: 2,
+            f: filterHash,
+            d: capturedDigest,
+            r: capturedReceipts,
+            e: capturedEvents,
+            c: currentState,
+            o: offset + activities.length,
+          }),
+        ).toString("base64url");
+        const cursor = `${body}.${crypto
+          .createHmac("sha256", this.activityCursorKey)
+          .update(body)
+          .digest("base64url")}`;
+        if (Buffer.byteLength(cursor, "utf8") > 512)
+          throw new AuthorityError(
+            "invalid_cursor",
+            "activity cursor is invalid",
+          );
+        return cursor;
+      };
+      let nextCursor = makeCursor();
+      const response = (): OwnerOperationalActivityListResult => ({
+        kind: "owner_activity_list",
+        schema: "memori-owner-activity-list/2",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        normalizedFilters: normalized,
+        coverage,
+        activities,
+        ...(nextCursor === undefined ? {} : { nextCursor }),
+      });
+      while (
+        Buffer.byteLength(JSON.stringify(response()), "utf8") > 512 * 1024 &&
+        activities.length > 0
+      ) {
+        activities.pop();
+        nextCursor = makeCursor();
+      }
+      if (activities.length === 0 && filtered.length > offset)
+        throw new AuthorityError(
+          "activity_unavailable",
+          "activity entry exceeds response limit",
+        );
+      return response();
+    });
+  }
+
   async ownerActivityList(
     input: OwnerActivityFilters = {},
   ): Promise<OwnerActivityListResult> {
@@ -5781,6 +6330,92 @@ export class Authority {
         normalizedFilters: normalized,
         activities,
         ...(nextCursor === undefined ? {} : { nextCursor }),
+      };
+    });
+  }
+
+  async ownerOperationalActivityDetail(
+    kind: string,
+    id: string,
+    restoreParentDirectory?: { path: string; dev: bigint; ino: bigint },
+  ): Promise<OwnerOperationalActivityDetailResult> {
+    if (
+      ![
+        "portable_export",
+        "portable_import",
+        "backup_artifact",
+        "isolated_restore",
+        "owner_memory_mutation",
+        "owner_assistant_mutation",
+      ].includes(kind) ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(id)
+    )
+      throw new AuthorityError(
+        "invalid_request",
+        "activity identity is invalid",
+      );
+    return this.withPortableRead(async () => {
+      let activity:
+        OwnerOperationalActivityDetailResult["activity"] | undefined;
+      try {
+        if (kind === "portable_export")
+          activity = readPortableOperationSnapshot(this.root).exports.find(
+            (row) => row.id === id,
+          ) as unknown as typeof activity;
+        else if (kind === "portable_import")
+          activity = readPortableOperationSnapshot(this.root).imports.find(
+            (row) => row.id === id,
+          ) as unknown as typeof activity;
+        else if (kind === "backup_artifact")
+          activity = readLocalBackupSnapshot(this.root).artifacts.find(
+            (row) => row.id === id,
+          ) as unknown as typeof activity;
+        else if (kind === "isolated_restore") {
+          if (restoreParentDirectory !== undefined)
+            activity = readIsolatedRestoreSnapshot(this.root, {
+              path: restoreParentDirectory.path,
+              dev: restoreParentDirectory.dev.toString(),
+              ino: restoreParentDirectory.ino.toString(),
+            }).restores.find(
+              (row) => row.id === id,
+            ) as unknown as typeof activity;
+        } else if (kind === "owner_memory_mutation") {
+          await this.awaitDurableMutations();
+          activity = uniqueDurableMutationRows(
+            (await mutationLog(this.root).readAll()).map(durableMemoryRow),
+          )
+            .slice(-32)
+            .map(snapshotMemoryRow)
+            .find((row) => row.id === id) as unknown as typeof activity;
+        } else {
+          await this.awaitDurableMutations();
+          activity = uniqueDurableMutationRows(
+            (
+              await jsonlLog<Record<string, unknown>>(
+                this.root,
+                "audit",
+                "assistant-mutations.jsonl",
+              ).readAll()
+            ).map(durableAssistantRow),
+          )
+            .slice(-32)
+            .map(snapshotAssistantRow)
+            .find((row) => row.id === id) as unknown as typeof activity;
+        }
+      } catch {
+        throw new AuthorityError(
+          "activity_unavailable",
+          "activity is unavailable",
+        );
+      }
+      if (activity === undefined)
+        throw new AuthorityError("not_found", "activity was not found");
+      return {
+        kind: "owner_activity_detail",
+        schema: "memori-owner-activity-detail/2",
+        vaultId: this.vaultId,
+        vaultRevision: this.vaultRevision,
+        activity,
       };
     });
   }

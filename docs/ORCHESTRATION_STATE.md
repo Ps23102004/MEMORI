@@ -1,45 +1,20 @@
 # MEMORI Orchestration State
 
-## Active completion mission (2026-09-04 start)
+## Active completion mission — current accepted B0d slice
 
-Baseline `c691cf7` on `main`; A0 accepted at `8568929`, F0 deterministic
-fixture prerequisite accepted at `c938a60`. A1 Context Passport composer is
-accepted in this checkpoint after Sol final PASS and root `pnpm verify` exit0:
-542/542 unique tests, 26/26 a11y, production artifact smoke, Review and Policy
-browser gates, and 25 populated Context viewport/mode cells with zero Axe issues.
-All ten production artifact path/size/SHA-256 entries match across two builds.
+Mission baseline c691cf724d6be6c24cb54347baa22d90613dcdfe on main. Accepted prior checkpoints: A0 8568929, benchmark fixtures F0 c938a60, Context UI A1 0be566d, runtime routing17a5c5f, legacy Activity/backup compatibility d38fa29, operational readers dddff6a, mutation replay cb536da. This checkpoint accepts the B0d opt-in operational Activity API and strict Node/browser clients on top of cb536da.
 
-Actual worker routes now include native Codex Sol/Terra/Luna, `glm` with explicit
-GLM5.3/5.2/Turbo, and Prime with local `lmstudio/qwen3.8:27b-mlx`. Generic old
-subagent names are mapped in the user-facing model roster; new names include the
-model. Incomplete initial CLI attempts and accepted retries are recorded in
-AGENT_LEDGER.md. Luna owns RAM/continuity monitoring and Antigravity/Gemini route
-discovery. Direct `agy` successfully completed two supplied-context tasks using
-the selected `gemini-3.8-flash-high` route; AGY does not independently echo the
-backend model identity. Earlier failures were specific to OmniRoute.
-Historical model-routing instructions below are superseded by current routing.
+Independent Sol final41/41 and root full pnpm verify638/638 unique tests,26/26 accessibility,typecheck,existing pattern lint,format,production smoke and all existing browser gates PASS. Review5 and Policy5 viewports plus Context25 actual mode/viewport cells have zeroAxe and zerounexpectedroutes; Context eight assistant receipts and cleanupcompleted. All ten production artifact paths/sizes/SHA256 match across two builds. Current machine evidence lives in release-evidence/operational-activity/; earlier evidence below remains historical.
 
-Activity UI, Handoff authoring/review UI, Recovery UI, decision history gaps,
-benchmark harness/artifact correction and final P0 release evidence remain
-required. P0 and MVP are NOT COMPLETE. The benchmark artifact retains its initial
-modified bytes and stays unstaged until its dedicated slice. No push performed.
-A1 remains accepted at `0be566d`. This checkpoint additionally accepts the B0a
-owner Activity backend/client prerequisite and modern backup compatibility after
-independent Sol PASS, targeted81/81 and root full verify570/570, a11y26/26, all
-browser gates and ten deterministic build artifacts at `d38fa29`. Activity UI
-remains absent. Checkpoint dddff6a accepts the three strict owning-module operational
-readers and GLM5.2 assistant outcome-before-event correction after independent Sol
-PASS and root604/604 tests, typecheck, existing pattern lint, format, built smoke,
-and ten artifacts identical across two builds. Browser gates were not rerun for
-this backend-only slice; prior browser evidence remains anchored at d38fa29.
-This checkpoint accepts B0c strict durable mutation replay/status after cache
-misses and bounded owner snapshots. Sol final91/91 and root full verify613/613,
-a11y26/26, all existing browser gates and ten reproducible artifacts pass.
-Contradictory durable rows fail closed across startup, cache misses and snapshots;
-identical legacy duplicates dedupe. Live eviction and restart replay preserve
-canonical/credential bytes. Best-effort outcome disk-write/crash gaps remain.
-Next is compatible operational Activity API integration, then Activity UI and the
-remaining required phases. See EXECUTION_PLAN.md for the exact packet.
+B0d preserves exact default Activityv1 and /v1/receipts. Explicit v2 selects six operational kinds through existing authenticated GET list/detail routes, exact owning fields and honest current/recent/unavailable coverage. Cursor captures full receipt/event counts and retained operational windows before sorting, ignores reconstructable appends, rejects rollover/changedproof/filter/restart/tamper, and remains<=512B; whole responses<=512KiB. Configured restore paths never cross the wire. Snapshot reads are inert. No complete-history, cross-process-atomic or cross-page physical-inode proof is claimed.
+
+Actual native Codex and explicit CLI routes are recorded in AGENT_LEDGER.md and the projectless Model-roster.md. Terra and Sol CLI implemented separate lanes; GLM5.2 supplied closed wire types/validators and final browser corrections; native Sol independently reviewed. Astra made small integration guards, formatting/docs and final acceptance checks. Luna tracks RAM/continuity; latest root pressure1normal/swap1954.25MiBused, Qwen idle/unloaded and no user service/cache changes. Three direct agy selected gemini-3.8-flash-high reviews completed; backend model identity was not independently echoed. Latest GLM5.3 review failed provider429 quota and explicitly falls back to Sol. Earlier accepted model work remains credited.
+
+P0/MVP NOT COMPLETE. Required next: B0e observed operational events, B1ActivityUI, CHandoffUI, DRecoveryUI, evidence-backed Reviewhistory/refresh, benchmark harness/artifactpolicy and finalreleasehardening. ADR007 preserves defaultv1 through an additive v2-only operational_event projection from the same existing eventsource. No futurewriter is enabled by this checkpoint. Exact next packet is in EXECUTION_PLAN.md. Protected benchmark SHA256 remains487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37 and stays unstaged; quarantine untouched, no push. Separate privatevault target remains unknown; repo/projectless notes provide continuity.
+
+## Historical checkpoint evidence
+
+The sections below preserve earlier acceptance and route history; their old 'current' headings and counts do not supersede the active mission status above.
 
 ## Current revision
 

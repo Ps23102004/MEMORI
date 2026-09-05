@@ -1,0 +1,32 @@
+{
+  "schema": "memori-checkpoint-verification/1",
+  "scope": "B0d opt-in owner operational Activity API and strict clients",
+  "sourceBase": "cb536da",
+  "verifyExit": 0,
+  "uniqueTests": 638,
+  "accessibilityTests": 26,
+  "independentFocusedTests": 41,
+  "independentExit": 0,
+  "typecheckExit": 0,
+  "lintExit": 0,
+  "lintScope": "existing maintained-source pattern scanner",
+  "formatExit": 0,
+  "builtSmokeExit": 0,
+  "browser": {
+    "reviewViewports": 5,
+    "policyViewports": 5,
+    "contextCases": 25,
+    "axeViolations": 0,
+    "unexpectedRoutes": 0,
+    "contextAssistantReceipts": 8,
+    "cleanup": "completed"
+  },
+  "builds": {
+    "count": 2,
+    "artifactCount": 10,
+    "identical": true
+  },
+  "protectedBenchmarkSha256": "487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37",
+  "p0Complete": false,
+  "mvpComplete": false
+}

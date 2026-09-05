@@ -16,10 +16,42 @@ import type {
 
 /** Content-free owner audit activity.  New sources are additive discriminants. */
 export type OwnerActivityKind = "receipt" | "audit_event";
+export type OwnerOperationalActivityKind =
+  | "portable_export"
+  | "portable_import"
+  | "backup_artifact"
+  | "isolated_restore"
+  | "owner_memory_mutation"
+  | "owner_assistant_mutation";
+export type OwnerActivityV2Kind =
+  OwnerActivityKind | OwnerOperationalActivityKind;
+
+/** Receipt operations only; mutation rows answer to `mutationOperation`. */
+export type OwnerActivityReceiptOperation =
+  "search" | "preview" | "deliver" | "read_handoff";
+
+/** Closed mutation-operation union; never selects v2 on its own. */
+export type OwnerActivityMutationOperation =
+  | "create"
+  | "update"
+  | "supersede"
+  | "expire"
+  | "delete"
+  | "enable"
+  | "disable"
+  | "set_expiry"
+  | "rotate_credential";
+
+/**
+ * Broad dynamic filter shape the activity surfaces accept at runtime. Static
+ * callers use `OwnerActivityV1Filters` or `OwnerOperationalActivityFilters`.
+ */
 export interface OwnerActivityFilters {
-  kind?: OwnerActivityKind;
+  kind?: OwnerActivityV2Kind;
+  includeOperational?: boolean;
   assistantId?: string;
-  operation?: "search" | "preview" | "deliver" | "read_handoff";
+  operation?: OwnerActivityReceiptOperation;
+  mutationOperation?: OwnerActivityMutationOperation;
   eventType?: string;
   projectId?: string;
   policyVersion?: number;
@@ -27,6 +59,272 @@ export interface OwnerActivityFilters {
   to?: string;
   limit?: number;
   cursor?: string;
+}
+
+/** Filters whose statically known keys can never select Activity v2. */
+export interface OwnerActivityV1Filters {
+  kind?: OwnerActivityKind;
+  includeOperational?: false;
+  mutationOperation?: never;
+  assistantId?: string;
+  operation?: OwnerActivityReceiptOperation;
+  eventType?: string;
+  projectId?: string;
+  policyVersion?: number;
+  from?: string;
+  to?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+/** Optional filters shared by every explicit Activity v2 selection. */
+interface OwnerOperationalActivityFilterFields {
+  assistantId?: string;
+  operation?: OwnerActivityReceiptOperation;
+  mutationOperation?: OwnerActivityMutationOperation;
+  eventType?: string;
+  projectId?: string;
+  policyVersion?: number;
+  from?: string;
+  to?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+/**
+ * Filters that statically select Activity v2: an explicit `includeOperational`
+ * selector or an operational `kind`. `mutationOperation` is meaningful only
+ * inside a v2 selection and never implies one by itself.
+ */
+export type OwnerOperationalActivityFilters =
+  | (OwnerOperationalActivityFilterFields & {
+      includeOperational: true;
+      kind?: OwnerActivityV2Kind;
+    })
+  | (OwnerOperationalActivityFilterFields & {
+      includeOperational?: never;
+      kind: OwnerOperationalActivityKind;
+    });
+
+/** Detail route kinds answered with the Activity v1 contract. */
+export type OwnerActivityDetailKind = OwnerActivityKind;
+
+/** Detail route kinds answered with the Activity v2 operational contract. */
+export type OwnerOperationalActivityDetailKind = OwnerOperationalActivityKind;
+
+/**
+ * Content-free, closed operational projections. `id` is the owning snapshot
+ * id; identity across a response is the pair `(kind,id)`.
+ */
+export interface OwnerPortableExportActivity {
+  kind: "portable_export";
+  id: string;
+  state: "recorded_attempt";
+  planHash: string;
+  outputHash: string;
+  preparedAt: string;
+}
+
+export type OwnerPortableImportActivity =
+  | {
+      kind: "portable_import";
+      id: string;
+      transactionId: string;
+      planHash: string;
+      state: "pending";
+      preparedAt: string;
+      admittedAt: string;
+    }
+  | {
+      kind: "portable_import";
+      id: string;
+      transactionId: string;
+      planHash: string;
+      state: "committed" | "cleanup_pending";
+      preparedAt: string;
+      admittedAt: string;
+      committedAt: string;
+    }
+  | {
+      kind: "portable_import";
+      id: string;
+      transactionId: string;
+      planHash: string;
+      state: "compacted_outcome";
+    };
+
+export interface OwnerBackupArtifactActivity {
+  kind: "backup_artifact";
+  id: string;
+  filenameHash: string;
+  fileHash: string;
+  vaultId: string;
+  sourceRevision: number;
+  byteLength: number;
+}
+
+export type OwnerIsolatedRestoreStatus =
+  "unknown" | "pending" | "complete" | "cleanup_pending" | "unavailable";
+
+export interface OwnerIsolatedRestoreActivity {
+  kind: "isolated_restore";
+  id: string;
+  planHash: string;
+  restorePlanHash: string;
+  fileHash: string;
+  sourceRevision: number;
+  recordCount: number;
+  policyCount: number;
+  tombstoneCount: number;
+  status: OwnerIsolatedRestoreStatus;
+}
+
+/** The four exact durable owner memory mutation outcome branches. */
+export type OwnerMemoryMutationActivity =
+  | {
+      kind: "owner_memory_mutation";
+      id: string;
+      mutationId: string;
+      operation: "create";
+      status: "committed" | "committed_with_index_rebuild_required";
+      appliedAt: string;
+      memoryId: string;
+      version: number;
+      contentHash: string;
+    }
+  | {
+      kind: "owner_memory_mutation";
+      id: string;
+      mutationId: string;
+      operation: "update" | "expire";
+      status: "committed" | "committed_with_index_rebuild_required";
+      appliedAt: string;
+      targetMemoryId: string;
+      memoryId: string;
+      version: number;
+      contentHash: string;
+    }
+  | {
+      kind: "owner_memory_mutation";
+      id: string;
+      mutationId: string;
+      operation: "supersede";
+      status: "committed" | "committed_with_index_rebuild_required";
+      appliedAt: string;
+      targetMemoryId: string;
+      memoryId: string;
+      version: number;
+      contentHash: string;
+    }
+  | {
+      kind: "owner_memory_mutation";
+      id: string;
+      mutationId: string;
+      operation: "delete";
+      status: "committed" | "cleanup_pending";
+      appliedAt: string;
+      targetMemoryId: string;
+      memoryId: string;
+      deleted: true;
+    };
+
+/** Closed durable owner assistant mutation outcome branches. */
+export type OwnerAssistantMutationActivity =
+  | {
+      kind: "owner_assistant_mutation";
+      id: string;
+      mutationId: string;
+      assistantId: string;
+      operation: "create" | "enable" | "disable";
+      status: "committed";
+      policyVersion: number;
+      appliedAt: string;
+    }
+  | {
+      kind: "owner_assistant_mutation";
+      id: string;
+      mutationId: string;
+      assistantId: string;
+      operation: "update" | "set_expiry";
+      status: "committed";
+      policyVersion: number;
+      appliedAt: string;
+      expiresAt?: string;
+    }
+  | {
+      kind: "owner_assistant_mutation";
+      id: string;
+      mutationId: string;
+      assistantId: string;
+      operation: "rotate_credential";
+      status: "committed";
+      policyVersion: number;
+      appliedAt: string;
+      credentialRotated: true;
+    };
+
+export type OwnerOperationalActivity =
+  | OwnerPortableExportActivity
+  | OwnerPortableImportActivity
+  | OwnerBackupArtifactActivity
+  | OwnerIsolatedRestoreActivity
+  | OwnerMemoryMutationActivity
+  | OwnerAssistantMutationActivity;
+
+/** Exact, frozen all-source coverage facts for an Activity v2 response. */
+export interface OwnerActivityCoverageV2 {
+  historicalComplete: false;
+  receipts: {
+    scope: "full_bounded_log";
+    capturedCount: number;
+    entryLimit: 10000;
+    byteLimit: 8388608;
+  };
+  auditEvents: {
+    scope: "full_bounded_log";
+    capturedCount: number;
+    entryLimit: 10000;
+    byteLimit: 8388608;
+  };
+  portableExport: { scope: "recent_recorded_attempts"; limit: 32 };
+  portableImport: {
+    scope: "current_journal_plus_recent_checkpoint";
+    recentLimit: 32;
+    pendingLimit: 1;
+  };
+  backupArtifact: {
+    scope: "current_artifacts";
+    directory: "present" | "absent";
+    artifactLimit: 32;
+    aggregateByteLimit: 67108864;
+  };
+  isolatedRestore:
+    | { scope: "unavailable" }
+    | {
+        scope: "current_prepared_registry";
+        registry: "present" | "absent";
+        planLimit: 32;
+        statuses: "current_configured_destination_proof";
+      };
+  ownerMemoryMutation: { scope: "recent_durable_outcomes"; limit: 32 };
+  ownerAssistantMutation: { scope: "recent_durable_outcomes"; limit: 32 };
+}
+export interface OwnerOperationalActivityListResult {
+  kind: "owner_activity_list";
+  schema: "memori-owner-activity-list/2";
+  vaultId: string;
+  vaultRevision: string;
+  normalizedFilters: OwnerActivityFilters;
+  coverage: OwnerActivityCoverageV2;
+  activities: Array<OwnerActivity | OwnerOperationalActivity>;
+  nextCursor?: string;
+}
+export interface OwnerOperationalActivityDetailResult {
+  kind: "owner_activity_detail";
+  schema: "memori-owner-activity-detail/2";
+  vaultId: string;
+  vaultRevision: string;
+  activity: OwnerOperationalActivity;
 }
 export interface OwnerActivityReceipt {
   kind: "receipt";

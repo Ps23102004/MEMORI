@@ -1127,6 +1127,7 @@ function parseRequestTarget(raw: string | undefined): URL | null {
     if (parsed.hash !== "") return null;
     if (
       parsed.search !== "" &&
+      parsed.pathname !== "/v1/owner/activity" &&
       ownerMemoryHistoryTarget(parsed.pathname) === undefined
     )
       return null;
@@ -1898,6 +1899,8 @@ function authorityFailure(error: unknown): { status: number; code: string } {
       return { status: 400, code: "invalid_cursor" };
     case "audit_unavailable":
       return { status: 503, code: "audit_unavailable" };
+    case "activity_unavailable":
+      return { status: 503, code: "activity_unavailable" };
     case "not_authorized":
       return { status: 403, code: "not_authorized" };
     case "owner_required":
@@ -2022,7 +2025,7 @@ function ownerActivityDetailTarget(
   pathname: string,
 ): { kind: string; id: string } | undefined {
   const match =
-    /^\/v1\/owner\/activity\/(receipt|audit_event)\/([A-Za-z0-9_-]{1,128})$/.exec(
+    /^\/v1\/owner\/activity\/(receipt|audit_event|portable_export|portable_import|backup_artifact|isolated_restore|owner_memory_mutation|owner_assistant_mutation)\/([A-Za-z0-9_-]{1,128})$/.exec(
       pathname,
     );
   return match === null ? undefined : { kind: match[1]!, id: match[2]! };
@@ -2361,14 +2364,42 @@ async function handleRequest(
         values.policyVersion === undefined
           ? undefined
           : Number(values.policyVersion);
+      if (
+        values.includeOperational !== undefined &&
+        values.includeOperational !== "true" &&
+        values.includeOperational !== "false"
+      )
+        return fail(res, 400, "invalid_request", responseConfig);
+      const includeOperational =
+        values.includeOperational === undefined
+          ? undefined
+          : values.includeOperational === "true";
+      const operationalKind =
+        values.kind !== undefined &&
+        !["receipt", "audit_event"].includes(values.kind);
       return send(
         res,
         200,
-        await runtime.authority.ownerActivityList({
-          ...values,
-          ...(limit === undefined ? {} : { limit }),
-          ...(policyVersion === undefined ? {} : { policyVersion }),
-        }),
+        await (includeOperational === true || operationalKind
+          ? runtime.authority.ownerOperationalActivityList(
+              {
+                ...values,
+                ...(includeOperational === undefined
+                  ? {}
+                  : { includeOperational }),
+                ...(limit === undefined ? {} : { limit }),
+                ...(policyVersion === undefined ? {} : { policyVersion }),
+              },
+              runtime.restoreParentDirectory,
+            )
+          : runtime.authority.ownerActivityList({
+              ...values,
+              ...(includeOperational === undefined
+                ? {}
+                : { includeOperational }),
+              ...(limit === undefined ? {} : { limit }),
+              ...(policyVersion === undefined ? {} : { policyVersion }),
+            })),
         {
           ...responseConfig,
           maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
@@ -2376,7 +2407,24 @@ async function handleRequest(
       );
     }
     const activityTarget = ownerActivityDetailTarget(pathname);
-    if (activityTarget !== undefined && method === "GET")
+    if (
+      activityTarget !== undefined &&
+      method === "GET" &&
+      target.searchParams.size !== 0
+    )
+      return fail(res, 400, "invalid_request", responseConfig);
+    if (
+      activityTarget !== undefined &&
+      method === "GET" &&
+      ![
+        "portable_export",
+        "portable_import",
+        "backup_artifact",
+        "isolated_restore",
+        "owner_memory_mutation",
+        "owner_assistant_mutation",
+      ].includes(activityTarget.kind)
+    )
       return send(
         res,
         200,
@@ -2389,6 +2437,21 @@ async function handleRequest(
           maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
         },
       );
+    if (activityTarget !== undefined && method === "GET") {
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerOperationalActivityDetail(
+          activityTarget.kind,
+          activityTarget.id,
+          runtime.restoreParentDirectory,
+        ),
+        {
+          ...responseConfig,
+          maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+        },
+      );
+    }
     if (pathname === "/v1/owner/proposals" && method === "GET")
       return send(
         res,
@@ -2591,7 +2654,10 @@ async function handleRequest(
         await runtime.authority.ownerTestAssistantConnection(
           caller,
           assistantConnectionId,
-          { daemonUrl: runtime.daemonUrl, timeoutMs },
+          {
+            daemonUrl: runtime.daemonUrl,
+            timeoutMs,
+          },
         ),
         responseConfig,
       );

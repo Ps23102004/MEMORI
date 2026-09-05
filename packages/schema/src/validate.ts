@@ -35,6 +35,8 @@ import type {
   OwnerActivityFilters,
   OwnerActivityListResult,
   OwnerActivityDetailResult,
+  OwnerOperationalActivityListResult,
+  OwnerOperationalActivityDetailResult,
 } from "./wire.ts";
 
 export class SchemaError extends Error {
@@ -329,6 +331,38 @@ function canonicalIso(value: unknown, field: string): string {
   return iso;
 }
 
+const OWNER_OPERATIONAL_ACTIVITY_KINDS = [
+  "portable_export",
+  "portable_import",
+  "backup_artifact",
+  "isolated_restore",
+  "owner_memory_mutation",
+  "owner_assistant_mutation",
+] as const;
+const OWNER_ACTIVITY_RECEIPT_OPERATIONS = [
+  "search",
+  "preview",
+  "deliver",
+  "read_handoff",
+] as const;
+const OWNER_ACTIVITY_MUTATION_OPERATIONS = [
+  "create",
+  "update",
+  "supersede",
+  "expire",
+  "delete",
+  "enable",
+  "disable",
+  "set_expiry",
+  "rotate_credential",
+] as const;
+
+function isOperationalActivityKind(value: unknown): boolean {
+  return (OWNER_OPERATIONAL_ACTIVITY_KINDS as readonly string[]).includes(
+    value as string,
+  );
+}
+
 function activityFilters(value: unknown, field: string): void {
   const root = objectAt(value, field);
   exactKeys(
@@ -336,8 +370,10 @@ function activityFilters(value: unknown, field: string): void {
     [],
     [
       "kind",
+      "includeOperational",
       "assistantId",
       "operation",
+      "mutationOperation",
       "eventType",
       "projectId",
       "policyVersion",
@@ -351,18 +387,39 @@ function activityFilters(value: unknown, field: string): void {
   if (
     root.kind !== undefined &&
     root.kind !== "receipt" &&
-    root.kind !== "audit_event"
+    root.kind !== "audit_event" &&
+    !isOperationalActivityKind(root.kind)
   )
     throw new SchemaError(field, "has invalid kind");
+  if (
+    root.includeOperational !== undefined &&
+    typeof root.includeOperational !== "boolean"
+  )
+    throw new SchemaError(field, "has invalid operational selector");
+  if (root.mutationOperation !== undefined)
+    member(
+      root.mutationOperation,
+      OWNER_ACTIVITY_MUTATION_OPERATIONS,
+      `${field}.mutationOperation`,
+    );
+  const selectsOperational =
+    root.includeOperational === true || isOperationalActivityKind(root.kind);
+  if (root.mutationOperation !== undefined && !selectsOperational)
+    throw new SchemaError(field, "has an unselected mutation operation");
+  if (
+    root.includeOperational === false &&
+    (isOperationalActivityKind(root.kind) ||
+      root.mutationOperation !== undefined)
+  )
+    throw new SchemaError(field, "has incompatible operational selector");
   if (root.assistantId !== undefined)
     auditIdentifier(root.assistantId, `${field}.assistantId`);
-  if (
-    root.operation !== undefined &&
-    !["search", "preview", "deliver", "read_handoff"].includes(
-      root.operation as string,
-    )
-  )
-    throw new SchemaError(field, "has invalid operation");
+  if (root.operation !== undefined)
+    member(
+      root.operation,
+      OWNER_ACTIVITY_RECEIPT_OPERATIONS,
+      `${field}.operation`,
+    );
   if (root.eventType !== undefined)
     auditIdentifier(root.eventType, `${field}.eventType`);
   if (root.projectId !== undefined)
@@ -872,6 +929,15 @@ export function validateOwnerActivityListResult(
   safeResourceId(root.vaultId, "activityList.vaultId");
   boundedText(root.vaultRevision, "activityList.vaultRevision", 16, false);
   activityFilters(root.normalizedFilters, "activityList.normalizedFilters");
+  const filters = root.normalizedFilters as JsonObject;
+  if (
+    filters.includeOperational === true ||
+    isOperationalActivityKind(filters.kind)
+  )
+    throw new SchemaError(
+      "activityList.normalizedFilters",
+      "must select legacy activity",
+    );
   const rows = arrayAt(root.activities, "activityList.activities", 100);
   const ids = new Set<string>();
   for (const [index, row] of rows.entries()) {
@@ -884,6 +950,487 @@ export function validateOwnerActivityListResult(
   if (root.nextCursor !== undefined)
     boundedText(root.nextCursor, "activityList.nextCursor", 512, false);
   serializedBytes(root, "activityList", MAX_OWNER_ACTIVITY_RESPONSE_BYTES);
+}
+
+const PORTABLE_TRANSACTION_ID = /^ptx_[0-9a-f]{32}$/;
+const MEMORY_MUTATION_RETAINED_STATUSES = [
+  "committed",
+  "committed_with_index_rebuild_required",
+] as const;
+const MEMORY_MUTATION_DELETE_STATUSES = [
+  "committed",
+  "cleanup_pending",
+] as const;
+const ISOLATED_RESTORE_STATUSES = [
+  "unknown",
+  "pending",
+  "complete",
+  "cleanup_pending",
+  "unavailable",
+] as const;
+
+function lowerHex64(value: unknown, field: string): void {
+  if (typeof value !== "string" || !LOWER_HEX_64.test(value))
+    throw new SchemaError(field, "must be lowercase hex sha256");
+}
+
+function operationalMemoryMutation(row: JsonObject, field: string): void {
+  const common = [
+    "kind",
+    "id",
+    "mutationId",
+    "operation",
+    "status",
+    "appliedAt",
+    "memoryId",
+  ];
+  const operation = row.operation;
+  if (operation === "create")
+    exactKeys(row, [...common, "version", "contentHash"], [], field);
+  else if (
+    operation === "update" ||
+    operation === "expire" ||
+    operation === "supersede"
+  )
+    exactKeys(
+      row,
+      [...common, "targetMemoryId", "version", "contentHash"],
+      [],
+      field,
+    );
+  else if (operation === "delete")
+    exactKeys(row, [...common, "targetMemoryId", "deleted"], [], field);
+  else throw new SchemaError(field, "has invalid mutation operation");
+  member(
+    row.status,
+    operation === "delete"
+      ? MEMORY_MUTATION_DELETE_STATUSES
+      : MEMORY_MUTATION_RETAINED_STATUSES,
+    `${field}.status`,
+  );
+  safeResourceId(row.id, `${field}.id`, 128);
+  safeResourceId(row.mutationId, `${field}.mutationId`, 128);
+  if (row.id !== row.mutationId)
+    throw new SchemaError(field, "has incoherent mutation identity");
+  safeResourceId(row.memoryId, `${field}.memoryId`, 128);
+  canonicalIso(row.appliedAt, `${field}.appliedAt`);
+  if (operation === "create") {
+    positiveInteger(row.version, `${field}.version`, 2_147_483_647);
+    lowerHex64(row.contentHash, `${field}.contentHash`);
+  } else if (
+    operation === "update" ||
+    operation === "expire" ||
+    operation === "supersede"
+  ) {
+    safeResourceId(row.targetMemoryId, `${field}.targetMemoryId`, 128);
+    positiveInteger(row.version, `${field}.version`, 2_147_483_647);
+    lowerHex64(row.contentHash, `${field}.contentHash`);
+    if (operation === "supersede") {
+      if (row.targetMemoryId === row.memoryId)
+        throw new SchemaError(field, "must supersede a distinct memory");
+    } else if (row.targetMemoryId !== row.memoryId)
+      throw new SchemaError(field, "has incoherent mutation target");
+  } else {
+    if (row.targetMemoryId !== row.memoryId)
+      throw new SchemaError(field, "has incoherent deletion target");
+    if (row.deleted !== true)
+      throw new SchemaError(field, "must mark the deletion");
+  }
+}
+
+function operationalAssistantMutation(row: JsonObject, field: string): void {
+  const common = [
+    "kind",
+    "id",
+    "mutationId",
+    "assistantId",
+    "operation",
+    "status",
+    "policyVersion",
+    "appliedAt",
+  ];
+  const operation = row.operation;
+  if (
+    operation === "create" ||
+    operation === "enable" ||
+    operation === "disable"
+  )
+    exactKeys(row, common, [], field);
+  else if (operation === "update" || operation === "set_expiry")
+    exactKeys(row, common, ["expiresAt"], field);
+  else if (operation === "rotate_credential")
+    exactKeys(row, [...common, "credentialRotated"], [], field);
+  else throw new SchemaError(field, "has invalid assistant mutation operation");
+  if (row.status !== "committed")
+    throw new SchemaError(field, "must be committed");
+  safeResourceId(row.id, `${field}.id`, 128);
+  safeResourceId(row.mutationId, `${field}.mutationId`, 128);
+  if (row.id !== row.mutationId)
+    throw new SchemaError(field, "has incoherent mutation identity");
+  safeResourceId(row.assistantId, `${field}.assistantId`, 64);
+  positiveInteger(row.policyVersion, `${field}.policyVersion`, 2_147_483_647);
+  canonicalIso(row.appliedAt, `${field}.appliedAt`);
+  if (
+    (operation === "update" || operation === "set_expiry") &&
+    Object.hasOwn(row, "expiresAt")
+  )
+    canonicalIso(row.expiresAt, `${field}.expiresAt`);
+  if (operation === "rotate_credential" && row.credentialRotated !== true)
+    throw new SchemaError(field, "must mark the rotation");
+}
+
+function operationalActivity(value: unknown, field: string): void {
+  const row = objectAt(value, field);
+  if (row.kind === "portable_export") {
+    exactKeys(
+      row,
+      ["kind", "id", "state", "planHash", "outputHash", "preparedAt"],
+      [],
+      field,
+    );
+    if (row.state !== "recorded_attempt")
+      throw new SchemaError(field, "has invalid export state");
+    lowerHex64(row.id, `${field}.id`);
+    lowerHex64(row.planHash, `${field}.planHash`);
+    lowerHex64(row.outputHash, `${field}.outputHash`);
+    canonicalIso(row.preparedAt, `${field}.preparedAt`);
+  } else if (row.kind === "portable_import") {
+    if (row.state === "pending")
+      exactKeys(
+        row,
+        [
+          "kind",
+          "id",
+          "transactionId",
+          "planHash",
+          "state",
+          "preparedAt",
+          "admittedAt",
+        ],
+        [],
+        field,
+      );
+    else if (row.state === "committed" || row.state === "cleanup_pending")
+      exactKeys(
+        row,
+        [
+          "kind",
+          "id",
+          "transactionId",
+          "planHash",
+          "state",
+          "preparedAt",
+          "admittedAt",
+          "committedAt",
+        ],
+        [],
+        field,
+      );
+    else if (row.state === "compacted_outcome")
+      exactKeys(
+        row,
+        ["kind", "id", "transactionId", "planHash", "state"],
+        [],
+        field,
+      );
+    else throw new SchemaError(field, "has invalid import state");
+    lowerHex64(row.id, `${field}.id`);
+    if (
+      typeof row.transactionId !== "string" ||
+      !PORTABLE_TRANSACTION_ID.test(row.transactionId)
+    )
+      throw new SchemaError(field, "has invalid transaction identifier");
+    lowerHex64(row.planHash, `${field}.planHash`);
+    if (row.state !== "compacted_outcome") {
+      canonicalIso(row.preparedAt, `${field}.preparedAt`);
+      canonicalIso(row.admittedAt, `${field}.admittedAt`);
+      if (row.state !== "pending")
+        canonicalIso(row.committedAt, `${field}.committedAt`);
+    }
+  } else if (row.kind === "backup_artifact") {
+    exactKeys(
+      row,
+      [
+        "kind",
+        "id",
+        "filenameHash",
+        "fileHash",
+        "vaultId",
+        "sourceRevision",
+        "byteLength",
+      ],
+      [],
+      field,
+    );
+    lowerHex64(row.id, `${field}.id`);
+    lowerHex64(row.filenameHash, `${field}.filenameHash`);
+    lowerHex64(row.fileHash, `${field}.fileHash`);
+    safeResourceId(row.vaultId, `${field}.vaultId`, 128);
+    nonNegativeInteger(
+      row.sourceRevision,
+      `${field}.sourceRevision`,
+      2_147_483_647,
+    );
+    positiveInteger(row.byteLength, `${field}.byteLength`, 67_108_864);
+  } else if (row.kind === "isolated_restore") {
+    exactKeys(
+      row,
+      [
+        "kind",
+        "id",
+        "planHash",
+        "restorePlanHash",
+        "fileHash",
+        "sourceRevision",
+        "recordCount",
+        "policyCount",
+        "tombstoneCount",
+        "status",
+      ],
+      [],
+      field,
+    );
+    lowerHex64(row.id, `${field}.id`);
+    lowerHex64(row.planHash, `${field}.planHash`);
+    lowerHex64(row.restorePlanHash, `${field}.restorePlanHash`);
+    lowerHex64(row.fileHash, `${field}.fileHash`);
+    nonNegativeInteger(
+      row.sourceRevision,
+      `${field}.sourceRevision`,
+      2_147_483_647,
+    );
+    nonNegativeInteger(row.recordCount, `${field}.recordCount`, 10_000);
+    nonNegativeInteger(row.policyCount, `${field}.policyCount`, 1_024);
+    nonNegativeInteger(row.tombstoneCount, `${field}.tombstoneCount`, 10_000);
+    member(row.status, ISOLATED_RESTORE_STATUSES, `${field}.status`);
+  } else if (row.kind === "owner_memory_mutation")
+    operationalMemoryMutation(row, field);
+  else if (row.kind === "owner_assistant_mutation")
+    operationalAssistantMutation(row, field);
+  else throw new SchemaError(field, "has invalid operational kind");
+}
+
+function activityCoverageV2(value: unknown, field: string): void {
+  const coverage = objectAt(value, field);
+  exactKeys(
+    coverage,
+    [
+      "historicalComplete",
+      "receipts",
+      "auditEvents",
+      "portableExport",
+      "portableImport",
+      "backupArtifact",
+      "isolatedRestore",
+      "ownerMemoryMutation",
+      "ownerAssistantMutation",
+    ],
+    [],
+    field,
+  );
+  if (coverage.historicalComplete !== false)
+    throw new SchemaError(field, "cannot claim complete history");
+  for (const source of ["receipts", "auditEvents"]) {
+    const log = objectAt(coverage[source], `${field}.${source}`);
+    exactKeys(
+      log,
+      ["scope", "capturedCount", "entryLimit", "byteLimit"],
+      [],
+      `${field}.${source}`,
+    );
+    if (log.scope !== "full_bounded_log")
+      throw new SchemaError(`${field}.${source}`, "has invalid log scope");
+    nonNegativeInteger(
+      log.capturedCount,
+      `${field}.${source}.capturedCount`,
+      10_000,
+    );
+    if (log.entryLimit !== 10_000 || log.byteLimit !== 8_388_608)
+      throw new SchemaError(`${field}.${source}`, "has invalid log bounds");
+  }
+  const portableExport = objectAt(
+    coverage.portableExport,
+    `${field}.portableExport`,
+  );
+  exactKeys(portableExport, ["scope", "limit"], [], `${field}.portableExport`);
+  if (
+    portableExport.scope !== "recent_recorded_attempts" ||
+    portableExport.limit !== 32
+  )
+    throw new SchemaError(`${field}.portableExport`, "is invalid");
+  const portableImport = objectAt(
+    coverage.portableImport,
+    `${field}.portableImport`,
+  );
+  exactKeys(
+    portableImport,
+    ["scope", "recentLimit", "pendingLimit"],
+    [],
+    `${field}.portableImport`,
+  );
+  if (
+    portableImport.scope !== "current_journal_plus_recent_checkpoint" ||
+    portableImport.recentLimit !== 32 ||
+    portableImport.pendingLimit !== 1
+  )
+    throw new SchemaError(`${field}.portableImport`, "is invalid");
+  const backupArtifact = objectAt(
+    coverage.backupArtifact,
+    `${field}.backupArtifact`,
+  );
+  exactKeys(
+    backupArtifact,
+    ["scope", "directory", "artifactLimit", "aggregateByteLimit"],
+    [],
+    `${field}.backupArtifact`,
+  );
+  if (
+    backupArtifact.scope !== "current_artifacts" ||
+    (backupArtifact.directory !== "present" &&
+      backupArtifact.directory !== "absent") ||
+    backupArtifact.artifactLimit !== 32 ||
+    backupArtifact.aggregateByteLimit !== 67_108_864
+  )
+    throw new SchemaError(`${field}.backupArtifact`, "is invalid");
+  const isolatedRestore = objectAt(
+    coverage.isolatedRestore,
+    `${field}.isolatedRestore`,
+  );
+  if (isolatedRestore.scope === "unavailable")
+    exactKeys(isolatedRestore, ["scope"], [], `${field}.isolatedRestore`);
+  else if (isolatedRestore.scope === "current_prepared_registry") {
+    exactKeys(
+      isolatedRestore,
+      ["scope", "registry", "planLimit", "statuses"],
+      [],
+      `${field}.isolatedRestore`,
+    );
+    if (
+      (isolatedRestore.registry !== "present" &&
+        isolatedRestore.registry !== "absent") ||
+      isolatedRestore.planLimit !== 32 ||
+      isolatedRestore.statuses !== "current_configured_destination_proof"
+    )
+      throw new SchemaError(`${field}.isolatedRestore`, "is invalid");
+  } else throw new SchemaError(`${field}.isolatedRestore`, "has invalid scope");
+  for (const source of ["ownerMemoryMutation", "ownerAssistantMutation"]) {
+    const mutation = objectAt(coverage[source], `${field}.${source}`);
+    exactKeys(mutation, ["scope", "limit"], [], `${field}.${source}`);
+    if (mutation.scope !== "recent_durable_outcomes" || mutation.limit !== 32)
+      throw new SchemaError(`${field}.${source}`, "is invalid");
+  }
+}
+
+export function validateOwnerOperationalActivityListResult(
+  value: unknown,
+): asserts value is OwnerOperationalActivityListResult {
+  const root = objectAt(value, "activityList");
+  exactKeys(
+    root,
+    [
+      "kind",
+      "schema",
+      "vaultId",
+      "vaultRevision",
+      "normalizedFilters",
+      "coverage",
+      "activities",
+    ],
+    ["nextCursor"],
+    "activityList",
+  );
+  if (
+    root.kind !== "owner_activity_list" ||
+    root.schema !== "memori-owner-activity-list/2"
+  )
+    throw new SchemaError("activityList", "has invalid envelope");
+  safeResourceId(root.vaultId, "activityList.vaultId");
+  boundedText(root.vaultRevision, "activityList.vaultRevision", 16, false);
+  const filters = objectAt(
+    root.normalizedFilters,
+    "activityList.normalizedFilters",
+  );
+  activityFilters(filters, "activityList.normalizedFilters");
+  if (
+    filters.includeOperational !== true &&
+    !isOperationalActivityKind(filters.kind)
+  )
+    throw new SchemaError(
+      "activityList.normalizedFilters",
+      "must select operational activity",
+    );
+  activityCoverageV2(root.coverage, "activityList.coverage");
+  const ids = new Set<string>();
+  const counts = new Map<string, number>();
+  for (const [index, row] of arrayAt(
+    root.activities,
+    "activityList.activities",
+    100,
+  ).entries()) {
+    const kind = (row as JsonObject).kind;
+    if (kind === "receipt" || kind === "audit_event")
+      activity(row, `activityList.activities[${index}]`);
+    else operationalActivity(row, `activityList.activities[${index}]`);
+    const id = `${kind}:${String((row as JsonObject).id)}`;
+    if (ids.has(id))
+      throw new SchemaError("activityList.activities", "has duplicate ids");
+    ids.add(id);
+    const source =
+      kind === "portable_import"
+        ? (row as JsonObject).state === "pending"
+          ? "import_pending"
+          : "import_completed"
+        : String(kind);
+    counts.set(source, (counts.get(source) ?? 0) + 1);
+  }
+  const coverage = root.coverage as JsonObject;
+  const receiptCoverage = coverage.receipts as JsonObject;
+  const eventCoverage = coverage.auditEvents as JsonObject;
+  const backupCoverage = coverage.backupArtifact as JsonObject;
+  const restoreCoverage = coverage.isolatedRestore as JsonObject;
+  const limits: Array<[string, number]> = [
+    ["receipt", receiptCoverage.capturedCount as number],
+    ["audit_event", eventCoverage.capturedCount as number],
+    ["portable_export", 32],
+    ["import_pending", 1],
+    ["import_completed", 32],
+    ["backup_artifact", backupCoverage.directory === "absent" ? 0 : 32],
+    [
+      "isolated_restore",
+      restoreCoverage.scope === "unavailable" ||
+      restoreCoverage.registry === "absent"
+        ? 0
+        : 32,
+    ],
+    ["owner_memory_mutation", 32],
+    ["owner_assistant_mutation", 32],
+  ];
+  if (limits.some(([source, limit]) => (counts.get(source) ?? 0) > limit))
+    throw new SchemaError("activityList.activities", "exceeds source coverage");
+  if (root.nextCursor !== undefined)
+    boundedText(root.nextCursor, "activityList.nextCursor", 512, false);
+  serializedBytes(root, "activityList", MAX_OWNER_ACTIVITY_RESPONSE_BYTES);
+}
+
+export function validateOwnerOperationalActivityDetailResult(
+  value: unknown,
+): asserts value is OwnerOperationalActivityDetailResult {
+  const root = objectAt(value, "activityDetail");
+  exactKeys(
+    root,
+    ["kind", "schema", "vaultId", "vaultRevision", "activity"],
+    [],
+    "activityDetail",
+  );
+  if (
+    root.kind !== "owner_activity_detail" ||
+    root.schema !== "memori-owner-activity-detail/2"
+  )
+    throw new SchemaError("activityDetail", "has invalid envelope");
+  safeResourceId(root.vaultId, "activityDetail.vaultId");
+  boundedText(root.vaultRevision, "activityDetail.vaultRevision", 16, false);
+  operationalActivity(root.activity, "activityDetail.activity");
+  serializedBytes(root, "activityDetail", MAX_OWNER_ACTIVITY_RESPONSE_BYTES);
 }
 
 export function validateOwnerActivityDetailResult(

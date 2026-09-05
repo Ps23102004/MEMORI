@@ -1,5 +1,7 @@
 # MEMORI release evidence
 
+Latest accepted gate: B0d operational Activity API, root638/638 plus26a11y/allbrowsergates, independentSol41/41, tenidenticalartifacts across2builds. See the B0d acceptance section and release-evidence/operational-activity/. P0/MVP remain incomplete. Baseline entries below are historical.
+
 Baseline recorded 2026-09-05T01:40:11.708211+00:00.
 
 - Starting revision: c691cf724d6be6c24cb54347baa22d90613dcdfe on main.
@@ -118,3 +120,12 @@ GLM5.2 assistant outcome-before-event work is separate and currently unverified.
 - Review5 viewports zeroAxe/unexpected0, route counts23/18/14/1/2/5/1/25 (review,list,detail,history,create,mutation,status,CSRF). Policy5 zeroAxe/unexpected0, deep9/11/1/8/1/1/3/1/13. Context25 actual viewport/mode cells zeroAxe,8 assistant receipts,ordinary1/1/1/0 anddeep8/8/4/1 forCSRF/preview/detail/list,unknownroutes0,cleanupcompleted. Updated machine data: release-evidence/mutation-replay/context-regression.json and verification.json.
 - Ten exact artifact paths/sizes/SHA256 match two successful production builds (build-1.json/build-2.json in that evidence directory). Browser gates regenerated11 existing screenshot files; hashes in regression-screenshots.json. Root visually inspected regenerated Context output. No frontend design code changed; historical manifests remain anchored to their prior commits.
 - Snapshot reads contain no private requestHash,rawcontent,policy,token or paths, do not inject current vault identity/revision and never claim complete history. Source read uses the audit owning primitive's bounded committed-prefix/no-follow behavior. Pending outcome disk-write/crash/cache-only gaps remain explicitly outside this durable-evidence guarantee. Protected benchmark initialSHA remains487035b807c05f83b4b387a787807419012943b13b2e44a8e5ae925919461c37; quarantine unchanged; no push. P0/MVP and Activity UI remain incomplete.
+
+## B0d operational Activity API acceptance — 2026-09-05 UTC
+
+- Actual separate implementation lanes: fresh Sol CLI backend, GLM5.2 wire (source preserved after timeout), fresh Terra CLI clients, and completed GLM5.2 browser correction. Native Sol independent final41/41/typecheck0/format0/diff0 PASS. Initial drafts/failures remain in AGENT_LEDGER; author331/331 and4/4 were never treated as whole-packet acceptance. Root tiny guards corrected coverage/selection, exact HTTPquery allowlisting and undefinedfilters/options type compatibility.
+- Root pnpm verify exit0:638/638unique,26/26accessibility,typecheck,existing maintained-source patternlint,format,build and production smoke. RealHTTP owner/auth/Host/Origin/query and restore/import fixtures supplement directAuthority tests; no mocked helper-only PASS replaces transport proof. Pending→committed cursor invalidation and preparedrestore list/detail parity are independently tested.
+- Review5zeroAxe/unexpected0, counters23/18/14/1/2/5/1/25; Policy5zeroAxe/unexpected0, deep9/11/1/8/1/1/3/1/13. Context25actualcells zeroAxe,8assistantreceipts,ordinary1/1/1/0 anddeep8/8/4/1 forCSRF/preview/detail/list,unknown0,cleanupcompleted.13existing regression screenshots regenerated; root visually inspected Contextoutput.
+- Ten exact artifacts match across two successful builds. Machine manifests/context/verification/screenshot hashes are under release-evidence/operational-activity/. Raw root logs are projectless work/operational-activity-verify.log and operational-activity-build-2.log. Only docs/format changed after the successful source verification.
+- Six operational rows are exact owning projections; source coverage, strict row/status/date/hash/identity matrices, sourcecount/absence coherence and v1/v2 typing are tested in Node/browser. Source-window rollover and current projected inventory/status/configuredbinding changes invalidate; byte-identical same-name inode replacement across calls is not distinguishable and is not claimed. Whole read failures are fixed and nonpartial. No read-side events/cleanup/storage mutation.
+- Benchmark protected bytes unchanged, quarantine untouched, localcheckpointonly/no push. B0eobservedevents/B1UI andremainingphases are pending; P0/MVP NOT COMPLETE.

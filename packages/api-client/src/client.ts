@@ -23,6 +23,8 @@ import {
   validateOwnerAssistantContextPreviewResult,
   validateOwnerActivityListResult,
   validateOwnerActivityDetailResult,
+  validateOwnerOperationalActivityListResult,
+  validateOwnerOperationalActivityDetailResult,
   validateOwnerActivityFilters,
   verifyMemoryRecordHash,
   MAX_MEMORY_RECORD_BYTES,
@@ -51,8 +53,14 @@ import {
   type OwnerMemoryMutationOperation,
   type OwnerMemoryMutationStatusValue,
   type OwnerActivityFilters,
+  type OwnerActivityV1Filters,
+  type OwnerOperationalActivityFilters,
+  type OwnerActivityDetailKind,
+  type OwnerOperationalActivityDetailKind,
   type OwnerActivityListResult,
   type OwnerActivityDetailResult,
+  type OwnerOperationalActivityListResult,
+  type OwnerOperationalActivityDetailResult,
 } from "@memori/schema";
 import {
   type BackupFileRequest,
@@ -2199,10 +2207,23 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
     );
   }
 
+  ownerActivityList(): Promise<OwnerActivityListResult>;
+  ownerActivityList(
+    filters?: OwnerActivityV1Filters,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityListResult>;
+  ownerActivityList(
+    filters: OwnerOperationalActivityFilters,
+    options?: RequestOptions,
+  ): Promise<OwnerOperationalActivityListResult>;
+  ownerActivityList(
+    filters: OwnerActivityFilters,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityListResult | OwnerOperationalActivityListResult>;
   async ownerActivityList(
     filters: OwnerActivityFilters = {},
     options?: RequestOptions,
-  ): Promise<OwnerActivityListResult> {
+  ): Promise<OwnerActivityListResult | OwnerOperationalActivityListResult> {
     try {
       validateOwnerActivityFilters(filters);
     } catch {
@@ -2224,23 +2245,57 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
       Math.min(this.maxResponseBytes, 512 * 1024),
     );
     try {
-      validateOwnerActivityListResult(result);
+      if (
+        filters.includeOperational === true ||
+        (filters.kind !== undefined &&
+          !["receipt", "audit_event"].includes(filters.kind))
+      )
+        validateOwnerOperationalActivityListResult(result);
+      else validateOwnerActivityListResult(result);
     } catch {
       throw new MemoriClientError(
         "invalid_response",
         "daemon response is invalid",
       );
     }
-    return result;
+    return result as
+      OwnerActivityListResult | OwnerOperationalActivityListResult;
   }
 
   ownerActivityDetail(
-    kind: "receipt" | "audit_event",
+    kind: OwnerActivityDetailKind,
     id: string,
     options?: RequestOptions,
-  ): Promise<OwnerActivityDetailResult> {
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id))
-      return Promise.reject(new Error("invalid activity id"));
+  ): Promise<OwnerActivityDetailResult>;
+  ownerActivityDetail(
+    kind: OwnerOperationalActivityDetailKind,
+    id: string,
+    options?: RequestOptions,
+  ): Promise<OwnerOperationalActivityDetailResult>;
+  ownerActivityDetail(
+    kind: OwnerActivityDetailKind | OwnerOperationalActivityDetailKind,
+    id: string,
+    options?: RequestOptions,
+  ): Promise<OwnerActivityDetailResult | OwnerOperationalActivityDetailResult> {
+    if (
+      ![
+        "receipt",
+        "audit_event",
+        "portable_export",
+        "portable_import",
+        "backup_artifact",
+        "isolated_restore",
+        "owner_memory_mutation",
+        "owner_assistant_mutation",
+      ].includes(kind) ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(id)
+    )
+      return Promise.reject(
+        new MemoriClientError(
+          "invalid_client_options",
+          "activity request is invalid",
+        ),
+      );
     return this.request<unknown>(
       "GET",
       `/v1/owner/activity/${kind}/${id}`,
@@ -2251,7 +2306,9 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
       Math.min(this.maxResponseBytes, 512 * 1024),
     ).then((result) => {
       try {
-        validateOwnerActivityDetailResult(result);
+        if (["receipt", "audit_event"].includes(kind))
+          validateOwnerActivityDetailResult(result);
+        else validateOwnerOperationalActivityDetailResult(result);
       } catch {
         throw new MemoriClientError(
           "invalid_response",
@@ -2263,7 +2320,8 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
           "invalid_response",
           "daemon response is invalid",
         );
-      return result;
+      return result as
+        OwnerActivityDetailResult | OwnerOperationalActivityDetailResult;
     });
   }
 
