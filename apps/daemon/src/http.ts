@@ -7,6 +7,7 @@ import { TextDecoder } from "node:util";
 import { z } from "zod";
 import { type Authority, AuthorityError } from "./authority.ts";
 import { type Caller, loadCredentialTable } from "./auth.ts";
+import type { OwnerMemoryRerankRequest } from "./owner-memory-rerank.ts";
 import type {
   OwnerAssistantKnowledgeSimulationRequest,
   OwnerAssistantContextPreviewRequest,
@@ -26,6 +27,7 @@ import {
   type DaemonStatus,
   type VerifyReport,
   type Health,
+  type LocalBrain,
 } from "./response.ts";
 import type {
   MemoryRecordV1,
@@ -574,6 +576,19 @@ const memorySearchBody = z
     tag: z.string().min(1).max(128).optional(),
     limit: z.number().int().min(1).max(128).optional(),
     cursor: resourceIdSchema.optional(),
+  })
+  .strict();
+
+const memoryRerankBody = z
+  .object({
+    query: z.string().min(1).max(2048),
+    candidateIds: z
+      .array(resourceIdSchema)
+      .min(1)
+      .max(32)
+      .refine((ids) => new Set(ids).size === ids.length)
+      .optional(),
+    model: z.enum(["gemma4:e4b-mlx", "gemma4:e2b-mlx"]).optional(),
   })
   .strict();
 
@@ -1922,6 +1937,12 @@ export async function createDaemonServer(
   server.requestTimeout = 0;
   server.headersTimeout = config.requestTimeoutMs;
   server.timeout = 0;
+  // Owner sessions can sit idle while a person reads or works in another
+  // route. Node's five-second default keep-alive timeout can then race the
+  // next cross-origin preflight: the browser reuses the loopback socket just
+  // as the server retires it, which leaves a legitimate request looking like
+  // a CORS failure. Shutdown still closes idle sockets explicitly below.
+  server.keepAliveTimeout = 0;
   server.on("connection", (socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
@@ -2105,6 +2126,8 @@ function ownerRoute(pathname: string): boolean {
     ownerProposalDetailId(pathname) !== undefined ||
     ownerProposalDecisionTarget(pathname) !== undefined ||
     pathname === "/v1/owner/memories" ||
+    pathname === "/v1/owner/memory-rerank" ||
+    pathname === "/v1/owner/memory-map" ||
     pathname === "/v1/owner/memories/create" ||
     ownerMemoryHistoryTarget(pathname) !== undefined ||
     ownerMemoryMutationTarget(pathname) !== undefined ||
@@ -2463,6 +2486,7 @@ async function handleRequest(
       pathname.startsWith("/v1/admin/backup/") ||
       pathname.startsWith("/v1/admin/restore/") ||
       pathname === "/v1/owner/memories" ||
+      pathname === "/v1/owner/memory-rerank" ||
       pathname.startsWith("/v1/owner/assistants")
         ? Math.min(runtime.maxRequestBodyBytes, 4 * 1024)
         : pathname === "/v1/owner/handoffs" ||
@@ -2492,6 +2516,18 @@ async function handleRequest(
         loopback: true,
       };
       return send(res, 200, health, responseConfig);
+    } catch {
+      return fail(res, 500, "internal", responseConfig);
+    } finally {
+      releaseDispatch(runtime);
+    }
+  }
+
+  if (method === "GET" && pathname === "/local-brain") {
+    runtime.activeDispatches++;
+    try {
+      const localBrain: LocalBrain = await runtime.authority.localBrain();
+      return send(res, 200, localBrain, responseConfig);
     } catch {
       return fail(res, 500, "internal", responseConfig);
     } finally {
@@ -2693,6 +2729,28 @@ async function handleRequest(
         responseConfig,
       );
     }
+    if (pathname === "/v1/owner/memory-rerank" && method === "POST") {
+      const parsed = memoryRerankBody.safeParse(body);
+      if (!parsed.success)
+        return fail(res, 400, "invalid_request", responseConfig);
+      return send(
+        res,
+        200,
+        await runtime.authority.ownerMemoryRerank(
+          caller,
+          parsed.data as OwnerMemoryRerankRequest,
+        ),
+        {
+          ...responseConfig,
+          maxBytes: Math.min(responseConfig.maxBytes, 128 * 1024),
+        },
+      );
+    }
+    if (pathname === "/v1/owner/memory-map" && method === "GET")
+      return send(res, 200, await runtime.authority.ownerMemoryMap(caller), {
+        ...responseConfig,
+        maxBytes: Math.min(responseConfig.maxBytes, 512 * 1024),
+      });
     if (pathname === "/v1/owner/memories/create" && method === "POST") {
       const parsed = memoryCreateBody.safeParse(body);
       if (!parsed.success)

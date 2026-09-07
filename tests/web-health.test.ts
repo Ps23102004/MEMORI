@@ -1,15 +1,24 @@
 import { assert, describe, it } from "@memori/testkit";
 import {
   fetchBrowserHealth,
+  fetchBrowserLocalBrain,
   normalizeBrowserLoopbackBaseUrl,
   type BrowserHealth,
   type BrowserHealthErrorCode,
   type BrowserHealthResult,
+  type BrowserLocalBrainResult,
 } from "@memori/api-client/browser";
 import { classifyHealthRecord } from "../apps/web/src/health-state.ts";
 
 function errorCode(result: BrowserHealthResult): BrowserHealthErrorCode {
   if (result.ok) throw new Error("expected a browser health failure");
+  return result.error.code;
+}
+
+function localBrainErrorCode(
+  result: BrowserLocalBrainResult,
+): BrowserHealthErrorCode {
+  if (result.ok) throw new Error("expected a local brain failure");
   return result.error.code;
 }
 
@@ -25,6 +34,20 @@ const AVAILABLE = {
   provider: "local-provider",
   vaultState: "available",
   version: "0.0.0",
+  loopback: true,
+} as const;
+
+const LOCAL_BRAIN = {
+  ok: true,
+  provider: "ollama",
+  activeModel: "gemma4:e4b-mlx",
+  models: [
+    {
+      id: "gemma4:e4b-mlx",
+      tag: "gemma4:e4b-mlx",
+      kind: "generation",
+    },
+  ],
   loopback: true,
 } as const;
 
@@ -101,6 +124,56 @@ describe(
       const serialized = JSON.stringify(capturedInit);
       for (const forbidden of ["authorization", "bearer", "cookie", "csrf"])
         assert.ok(!serialized.toLowerCase().includes(forbidden));
+    });
+
+    it("reads only the exact credential-free local brain inventory", async () => {
+      let capturedUrl = "";
+      let capturedInit: RequestInit | undefined;
+      const result = await fetchBrowserLocalBrain("http://localhost:8787", {
+        fetchImpl: async (input, init) => {
+          capturedUrl = String(input);
+          capturedInit = init;
+          return jsonResponse(LOCAL_BRAIN);
+        },
+      });
+      assert.eq(result, { ok: true, localBrain: LOCAL_BRAIN });
+      assert.eq(capturedUrl, "http://localhost:8787/local-brain");
+      assert.eq(capturedInit?.method, "GET");
+      assert.eq(capturedInit?.credentials, "omit");
+      assert.eq(capturedInit?.redirect, "error");
+      assert.eq(capturedInit?.body, undefined);
+      assert.eq(capturedInit?.headers, undefined);
+      const serialized = JSON.stringify(capturedInit);
+      for (const forbidden of ["authorization", "bearer", "cookie", "csrf"])
+        assert.ok(!serialized.toLowerCase().includes(forbidden));
+    });
+
+    it("refuses expanded or malformed local brain records", async () => {
+      const invalidRecords: unknown[] = [
+        { ...LOCAL_BRAIN, vaultId: "must-not-be-public" },
+        { ...LOCAL_BRAIN, models: [{ ...LOCAL_BRAIN.models[0], extra: true }] },
+        {
+          ...LOCAL_BRAIN,
+          models: [
+            {
+              ...LOCAL_BRAIN.models[0],
+              id: "gemma4:e4b-mlx:latest",
+              tag: "gemma4:e4b-mlx:latest",
+            },
+          ],
+        },
+        { ...LOCAL_BRAIN, models: [{ ...LOCAL_BRAIN.models[0], kind: "embedding" }] },
+        { ...LOCAL_BRAIN, models: new Array(9).fill(LOCAL_BRAIN.models[0]) },
+        { ...LOCAL_BRAIN, provider: 1 },
+        { ...LOCAL_BRAIN, activeModel: "gemma4:e2b-mlx" },
+        { ...LOCAL_BRAIN, loopback: false },
+      ];
+      for (const record of invalidRecords) {
+        const result = await fetchBrowserLocalBrain("http://localhost:8787", {
+          fetchImpl: async () => jsonResponse(record),
+        });
+        assert.eq(localBrainErrorCode(result), "malformed_response");
+      }
     });
 
     it("rejects redirect-shaped responses", async () => {

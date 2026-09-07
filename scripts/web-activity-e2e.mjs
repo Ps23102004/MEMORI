@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { ensureNavigationVisible, clickNavigation } from "./web-navigation.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -88,6 +89,8 @@ function staticServer() {
     ["/index.html", ["index.html", "text/html; charset=utf-8"]],
     ["/assets/index.js", ["assets/index.js", "text/javascript; charset=utf-8"]],
     ["/assets/index.css", ["assets/index.css", "text/css; charset=utf-8"]],
+    ["/assets/astronaut.glb", ["assets/astronaut.glb", "model/gltf-binary"]],
+    ["/assets/favicon.svg", ["assets/favicon.svg", "image/svg+xml"]],
   ]);
   let authority = "";
   const server = createServer((request, response) => {
@@ -101,6 +104,10 @@ function staticServer() {
       return fail(400);
     }
     if (url.search || url.hash) return fail(404);
+    if (url.pathname === "/runtime-config.json") {
+      response.writeHead(204, { "cache-control": "no-store" }).end();
+      return;
+    }
     const asset = assets.get(url.pathname);
     if (!asset) return fail(404);
     const body = readFileSync(join(webDist, asset[0]));
@@ -391,20 +398,41 @@ function counters() {
   };
 }
 async function unlock(page, daemonUrl, ownerToken) {
+  if (await page.locator("#daemon-address").isHidden()) {
+    await clickNavigation(page, "#connection-nav");
+  }
   await page.locator("#daemon-address").fill(daemonUrl);
   await page.getByRole("button", { name: "Retry health check" }).click();
+  if (await page.locator("#owner-credential").isHidden()) {
+    await clickNavigation(page, "#connection-nav");
+  }
   await page.locator("#owner-credential").fill(ownerToken);
   await page.getByRole("button", { name: "Unlock session" }).click();
   await page.locator('#owner-form[data-session-state="unlocked"]').waitFor();
 }
 async function appearance(page, mode) {
-  await page.getByText("Appearance", { exact: true }).click();
+  await clickNavigation(page, "#settings-nav");
+  const menu = page.locator(".appearance-menu");
+  if ((await menu.count()) > 0) {
+    const isOpen = await menu.evaluate((el) => el.hasAttribute("open"));
+    if (!isOpen) {
+      await menu.locator("> summary, summary").first().click();
+    }
+  } else {
+    const summary = page.getByText("Appearance", { exact: true });
+    const isOpen = await summary.evaluate(
+      (el) => el.closest("details")?.hasAttribute("open") ?? true,
+    );
+    if (!isOpen) {
+      await summary.click();
+    }
+  }
   await page.locator("#theme").selectOption(mode.theme);
   if (mode.highContrast) await page.locator("#high-contrast").check();
   if (mode.reducedTransparency)
     await page.locator("#reduced-transparency").check();
   if (mode.reducedMotion) await page.locator("#reduced-motion").check();
-  await page.getByText("Appearance", { exact: true }).click();
+  await clickNavigation(page, "#activity-nav");
   assert(
     (await page.locator("html").getAttribute("data-theme")) === mode.theme,
     `${mode.label} theme was not applied`,
@@ -432,7 +460,17 @@ async function axe(page, label) {
   const result = await new AxeBuilder({ page }).analyze();
   assert(
     result.violations.length === 0,
-    `${label} axe: ${result.violations.map((item) => item.id).join(",")}`,
+    `${label} axe: ${result.violations
+      .map(
+        (item) =>
+          `${item.id} [${(item.nodes ?? [])
+            .map(
+              (node) =>
+                `target: ${Array.isArray(node.target) ? node.target.join(", ") : node.target} | summary: ${node.failureSummary}`,
+            )
+            .join("; ")}]`,
+      )
+      .join(" | ")}`,
   );
 }
 async function assertNoOverflow(page, label) {
@@ -490,7 +528,9 @@ async function runCell({ webOrigin, daemonUrl, ownerToken, viewport, mode }) {
     } else if (
       url.pathname === "/health" ||
       url.pathname === "/status" ||
+      url.pathname === "/local-brain" ||
       url.pathname === "/v1/csrf" ||
+      url.pathname === "/v1/owner/memory-map" ||
       url.pathname.startsWith("/v1/owner/proposals") ||
       url.pathname.startsWith("/v1/owner/memories") ||
       url.pathname.startsWith("/v1/owner/assistants")
@@ -542,7 +582,7 @@ async function runCell({ webOrigin, daemonUrl, ownerToken, viewport, mode }) {
       count.list === 0 && count.detail === 0,
       "unlock eagerly requested Activity",
     );
-    await page.locator("#activity-nav").click();
+    await clickNavigation(page, "#activity-nav");
     await page.waitForTimeout(100);
     process.stderr.write(
       `activity initial ${viewport.label} ${mode.label}: ${await page.locator("#activity-section").getAttribute("data-activity-state")} ${(await page.locator("#activity-status").textContent()) ?? ""}\n`,
@@ -615,7 +655,9 @@ async function runCell({ webOrigin, daemonUrl, ownerToken, viewport, mode }) {
     const permittedBootstrap = new Set([
       "GET /health",
       "GET /status",
+      "GET /local-brain",
       "GET /v1/csrf",
+      "GET /v1/owner/memory-map",
       "GET /v1/owner/proposals",
       "POST /v1/owner/proposals",
       "GET /v1/owner/memories",
@@ -808,12 +850,13 @@ async function deepJourney({ webOrigin, daemonUrl, ownerToken }) {
     mark("bootstrap-and-selection");
     await page.goto(`${webOrigin}/`, { waitUntil: "networkidle" });
     await unlock(page, daemonUrl, ownerToken);
-    await page.locator("#activity-nav").click();
+    await clickNavigation(page, "#activity-nav");
     await waitReady();
     const initialLists = count.list;
     const previewLink = page
       .getByRole("link", { name: /Context Passport/i })
       .last();
+    await ensureNavigationVisible(page, previewLink);
     await previewLink.focus();
     assert(
       count.list === initialLists && count.detail === 0,
@@ -1215,11 +1258,19 @@ async function deepJourney({ webOrigin, daemonUrl, ownerToken }) {
       .locator(
         '#activity-section[data-activity-state="authentication-rejected"]',
       )
-      .waitFor();
+      .waitFor({ state: "attached" });
+    await page.locator("#connection-page").waitFor({ state: "visible" });
+    await page.locator("#owner-credential").waitFor({ state: "visible" });
+    assert(
+      await page
+        .locator("#owner-credential")
+        .evaluate((el) => el === document.activeElement),
+      "owner-credential was not focused after auth rejection",
+    );
     await assertPrivatePurged(page, "HOSTILE_PURPOSE");
     scenario = "normal";
     await unlock(page, daemonUrl, ownerToken);
-    await page.locator("#activity-nav").click();
+    await clickNavigation(page, "#activity-nav");
     await waitReady();
     mark("detail-authentication-purge");
     scenario = "auth";
@@ -1228,11 +1279,19 @@ async function deepJourney({ webOrigin, daemonUrl, ownerToken }) {
       .locator(
         '#activity-section[data-activity-state="authentication-rejected"]',
       )
-      .waitFor();
+      .waitFor({ state: "attached" });
+    await page.locator("#connection-page").waitFor({ state: "visible" });
+    await page.locator("#owner-credential").waitFor({ state: "visible" });
+    assert(
+      await page
+        .locator("#owner-credential")
+        .evaluate((el) => el === document.activeElement),
+      "owner-credential was not focused after auth rejection",
+    );
     await assertPrivatePurged(page, "HOSTILE_PURPOSE");
     scenario = "normal";
     await unlock(page, daemonUrl, ownerToken);
-    await page.locator("#activity-nav").click();
+    await clickNavigation(page, "#activity-nav");
     await waitReady();
     mark("lifecycle-purge");
     mark("late-list-after-lock");
@@ -1245,11 +1304,14 @@ async function deepJourney({ webOrigin, daemonUrl, ownerToken }) {
     await assertPrivatePurged(page, "HOSTILE_PURPOSE");
 
     await unlock(page, daemonUrl, ownerToken);
-    await page.locator("#activity-nav").click();
+    await clickNavigation(page, "#activity-nav");
     await waitReady();
     mark("late-list-after-address-change");
     scenario = "delay-list-address";
     await refresh();
+    if (await page.locator("#daemon-address").isHidden()) {
+      await clickNavigation(page, "#connection-nav");
+    }
     await page.locator("#daemon-address").fill(`${daemonUrl}/changed`);
     while (deferred.length) deferred.shift()?.();
     scenario = "normal";
@@ -1258,9 +1320,12 @@ async function deepJourney({ webOrigin, daemonUrl, ownerToken }) {
 
     for (const lifecycle of ["pagehide", "pageshow", "controllerchange"]) {
       mark(`late-list-after-${lifecycle}`);
+      if (await page.locator("#daemon-address").isHidden()) {
+        await clickNavigation(page, "#connection-nav");
+      }
       await page.locator("#daemon-address").fill(daemonUrl);
       await unlock(page, daemonUrl, ownerToken);
-      await page.locator("#activity-nav").click();
+      await clickNavigation(page, "#activity-nav");
       await waitReady();
       scenario = `delay-list-${lifecycle}`;
       await refresh();
@@ -1326,7 +1391,7 @@ async function unavailableVaultJourney({ webOrigin, daemonUrl, ownerToken }) {
   try {
     await page.goto(`${webOrigin}/`, { waitUntil: "networkidle" });
     await unlock(page, daemonUrl, ownerToken);
-    await page.locator("#activity-nav").click();
+    await clickNavigation(page, "#activity-nav");
     await page.waitForTimeout(50);
     assert(activityRequests === 0, "unavailable vault requested Activity");
     assert(

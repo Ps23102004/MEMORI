@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { ensureNavigationVisible, clickNavigation } from "./web-navigation.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -89,6 +90,8 @@ function staticWebServer() {
     ["/index.html", ["index.html", "text/html; charset=utf-8"]],
     ["/assets/index.js", ["assets/index.js", "text/javascript; charset=utf-8"]],
     ["/assets/index.css", ["assets/index.css", "text/css; charset=utf-8"]],
+    ["/assets/astronaut.glb", ["assets/astronaut.glb", "model/gltf-binary"]],
+    ["/assets/favicon.svg", ["assets/favicon.svg", "image/svg+xml"]],
   ]);
   let expectedHost = "";
   const server = createServer((req, res) => {
@@ -102,6 +105,10 @@ function staticWebServer() {
       return fail(400);
     }
     if (url.search !== "") return fail(404);
+    if (url.pathname === "/runtime-config.json") {
+      res.writeHead(204, { "cache-control": "no-store" }).end();
+      return;
+    }
     const asset = assets.get(url.pathname);
     if (!asset) return fail(404);
     const body = readFileSync(join(webDist, asset[0]));
@@ -374,10 +381,12 @@ async function axe(page, label) {
   return result.violations.length;
 }
 async function unlock(page, daemonUrl, ownerToken) {
+  await clickNavigation(page, "#connection-nav");
   await page.locator("#daemon-address").fill(daemonUrl);
   await page.getByRole("button", { name: "Retry health check" }).click();
   await page.locator("#owner-credential").fill(ownerToken);
   await page.getByRole("button", { name: "Unlock session" }).click();
+  await clickNavigation(page, "#assistant-nav");
   await page
     .locator("#assistant-status-title")
     .getByText("Assistant Profiles active")
@@ -392,6 +401,11 @@ async function selectProfile(page) {
         .evaluate((node) => node.classList.contains("nav-locked"))),
     "unlocked Context Passport navigation is not discoverable",
   );
+  await clickNavigation(page, "#context-passport-nav");
+  await page
+    .locator('#context-passport a[href="#assistant-profiles"]')
+    .first()
+    .click();
   const row = page.locator(".assistant-row").filter({ hasText: assistantName });
   await row.click();
   await page
@@ -542,15 +556,20 @@ async function runViewport({
   });
   try {
     await page.goto(`${webOrigin}/`, { waitUntil: "networkidle" });
-    await page.getByText("Appearance", { exact: true }).click();
+    await clickNavigation(page, "#settings-nav");
+    const appearanceMenu = page.locator(".appearance-menu");
+    if (!(await appearanceMenu.evaluate((node) => node.open))) {
+      await appearanceMenu.locator("summary").click();
+    }
     if (appearance.label === "high-contrast")
       await page.locator("#high-contrast").check();
     if (appearance.label === "reduced-transparency")
       await page.locator("#reduced-transparency").check();
     if (appearance.label === "reduced-motion")
       await page.locator("#reduced-motion").check();
-    await page.getByText("Appearance", { exact: true }).click();
+    await clickNavigation(page, "#assistant-nav");
     await unlock(page, daemonUrl, ownerToken);
+    await clickNavigation(page, "#assistant-nav");
     const start = requests.length;
     if (viewport.journey && appearance.label === "light") {
       for (const id of ["context_e2e_disabled", "context_e2e_expired"]) {

@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { ensureNavigationVisible, clickNavigation } from "./web-navigation.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const daemonEntry = join(root, "apps/daemon/dist/server.js");
@@ -29,6 +30,7 @@ const publishedEvidence = join(root, "docs/screenshots/web-handoff");
 const host = "127.0.0.1";
 const updateEvidence =
   process.argv.slice(2).length === 1 && process.argv[2] === "--update-evidence";
+const syntheticOnly = process.env.MEMORI_HANDOFF_SYNTHETIC_ONLY === "1";
 if (process.argv.length !== (updateEvidence ? 3 : 2)) {
   console.error("usage: web-handoff-e2e.mjs [--update-evidence]");
   process.exit(2);
@@ -166,6 +168,8 @@ function webServer() {
     ["/index.html", ["index.html", "text/html; charset=utf-8"]],
     ["/assets/index.js", ["assets/index.js", "text/javascript; charset=utf-8"]],
     ["/assets/index.css", ["assets/index.css", "text/css; charset=utf-8"]],
+    ["/assets/astronaut.glb", ["assets/astronaut.glb", "model/gltf-binary"]],
+    ["/assets/favicon.svg", ["assets/favicon.svg", "image/svg+xml"]],
   ]);
   let authority = "";
   const server = createServer((req, res) => {
@@ -176,7 +180,12 @@ function webServer() {
     )
       return fail(400);
     const url = new URL(req.url ?? "/", `http://${authority}`);
-    if (url.search || url.hash || !assets.has(url.pathname)) return fail(404);
+    if (url.search || url.hash) return fail(404);
+    if (url.pathname === "/runtime-config.json") {
+      res.writeHead(204, { "cache-control": "no-store" }).end();
+      return;
+    }
+    if (!assets.has(url.pathname)) return fail(404);
     const [file, type] = assets.get(url.pathname);
     const body = readFileSync(join(webDist, file));
     res.writeHead(200, {
@@ -455,14 +464,43 @@ async function seed(base, token) {
   }
 }
 async function unlock(page, daemonUrl, token) {
+  if (await page.locator("#daemon-address").isHidden()) {
+    await clickNavigation(page, "#connection-nav");
+  }
   await page.locator("#daemon-address").fill(daemonUrl);
   await page.getByRole("button", { name: "Retry health check" }).click();
+  const healthTitle = page.locator("#status-title");
+  try {
+    await healthTitle.getByText("Local route available").waitFor();
+  } catch {
+    const [state, title, detail, address] = await Promise.all([
+      page.locator("#connection-page").getAttribute("data-health-state"),
+      healthTitle.textContent(),
+      page.locator("#status-detail").textContent(),
+      page.locator("#daemon-address").inputValue(),
+    ]);
+    throw new Error(
+      `health check did not settle (state=${state}; title=${JSON.stringify(title)}; detail=${JSON.stringify(detail)}; address=${JSON.stringify(address)})`,
+    );
+  }
+  if (await page.locator("#owner-credential").isHidden()) {
+    await clickNavigation(page, "#connection-nav");
+  }
   await page.locator("#owner-credential").fill(token);
   await page.getByRole("button", { name: "Unlock session" }).click();
-  await page
-    .locator("#owner-session-summary")
-    .getByText("Owner session unlocked")
-    .waitFor();
+  const summary = page.locator("#owner-session-summary");
+  try {
+    await summary.getByText("Owner session unlocked").waitFor();
+  } catch {
+    const [state, title, detail] = await Promise.all([
+      page.locator("#owner-form").getAttribute("data-session-state"),
+      summary.textContent(),
+      page.locator("#owner-session-status").textContent(),
+    ]);
+    throw new Error(
+      `owner session did not unlock (state=${state}; title=${JSON.stringify(title)}; detail=${JSON.stringify(detail)})`,
+    );
+  }
 }
 async function assertAxe(page, label) {
   const result = await new AxeBuilder({ page })
@@ -531,8 +569,8 @@ async function selectDraftRow(page, title, viewport) {
     selectionStage = "select-row";
     for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
       const row = page
-        .locator("#handoff-list")
-        .getByText(title, { exact: false })
+        .locator("#handoff-list button")
+        .filter({ hasText: title })
         .first();
       const found = await row
         .waitFor({ state: "visible", timeout: 3000 })
@@ -647,9 +685,10 @@ async function fillDraft(
   await page.locator("#hw-step-details").click();
 }
 async function openSyntheticDraft(page, daemonUrl, token, label) {
-  await page.goto(page.url());
+  // Each synthetic caller starts from a fresh document. Avoid a second reload
+  // here so the verified health transition is not raced by another bootstrap.
   await unlock(page, daemonUrl, token);
-  await page.locator("#handoff-nav").click();
+  await clickNavigation(page, "#handoff-nav");
   await page.locator("#handoff-new").click();
   await fillDraft(page, `${marker} synthetic ${label}`);
   await page.locator("#hw-review-button").click();
@@ -1033,6 +1072,9 @@ async function runSyntheticMatrix({
       lateAfterAddressChange.action,
       async () => {
         await page.locator("#handoff-preview").click();
+        if (await page.locator("#daemon-address").isHidden()) {
+          await clickNavigation(page, "#connection-nav");
+        }
         await page.locator("#daemon-address").fill("http://127.0.0.1:1");
         await lateAfterAddressChange.wait();
         await assertHandoffLocked(page);
@@ -1079,7 +1121,7 @@ async function runSyntheticMatrix({
         `${id} allowed duplicate write`,
       );
       await page.locator("#handoff-wizard-close").click();
-      await page.locator("#handoff-nav").click();
+      await clickNavigation(page, "#handoff-nav");
       assert(
         await page.locator("#handoff-new").isDisabled(),
         `${id} navigation re-enabled a duplicate write`,
@@ -1188,7 +1230,7 @@ async function runSyntheticMatrix({
           `${id} allowed duplicate write`,
         );
         await page.locator("#handoff-wizard-close").click();
-        await page.locator("#handoff-nav").click();
+        await clickNavigation(page, "#handoff-nav");
         assert(
           await page.locator("#handoff-new").isDisabled(),
           `${id} navigation re-enabled a duplicate write`,
@@ -1395,6 +1437,7 @@ async function routeGuard(page, daemonUrl, counts) {
 function assertKnownRoutes(routes) {
   const allowed = [
     /^GET \/(?:status|health)$/,
+    /^GET \/local-brain$/,
     /^GET \/v1\/owner\/handoffs(?:\?.*)?$/,
     /^GET \/v1\/owner\/handoffs\/[A-Za-z0-9_-]+$/,
     /^GET \/v1\/owner\/handoffs\/[A-Za-z0-9_-]+\/approval-preview$/,
@@ -1404,6 +1447,7 @@ function assertKnownRoutes(routes) {
     /^POST \/v1\/owner\/handoffs\/[A-Za-z0-9_-]+\/mutations$/,
     /^GET \/v1\/owner\/handoff-mutations\/[A-Za-z0-9_-]+$/,
     /^GET \/v1\/csrf$/,
+    /^GET \/v1\/owner\/memory-map$/,
     /^GET \/v1\/owner\/assistants(?:\?.*)?$/,
     /^GET \/v1\/owner\/assistants\/[A-Za-z0-9_-]+$/,
     /^GET \/v1\/owner\/proposals(?:\?.*)?$/,
@@ -1443,21 +1487,36 @@ async function runCell({
         features: [{ name: "prefers-reduced-transparency", value: "reduce" }],
       });
     }
-    await page.getByText("Appearance", { exact: true }).click();
+    await clickNavigation(page, "#settings-nav");
+    const details = page.locator(".appearance-menu");
+    if ((await details.count()) > 0) {
+      const isOpen = await details.evaluate((el) => el.hasAttribute("open"));
+      if (!isOpen) {
+        await details.locator("> summary, summary").first().click();
+      }
+    } else {
+      const summary = page.getByText("Appearance", { exact: true });
+      const isOpen = await summary.evaluate(
+        (el) => el.closest("details")?.hasAttribute("open") ?? true,
+      );
+      if (!isOpen) {
+        await summary.click();
+      }
+    }
     if (mode.label === "high-contrast")
       await page.locator("#high-contrast").check();
     if (mode.label === "reduced-transparency")
       await page.locator("#reduced-transparency").check();
     if (mode.label === "reduced-motion")
       await page.locator("#reduced-motion").check();
-    await page.getByText("Appearance", { exact: true }).click();
+    await clickNavigation(page, "#handoff-nav");
     for (const selector of required)
       await page
         .locator(selector)
         .count()
         .then((n) => assert(n === 1, `missing required selector ${selector}`));
     await unlock(page, daemonUrl, token);
-    await page.locator("#handoff-nav").click();
+    await clickNavigation(page, "#handoff-nav");
     await page.locator("#handoff-new").waitFor({ state: "visible" });
     await page.locator("#handoff-new").click();
     await page.locator("#handoff-wizard").waitFor({ state: "visible" });
@@ -1685,20 +1744,23 @@ async function main() {
       readFileSync(assistantTokenFile, "utf8").trim(),
       assistantTokenFile,
     );
-    for (const viewport of viewports)
-      for (const mode of modes)
-        cells.push(
-          await runCell({
-            webOrigin: web.origin,
-            daemonUrl: daemon.url,
-            token,
-            assistantTokenFile,
-            vault,
-            viewport,
-            mode,
-            evidenceDir: tmpEvidence,
-          }),
-        );
+    if (!syntheticOnly)
+      for (const viewport of viewports)
+        for (const mode of modes) {
+          console.log(`handoff cell ${viewport.label} ${mode.label}`);
+          cells.push(
+            await runCell({
+              webOrigin: web.origin,
+              daemonUrl: daemon.url,
+              token,
+              assistantTokenFile,
+              vault,
+              viewport,
+              mode,
+              evidenceDir: tmpEvidence,
+            }),
+          );
+        }
     const syntheticCases = await runSyntheticMatrix({
       webOrigin: web.origin,
       daemonUrl: daemon.url,
@@ -1714,7 +1776,7 @@ async function main() {
         : [],
     );
     assert(
-      cells.length === viewports.length * modes.length,
+      cells.length === (syntheticOnly ? 0 : viewports.length * modes.length),
       `viewport/mode matrix incomplete: ${cells.length}`,
     );
     assert(
@@ -1723,7 +1785,7 @@ async function main() {
     );
     evidence = {
       gate: "web-handoff-e2e",
-      coverage: true,
+      coverage: !syntheticOnly,
       viewports: viewports.length,
       modes: modes.length,
       cells,

@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { ensureNavigationVisible, clickNavigation } from "./web-navigation.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -44,6 +45,11 @@ const SEED_FUTURE_CANONICAL =
 const E_JOURNEY_DISPOSABLE_TITLE = "E_JOURNEY_DISPOSABLE_TITLE_MARKER";
 const REVIEW_E2E_DISPOSABLE_CANONICAL =
   "REVIEW_E2E_DISPOSABLE_CANONICAL_MARKER disposable record for journey expiration";
+const MEMORY_LIBRARY_PAGE_SIZE = 100;
+const PAGINATION_SEED_COUNT = MEMORY_LIBRARY_PAGE_SIZE + 1;
+const PAGINATION_MEMORY_TITLE_PREFIX = "PAGINATION_MEMORY_TITLE_MARKER_";
+const PAGINATION_MEMORY_CANONICAL =
+  "PAGINATION_MEMORY_CANONICAL_MARKER synthetic record for cursor verification.";
 const SYNTHETIC_MISSING_MEMORY_ID = "mem_missing_ref_synthetic";
 const DECISION_NOTE_MARKER = "DECISION_NOTE_E2E_VERIFICATION";
 const JOURNEY_MEMORY_TITLE = "JOURNEY_CAPTURE_TITLE_MARKER";
@@ -137,14 +143,66 @@ function boundedCapture(stream, limit = 16_384) {
   return () => value;
 }
 
+const failedRequests = [];
+const daemonResponses = [];
+const browserConsoleErrors = [];
+let daemonChildExitCode = null;
+let daemonChildExitSignal = null;
+
+function captureFailedRequest(request) {
+  let pathname = "";
+  try {
+    pathname = new URL(request.url(), "http://localhost").pathname;
+  } catch {
+    pathname = request.url().split("?")[0].split("#")[0];
+  }
+  failedRequests.push({
+    method: request.method(),
+    pathname,
+    origin: request.headers().origin ?? null,
+    corsRequestHeaders:
+      request.headers()["access-control-request-headers"] ?? null,
+    errorText: request.failure()?.errorText ?? null,
+  });
+}
+
+function captureDaemonResponse(response, daemonUrl) {
+  if (!response.url().startsWith(`${daemonUrl}/`)) return;
+  let pathname = "";
+  try {
+    pathname = new URL(response.url()).pathname;
+  } catch {
+    pathname = response.url().split("?")[0].split("#")[0];
+  }
+  const headers = response.headers();
+  daemonResponses.push({
+    status: response.status(),
+    pathname,
+    allowOrigin: headers["access-control-allow-origin"] ?? null,
+    allowCredentials: headers["access-control-allow-credentials"] ?? null,
+  });
+  if (daemonResponses.length > 48) daemonResponses.shift();
+}
+
+function captureBrowserConsole(message) {
+  if (message.type() !== "error") return;
+  const text = message.text();
+  if (text.length > 1_024) return;
+  browserConsoleErrors.push(text);
+  if (browserConsoleErrors.length > 24) browserConsoleErrors.shift();
+}
+
 function staticWebServer() {
   const assets = new Map([
     ["/", ["index.html", "text/html; charset=utf-8"]],
     ["/index.html", ["index.html", "text/html; charset=utf-8"]],
     ["/assets/index.js", ["assets/index.js", "text/javascript; charset=utf-8"]],
     ["/assets/index.css", ["assets/index.css", "text/css; charset=utf-8"]],
+    ["/assets/astronaut.glb", ["assets/astronaut.glb", "model/gltf-binary"]],
+    ["/assets/favicon.svg", ["assets/favicon.svg", "image/svg+xml"]],
   ]);
   let expectedHost = "";
+  let runtimeDaemonUrl;
   const server = createServer((request, response) => {
     const fail = (status) => {
       response.writeHead(status, {
@@ -162,6 +220,23 @@ function staticWebServer() {
       pathname = parsed.pathname;
     } catch {
       return fail(400);
+    }
+    if (pathname === "/runtime-config.json") {
+      if (runtimeDaemonUrl === undefined) {
+        response.writeHead(204, { "cache-control": "no-store" }).end();
+        return;
+      }
+      const body = Buffer.from(
+        JSON.stringify({ daemonUrl: runtimeDaemonUrl }),
+        "utf8",
+      );
+      response.writeHead(200, {
+        "cache-control": "no-store",
+        "content-type": "application/json; charset=utf-8",
+        "content-length": String(body.byteLength),
+      });
+      response.end(body);
+      return;
     }
     const asset = assets.get(pathname);
     if (asset === undefined) return fail(404);
@@ -192,6 +267,9 @@ function staticWebServer() {
     server,
     bindExpectedHost(value) {
       expectedHost = value;
+    },
+    setRuntimeDaemonUrl(value) {
+      runtimeDaemonUrl = value;
     },
   };
 }
@@ -247,7 +325,11 @@ async function startWebServer() {
   );
   const expectedHost = `${host}:${String(address.port)}`;
   instance.bindExpectedHost(expectedHost);
-  return { server: instance.server, origin: `http://${expectedHost}` };
+  return {
+    server: instance.server,
+    origin: `http://${expectedHost}`,
+    setRuntimeDaemonUrl: instance.setRuntimeDaemonUrl,
+  };
 }
 
 function waitForDaemon(child) {
@@ -301,6 +383,10 @@ async function startDaemon(vaultRoot, allowedOrigin) {
       NODE_NO_WARNINGS: "1",
     },
   });
+  child.on("exit", (code, signal) => {
+    daemonChildExitCode = code;
+    daemonChildExitSignal = signal;
+  });
   const stdout = boundedCapture(child.stdout);
   const stderr = boundedCapture(child.stderr);
   let ready;
@@ -325,6 +411,12 @@ async function startDaemon(vaultRoot, allowedOrigin) {
     stderr,
     url: `http://${host}:${String(ready.port)}`,
     port: ready.port,
+    get exitCode() {
+      return daemonChildExitCode ?? child.exitCode ?? null;
+    },
+    get signalCode() {
+      return daemonChildExitSignal ?? child.signalCode ?? null;
+    },
   };
 }
 
@@ -340,6 +432,18 @@ async function stopChild(child) {
   try {
     await within(exited, 3_000, "daemon shutdown");
   } catch {
+    // `fork()` keeps its IPC channel referenced after the daemon has closed
+    // its listener. The production process does not own that parent channel;
+    // detach it here before treating graceful shutdown as stuck.
+    if (child.connected) {
+      child.disconnect();
+      try {
+        await within(exited, 3_000, "daemon IPC shutdown");
+        return;
+      } catch {
+        // Fall through to force only when the detached daemon still lives.
+      }
+    }
     child.kill("SIGKILL");
     await within(exited, 1_000, "forced daemon shutdown");
     throw new Error("daemon required forced shutdown");
@@ -428,15 +532,64 @@ function rotateDisposableOwnerToken(vaultRoot) {
 }
 
 async function waitForText(page, selector, expected) {
-  await within(
-    page.waitForFunction(
-      ({ target, text }) =>
-        document.querySelector(target)?.textContent?.trim() === text,
-      { target: selector, text: expected },
-    ),
-    5_000,
-    `${selector} state`,
-  );
+  try {
+    await within(
+      page.waitForFunction(
+        ({ target, text }) =>
+          document.querySelector(target)?.textContent?.trim() === text,
+        { target: selector, text: expected },
+      ),
+      5_000,
+      `${selector} state == ${JSON.stringify(expected)}`,
+    );
+  } catch (error) {
+    let diagnostics = {};
+    try {
+      diagnostics = await page.evaluate(
+        (targetSel) => ({
+          targetText:
+            document.querySelector(targetSel)?.textContent?.trim() ?? null,
+          page: document.body?.dataset?.page ?? null,
+          ownerSessionSummary:
+            document
+              .querySelector("#owner-session-summary")
+              ?.textContent?.trim() ?? null,
+          libraryStatusTitle:
+            document
+              .querySelector("#library-status-title")
+              ?.textContent?.trim() ?? null,
+          libraryStatusDetail:
+            document
+              .querySelector("#library-status-detail")
+              ?.textContent?.trim() ?? null,
+        }),
+        selector,
+      );
+    } catch {}
+    const viewport = page.viewportSize();
+    try {
+      const diagDir = join(repositoryRoot, ".tmp", "diagnostic");
+      mkdirSync(diagDir, { recursive: true });
+      const safeName = selector.replace(/[^a-zA-Z0-9_-]/g, "_");
+      await page
+        .screenshot({
+          path: join(diagDir, `fail-${safeName}-${Date.now()}.png`),
+        })
+        .catch(() => {});
+    } catch {}
+    const diagnosticMessage = [
+      `${selector} state timed out waiting for ${JSON.stringify(expected)}`,
+      `  selector: ${selector}`,
+      `  expected: ${JSON.stringify(expected)}`,
+      `  actualTargetText: ${JSON.stringify(diagnostics.targetText)}`,
+      `  body.dataset.page: ${JSON.stringify(diagnostics.page)}`,
+      `  #owner-session-summary: ${JSON.stringify(diagnostics.ownerSessionSummary)}`,
+      `  #library-status-title: ${JSON.stringify(diagnostics.libraryStatusTitle)}`,
+      `  #library-status-detail: ${JSON.stringify(diagnostics.libraryStatusDetail)}`,
+      `  currentViewport: ${viewport ? `${viewport.width}x${viewport.height}` : "unknown"}`,
+    ].join("\n");
+    throw new Error(diagnosticMessage, { cause: error });
+  }
 }
 
 async function waitForTextIncludes(page, selector, fragment) {
@@ -597,6 +750,27 @@ async function seedMemoryRecord(daemonUrl, ownerToken, overrides = {}) {
   return created.memoryId;
 }
 
+async function seedPaginationFixture(daemonUrl, ownerToken) {
+  const ids = [];
+  for (let index = 0; index < PAGINATION_SEED_COUNT; index += 1) {
+    ids.push(
+      await seedMemoryRecord(daemonUrl, ownerToken, {
+        title: `${PAGINATION_MEMORY_TITLE_PREFIX}${String(index).padStart(3, "0")}`,
+        canonicalText: PAGINATION_MEMORY_CANONICAL,
+        tags: ["pagination"],
+      }),
+    );
+  }
+  await seedMemoryRecord(daemonUrl, ownerToken, {
+    title: "PAGINATION_FILTER_REFERENCE_MARKER",
+    canonicalText: "PAGINATION_FILTER_REFERENCE_CANONICAL_MARKER",
+    type: "reference",
+    sensitivity: "private",
+    tags: ["pagination-filter"],
+  });
+  return ids;
+}
+
 async function updateMemoryViaApi(
   daemonUrl,
   ownerToken,
@@ -699,10 +873,20 @@ async function assertInboxPurged(
       reviewStatusTitle,
     `${viewportLabel} review authentication truth was incorrect`,
   );
+  const reviewNav = page.locator("#review-nav");
   assert(
-    (await page.locator("#review-nav").textContent())?.trim() ===
-      "Review Inbox · locked",
+    (await reviewNav.textContent())?.trim() === "Review",
+    `${viewportLabel} navigation text was not Review`,
+  );
+  assert(
+    (await reviewNav.getAttribute("aria-label")) ===
+      "Review, owner session required",
     `${viewportLabel} navigation did not return to locked state`,
+  );
+  const reviewNavClass = (await reviewNav.getAttribute("class")) ?? "";
+  assert(
+    reviewNavClass.includes("nav-locked"),
+    `${viewportLabel} navigation did not have nav-locked class`,
   );
 }
 
@@ -819,9 +1003,25 @@ async function waitForRowCount(page, selector, expected, label) {
   );
 }
 
+async function ensureMemoryRowVisible(page, row) {
+  if (!(await row.isVisible())) {
+    await page.locator("#memory-detail-back").click();
+    await row.waitFor({ state: "visible" });
+  }
+}
+
 async function unlockMemoryLibrary(page, token) {
+  if (
+    !(await page
+      .locator("#owner-credential")
+      .isVisible()
+      .catch(() => false))
+  ) {
+    await clickNavigation(page, "#connection-nav");
+  }
   await page.locator("#owner-credential").fill(token);
   await page.getByRole("button", { name: "Unlock session" }).click();
+  await clickNavigation(page, "#memory-nav");
   await waitForText(page, "#library-status-title", "Memory Library active");
 }
 
@@ -844,11 +1044,12 @@ async function lockOwnerSessionFromUi(page) {
 async function runMemoryLightPhase(page, viewport, shots) {
   const label = viewport.label;
   if (viewport.width <= 820) {
+    await ensureNavigationVisible(page, "#memory-nav");
     assert(
       await page.locator("#memory-nav").isVisible(),
       `${label} primary navigation missing on the compact layout`,
     );
-    await page.locator("#memory-nav").click();
+    await clickNavigation(page, "#memory-nav");
     await page.locator("#library-title").scrollIntoViewIfNeeded();
     assert(
       await page.locator("#library-title").isVisible(),
@@ -1139,6 +1340,7 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
     (await serverRow.count()) === 1,
     `${label} refreshed row did not show the server title`,
   );
+  await ensureMemoryRowVisible(page, serverRow);
   await serverRow.click();
   await page
     .locator('#memory-detail-panel[data-detail-state="ready"]')
@@ -1158,6 +1360,7 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
   const disposableRow = page
     .locator(".memory-row")
     .filter({ hasText: E_JOURNEY_DISPOSABLE_TITLE });
+  await ensureMemoryRowVisible(page, disposableRow);
   await disposableRow.click();
   await page
     .locator('#memory-detail-panel[data-detail-state="ready"]')
@@ -1366,9 +1569,15 @@ async function runMemoryJourney(page, viewport, daemonUrl, ownerToken) {
   }, ownerToken);
   for (const [key, value] of storageSnapshot.localStorageEntries) {
     assert(
-      key === "memori.appearance.v1",
+      key === "memori.appearance.v1" ||
+        key === "memori.local-brain.preference.v1",
       `${label} unexpected localStorage key: ${key}`,
     );
+    if (key === "memori.local-brain.preference.v1")
+      assert(
+        value === "gemma4:e4b-mlx" || value === "gemma4:e2b-mlx",
+        `${label} local brain preference was not an approved Gemma tag`,
+      );
     assert(
       !value.includes(storageSnapshot.bearer),
       `${label} localStorage leaked the bearer`,
@@ -1416,6 +1625,9 @@ async function runViewport(
   ownerToken,
   options,
 ) {
+  process.stdout.write(
+    `\n[runViewport] ${viewport.label} (${viewport.width}x${viewport.height})\n`,
+  );
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     serviceWorkers: "block",
@@ -1431,9 +1643,17 @@ async function runViewport(
       search: url.search,
     });
   });
+  page.on("requestfailed", (request) => {
+    captureFailedRequest(request);
+  });
+  page.on("response", (response) => {
+    captureDaemonResponse(response, daemonUrl);
+  });
+  page.on("console", captureBrowserConsole);
   let axeViolationCount = 0;
   try {
     await page.goto(webOrigin, { waitUntil: "domcontentloaded" });
+    await clickNavigation(page, "#connection-nav");
     await page.locator("#daemon-address").fill(daemonUrl);
     await page.getByRole("button", { name: "Retry health check" }).click();
     await waitForText(page, "#status-title", "Local route available");
@@ -1443,6 +1663,7 @@ async function runViewport(
 
     await page.locator("#owner-credential").fill(ownerToken);
     await page.getByRole("button", { name: "Unlock session" }).click();
+    await clickNavigation(page, "#review-nav");
     await waitForText(page, "#review-status-title", "Proposal summaries ready");
     assert(
       (await page.locator("#proposal-list > li").count()) === 2,
@@ -1569,6 +1790,7 @@ async function runViewport(
 
       await page.locator("#owner-credential").fill(ownerToken);
       await page.getByRole("button", { name: "Unlock session" }).click();
+      await clickNavigation(page, "#review-nav");
       await waitForText(
         page,
         "#review-status-title",
@@ -1749,6 +1971,7 @@ async function runViewport(
     if (options.finalViewport === true) {
       await page.locator("#owner-credential").fill(ownerToken);
       await page.getByRole("button", { name: "Unlock session" }).click();
+      await clickNavigation(page, "#review-nav");
       await waitForText(
         page,
         "#review-status-title",
@@ -2031,6 +2254,9 @@ async function runSupersessionJourney(
   let axeViolationCount = 0;
   try {
     const page = await context.newPage();
+    page.on("requestfailed", (request) => {
+      captureFailedRequest(request);
+    });
     const daemonOrigin = new URL(daemonUrl).origin;
     await page.route("**/*", (route) => {
       const url = new URL(route.request().url());
@@ -2046,13 +2272,14 @@ async function runSupersessionJourney(
     });
 
     await page.goto(webOrigin, { waitUntil: "domcontentloaded" });
+    await clickNavigation(page, "#connection-nav");
     await page.fill("#daemon-address", daemonUrl);
     await page
       .getByRole("button", { name: "Retry health check", exact: true })
       .click();
     await waitForText(page, "#status-title", "Local route available");
     await unlockMemoryLibrary(page, ownerToken);
-    await page.click("#memory-nav");
+    await clickNavigation(page, "#memory-nav");
 
     const filterVal = await page.locator("#memory-status-filter").inputValue();
     assert(filterVal === "", "Default filter is all statuses");
@@ -2195,15 +2422,17 @@ async function runAppearanceScreenshots(
 ) {
   const unlockAndOpen = async (page, colorSchemePreparation) => {
     await page.goto(webOrigin, { waitUntil: "domcontentloaded" });
+    await clickNavigation(page, "#connection-nav");
     await page.locator("#daemon-address").fill(daemonUrl);
     await page.getByRole("button", { name: "Retry health check" }).click();
     await waitForText(page, "#status-title", "Local route available");
     if (colorSchemePreparation !== undefined)
       await colorSchemePreparation(page);
+    await clickNavigation(page, "#connection-nav");
     await page.locator("#owner-credential").fill(currentToken());
     await page.getByRole("button", { name: "Unlock session" }).click();
     await waitForText(page, "#library-status-title", "Memory Library active");
-    await page.locator("#memory-nav").click();
+    await clickNavigation(page, "#memory-nav");
     await assertNoHorizontalOverflow(page, "appearance screenshot state");
   };
 
@@ -2214,6 +2443,9 @@ async function runAppearanceScreenshots(
   });
   try {
     const page = await dark.newPage();
+    page.on("requestfailed", (request) => {
+      captureFailedRequest(request);
+    });
     await unlockAndOpen(page);
     await page.screenshot({
       path: join(SHOTS_DIR, "web-f1c-dark-memory-library.png"),
@@ -2228,16 +2460,280 @@ async function runAppearanceScreenshots(
   });
   try {
     const page = await contrast.newPage();
+    page.on("requestfailed", (request) => {
+      captureFailedRequest(request);
+    });
     await unlockAndOpen(page, async (target) => {
-      await target.locator(".appearance-menu > summary").click();
+      await clickNavigation(target, "#settings-nav");
+      const details = target.locator(".appearance-menu");
+      if ((await details.count()) > 0) {
+        const isOpen = await details.evaluate((el) => el.hasAttribute("open"));
+        if (!isOpen) {
+          await details.locator("> summary, summary").first().click();
+        }
+      } else {
+        const summary = target.getByText("Appearance", { exact: true });
+        const isOpen = await summary.evaluate(
+          (el) => el.closest("details")?.hasAttribute("open") ?? true,
+        );
+        if (!isOpen) {
+          await summary.click();
+        }
+      }
       await target.locator("#high-contrast").check();
-      await target.locator(".appearance-menu > summary").click();
     });
     await page.screenshot({
       path: join(SHOTS_DIR, "web-f1c-high-contrast-memory-library.png"),
     });
   } finally {
     await contrast.close();
+  }
+}
+
+async function runMemoryPaginationJourney(
+  browser,
+  webOrigin,
+  daemonUrl,
+  ownerToken,
+) {
+  await seedPaginationFixture(daemonUrl, ownerToken);
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    serviceWorkers: "block",
+  });
+  let axeViolationCount = 0;
+  try {
+    const page = await context.newPage();
+    const listRequests = [];
+    const waitForMemoryListRequest = () =>
+      page.waitForRequest(
+        (request) =>
+          request.method() === "POST" &&
+          request.url() === `${daemonUrl}/v1/owner/memories`,
+      );
+    await page.route("**/runtime-config.json", async (route) => {
+      // The editable connection ceremony can finish before an optional runtime
+      // config response. That late response must not start a second health
+      // check and close the owner session that the user just opened.
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      await route.fulfill({
+        status: 204,
+        headers: { "cache-control": "no-store" },
+      });
+    });
+    page.on("requestfailed", (request) => {
+      captureFailedRequest(request);
+    });
+    page.on("request", (request) => {
+      if (
+        request.method() !== "POST" ||
+        request.url() !== `${daemonUrl}/v1/owner/memories`
+      )
+        return;
+      try {
+        listRequests.push(JSON.parse(request.postData() ?? "{}"));
+      } catch {
+        listRequests.push({ malformed: true });
+      }
+    });
+
+    await page.goto(webOrigin, { waitUntil: "domcontentloaded" });
+    await clickNavigation(page, "#connection-nav");
+    await page.locator("#daemon-address").fill(daemonUrl);
+    await page
+      .getByRole("button", { name: "Retry health check", exact: true })
+      .click();
+    await waitForText(page, "#status-title", "Local route available");
+    await unlockMemoryLibrary(page, ownerToken);
+    await page.waitForTimeout(900);
+    assert(
+      (await page.locator("#owner-session-summary").textContent())?.trim() ===
+        "Owner session unlocked",
+      "late runtime configuration interrupted an owner session",
+    );
+
+    await waitForRowCount(
+      page,
+      "#memory-list .memory-row",
+      MEMORY_LIBRARY_PAGE_SIZE,
+      "pagination first page",
+    );
+    const firstPageIds = await page
+      .locator("#memory-list .memory-row")
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-memory-id")));
+    assert(
+      firstPageIds.length === MEMORY_LIBRARY_PAGE_SIZE &&
+        firstPageIds.every((id) => typeof id === "string" && id.length > 0) &&
+        new Set(firstPageIds).size === MEMORY_LIBRARY_PAGE_SIZE,
+      "pagination first page did not expose 100 distinct memory summaries",
+    );
+    await waitForTextIncludes(page, "#memory-page-info", "Page 1");
+    assert(
+      await page.locator("#memory-pagination").isVisible(),
+      "pagination control is hidden for a vault with more than 100 records",
+    );
+    assert(
+      await page.locator("#memory-prev-page").isDisabled(),
+      "pagination Previous is enabled on the first page",
+    );
+    assert(
+      await page.locator("#memory-next-page").isEnabled(),
+      "pagination Next is disabled on the first page",
+    );
+
+    await page.locator("#memory-next-page").click();
+    await waitForTextIncludes(page, "#memory-page-info", "Page 2");
+    await within(
+      page.waitForFunction((firstIds) => {
+        const ids = [...document.querySelectorAll("#memory-list .memory-row")]
+          .map((row) => row.getAttribute("data-memory-id"))
+          .filter((id) => typeof id === "string" && id.length > 0);
+        return ids.length > 0 && ids.every((id) => !firstIds.includes(id));
+      }, firstPageIds),
+      12_000,
+      "pagination second page",
+    );
+    const secondPageIds = await page
+      .locator("#memory-list .memory-row")
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-memory-id")));
+    assert(
+      secondPageIds.length > 0 &&
+        secondPageIds.every((id) => typeof id === "string" && id.length > 0) &&
+        secondPageIds.every((id) => !firstPageIds.includes(id)),
+      "pagination second page did not replace the first page summaries",
+    );
+    const nextRequest = listRequests.at(-1);
+    assert(
+      nextRequest?.limit === MEMORY_LIBRARY_PAGE_SIZE &&
+        nextRequest.cursor === firstPageIds.at(-1),
+      "pagination Next did not send the preceding page cursor",
+    );
+    assert(
+      await page.locator("#memory-prev-page").isEnabled(),
+      "pagination Previous is disabled on the second page",
+    );
+    await assertNoHorizontalOverflow(page, "pagination second page");
+    axeViolationCount += await axeScan(page, "pagination second page");
+
+    await page.locator("#memory-prev-page").click();
+    await waitForTextIncludes(page, "#memory-page-info", "Page 1");
+    await within(
+      page.waitForFunction((expectedIds) => {
+        const ids = [...document.querySelectorAll("#memory-list .memory-row")].map(
+          (row) => row.getAttribute("data-memory-id"),
+        );
+        return (
+          ids.length === expectedIds.length &&
+          ids.every((id, index) => id === expectedIds[index])
+        );
+      }, firstPageIds),
+      12_000,
+      "pagination first page restore",
+    );
+
+    const typeRequestPromise = waitForMemoryListRequest();
+    await page.selectOption("#memory-type-filter", "preference");
+    await typeRequestPromise;
+    await waitForTextIncludes(
+      page,
+      "#library-list-meta",
+      "matching filters",
+    );
+    const typeRequest = listRequests.at(-1);
+    assert(
+      typeRequest?.limit === MEMORY_LIBRARY_PAGE_SIZE &&
+        typeRequest.type === "preference" &&
+        typeRequest.cursor === undefined,
+      "Type filter did not issue a fresh vault query",
+    );
+    assert(
+      await page.locator("#memory-next-page").isEnabled(),
+      "Type filter did not retain a second page of matching records",
+    );
+
+    const statusRequestPromise = waitForMemoryListRequest();
+    await page.selectOption("#memory-status-filter", "active");
+    await statusRequestPromise;
+    await waitForTextIncludes(
+      page,
+      "#library-list-meta",
+      "matching filters",
+    );
+    const statusRequest = listRequests.at(-1);
+    assert(
+      statusRequest?.type === "preference" &&
+        statusRequest.status === "active" &&
+        statusRequest.cursor === undefined,
+      "Status filter did not join the fresh vault query",
+    );
+
+    const sensitivityRequestPromise = waitForMemoryListRequest();
+    await page.selectOption("#memory-sensitivity-filter", "normal");
+    await sensitivityRequestPromise;
+    await waitForTextIncludes(
+      page,
+      "#library-list-meta",
+      "matching filters",
+    );
+    const sensitivityRequest = listRequests.at(-1);
+    assert(
+      sensitivityRequest?.type === "preference" &&
+        sensitivityRequest.status === "active" &&
+        sensitivityRequest.sensitivity === "normal" &&
+        sensitivityRequest.cursor === undefined,
+      "Sensitivity filter did not join the fresh vault query",
+    );
+    const filteredFirstPageIds = await page
+      .locator("#memory-list .memory-row")
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-memory-id")));
+    const filteredNextRequestPromise = waitForMemoryListRequest();
+    await page.locator("#memory-next-page").click();
+    await filteredNextRequestPromise;
+    await waitForTextIncludes(page, "#memory-page-info", "Page 2");
+    const filteredNextRequest = listRequests.at(-1);
+    assert(
+      filteredNextRequest?.type === "preference" &&
+        filteredNextRequest.status === "active" &&
+        filteredNextRequest.sensitivity === "normal" &&
+        filteredNextRequest.cursor === filteredFirstPageIds.at(-1),
+      "Filtered pagination did not retain filters and cursor",
+    );
+
+    const queryRequestPromise = waitForMemoryListRequest();
+    await page.locator("#memory-search-input").fill(PAGINATION_MEMORY_TITLE_PREFIX);
+    await queryRequestPromise;
+    await waitForTextIncludes(
+      page,
+      "#library-list-meta",
+      "PAGINATION_MEMORY_TITLE_MARKER",
+    );
+    const clearRequestPromise = waitForMemoryListRequest();
+    await page.locator("#memory-search-clear").click();
+    await clearRequestPromise;
+    await waitForTextIncludes(
+      page,
+      "#library-list-meta",
+      "matching filters",
+    );
+    assert(
+      (await page.evaluate(() => document.activeElement?.id)) ===
+        "memory-search-input",
+      "Clearing search did not restore focus after the list refreshed",
+    );
+
+    await lockOwnerSessionFromUi(page);
+    assert(
+      await page.locator("#memory-pagination").isHidden(),
+      "pagination controls remained visible after Lock",
+    );
+
+    return {
+      firstPageCount: firstPageIds.length,
+      secondPageCount: secondPageIds.length,
+      axeViolationCount,
+    };
+  } finally {
+    await context.close();
   }
 }
 
@@ -2262,6 +2758,7 @@ const totalMemoryCounters = {
 };
 let totalComparisonReads = 0;
 const lineageEvidence = [];
+let paginationEvidence;
 let failure;
 
 try {
@@ -2269,6 +2766,7 @@ try {
   if (process.platform !== "win32") chmodSync(fixtureRoot, 0o700);
   web = await startWebServer();
   daemon = await startDaemon(fixtureRoot, web.origin);
+  web.setRuntimeDaemonUrl(daemon.url);
   ownerToken = readFileSync(ownerTokenPath(fixtureRoot), "utf8");
   assert(ownerToken.length >= 32, "owner credential fixture is unavailable");
   sensitiveTokens.push(ownerToken);
@@ -2322,6 +2820,13 @@ try {
     totalComparisonReads += result.comparisonCounter;
     for (const [key, value] of Object.entries(result.memoryCounters))
       totalMemoryCounters[key] += value;
+    // Each viewport builds and disposes a full WebGL observatory. Use a fresh
+    // browser for the next independent viewport so retained GPU work from a
+    // prior journey cannot turn the next static-document load into a timeout.
+    if (index < VIEWPORTS.length - 1) {
+      await browser.close();
+      browser = await chromium.launch({ headless: true });
+    }
   }
   const lineageIds = await seedSupersessionFixture(
     daemon.url,
@@ -2348,6 +2853,13 @@ try {
     daemon.url,
     () => currentOwnerTokenValue,
   );
+  paginationEvidence = await runMemoryPaginationJourney(
+    browser,
+    web.origin,
+    daemon.url,
+    currentOwnerTokenValue,
+  );
+  totalAxeViolations += paginationEvidence.axeViolationCount;
 } catch (error) {
   failure = error;
 } finally {
@@ -2384,13 +2896,66 @@ try {
 }
 
 if (failure !== undefined) {
+  const daemonExitCode = daemonChildExitCode ?? daemon?.child?.exitCode ?? null;
+  const daemonExitSignal =
+    daemonChildExitSignal ?? daemon?.child?.signalCode ?? null;
+  const daemonStderr =
+    typeof daemon?.stderr === "function" ? daemon.stderr().slice(0, 4096) : "";
+  const daemonStdout =
+    typeof daemon?.stdout === "function" ? daemon.stdout().slice(0, 4096) : "";
+    const diagnostics = [
+    `daemon child exit code: ${String(daemonExitCode)}`,
+    `daemon child exit signal: ${String(daemonExitSignal)}`,
+    `daemonExitCode: ${JSON.stringify(daemonExitCode)}`,
+    `daemonExitSignal: ${JSON.stringify(daemonExitSignal)}`,
+    `failed requests: ${JSON.stringify(failedRequests)}`,
+    `failedRequests: ${JSON.stringify(failedRequests)}`,
+    `daemon responses: ${JSON.stringify(daemonResponses)}`,
+    `daemonResponses: ${JSON.stringify(daemonResponses)}`,
+    `browser console errors: ${JSON.stringify(browserConsoleErrors)}`,
+    `browserConsoleErrors: ${JSON.stringify(browserConsoleErrors)}`,
+    `daemon stderr: ${daemonStderr}`,
+    `daemon stdout: ${daemonStdout}`,
+    `daemonStderr: ${JSON.stringify(daemonStderr)}`,
+    `daemonStdout: ${JSON.stringify(daemonStdout)}`,
+  ].join("\n");
   const raw =
     failure instanceof Error
       ? (failure.stack ?? failure.message)
       : String(failure);
-  let safe = raw;
-  for (const token of sensitiveTokens)
-    safe = safe.replaceAll(token, "[redacted]");
+  let safe = `${raw}\n${diagnostics}`;
+  for (const token of sensitiveTokens) {
+    if (token) safe = safe.replaceAll(token, "[redacted]");
+  }
+  for (const marker of MEMORY_ONLY_MARKERS) {
+    if (marker) safe = safe.replaceAll(marker, "[redacted]");
+  }
+  for (const marker of DETAIL_ONLY_MARKERS) {
+    if (marker) safe = safe.replaceAll(marker, "[redacted]");
+  }
+  if (failure instanceof Error) {
+    let sanitizedMessage = `${failure.message}\n${diagnostics}`;
+    for (const token of sensitiveTokens) {
+      if (token)
+        sanitizedMessage = sanitizedMessage.replaceAll(token, "[redacted]");
+    }
+    for (const marker of MEMORY_ONLY_MARKERS) {
+      if (marker)
+        sanitizedMessage = sanitizedMessage.replaceAll(marker, "[redacted]");
+    }
+    for (const marker of DETAIL_ONLY_MARKERS) {
+      if (marker)
+        sanitizedMessage = sanitizedMessage.replaceAll(marker, "[redacted]");
+    }
+    failure.message = sanitizedMessage;
+    failure.daemonChildExitCode = daemonExitCode;
+    failure.daemonChildExitSignal = daemonExitSignal;
+    failure.daemonExitCode = daemonExitCode;
+    failure.daemonExitSignal = daemonExitSignal;
+    failure.failedRequests = failedRequests;
+    failure.daemonStderr = daemonStderr;
+    failure.daemonStdout = daemonStdout;
+  }
   process.stderr.write(`web review e2e failed: ${safe}\n`);
   process.exit(1);
 }
@@ -2420,6 +2985,7 @@ writeFileSync(
       comparisonReads: totalComparisonReads,
       memory,
       lineageEvidence,
+      paginationEvidence,
       cleanup: "completed",
     },
     null,

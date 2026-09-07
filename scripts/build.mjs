@@ -56,6 +56,9 @@ const packages = {
       ["apps/web/index.html", "index.html", "static"],
       ["apps/web/src/main.ts", "assets/index.js", "browser"],
       ["apps/web/src/styles.css", "assets/index.css", "css"],
+      ["apps/web/assets/astronaut.glb", "assets/astronaut.glb", "static"],
+      ["apps/web/assets/favicon.svg", "assets/favicon.svg", "static"],
+      ["THIRD_PARTY_ASSETS.md", "THIRD_PARTY_ASSETS.md", "static"],
     ],
   },
 };

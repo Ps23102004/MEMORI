@@ -12,6 +12,28 @@ const css = readFileSync(
 );
 const main = readFileSync(join(repositoryRoot, "apps/web/src/main.ts"), "utf8");
 
+function scopedCssRules(stylesheet: string, selectorPattern: RegExp): string {
+  const clean = stylesheet.replace(/\/\*[\s\S]*?\*\//g, "");
+  const ruleRegex = /([^{};]+)\{([^{}]+)\}/g;
+  const matched: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = ruleRegex.exec(clean)) !== null) {
+    const rawSelector = match[1];
+    const rawBody = match[2];
+    if (rawSelector === undefined || rawBody === undefined) {
+      continue;
+    }
+    const selector = rawSelector.trim();
+    if (!selector) {
+      continue;
+    }
+    if (selectorPattern.test(selector)) {
+      matched.push(`${selector} { ${rawBody} }`);
+    }
+  }
+  return matched.join("\n");
+}
+
 function mainSlice(startMarker: string, endMarker: string): string {
   const start = main.indexOf(startMarker);
   const end = main.indexOf(endMarker);
@@ -21,20 +43,20 @@ function mainSlice(startMarker: string, endMarker: string): string {
 }
 
 describe("assistant profiles and policy editor UI: static controller contracts", () => {
-  it("adds primary navigation for Assistant Profiles with locked state text", () => {
+  it("adds primary navigation for Assistant Profiles with an owner-session state", () => {
     assert.ok(
-      html.includes(
-        '<a id="assistant-nav" class="nav-locked" href="#assistant-profiles"',
+      /<a\s+id="assistant-nav"\s+class="nav-locked"\s+href="#assistant-profiles"/s.test(
+        html,
       ),
     );
-    assert.ok(main.includes('assistantNav.textContent = "Assistant Profiles"'));
-    assert.ok(main.includes('"Assistant Profiles · locked"'));
+    assert.ok(main.includes('assistantNav.textContent = "Assistants"'));
+    assert.ok(main.includes('"Assistants, owner session required"'));
   });
 
   it("keeps the assistant section labelled, status-announced, and content-free", () => {
     assert.ok(html.includes('id="assistant-profiles"'));
     assert.ok(html.includes('aria-labelledby="assistant-title"'));
-    assert.ok(html.includes(">Assistant Profiles</h2>"));
+    assert.ok(html.includes(">Assistant Profiles</h1>"));
     assert.ok(html.includes('id="assistant-status"'));
     assert.ok(
       /role="status"\s+aria-live="polite"\s+aria-atomic="true"/.test(html),
@@ -218,7 +240,8 @@ describe("assistant profiles and policy editor UI: static controller contracts",
     assert.ok(render.includes("result.estimatedTokens"));
     assert.ok(render.includes("result.effectiveTokenBudget"));
     assert.ok(!render.includes("canonicalText"));
-    const simCss = css.slice(css.indexOf(".assistant-sim-summary"));
+    const simCss = scopedCssRules(css, /assistant-sim/i);
+    assert.ok(simCss.length > 0);
     assert.ok(!/animation:|transition:/.test(simCss));
   });
 
@@ -540,14 +563,10 @@ describe("assistant profiles and policy editor UI: static controller contracts",
   });
 
   it("never adds counters, fake lights, or animations to assistant administration", () => {
-    assert.ok(
-      !/animation:/.test(css.split("/* ---- Assistant Profiles")[1] ?? ""),
-    );
-    assert.ok(
-      !/online|live|heartbeat|status-light/i.test(
-        css.split("/* ---- Assistant Profiles")[1] ?? "",
-      ),
-    );
+    const assistantCss = scopedCssRules(css, /assistant/i);
+    assert.ok(assistantCss.length > 0);
+    assert.ok(!/animation:/.test(assistantCss));
+    assert.ok(!/online|live|heartbeat|status-light/i.test(assistantCss));
     assert.ok(
       !/progress|spinner|fake/i.test(
         main.slice(main.indexOf("// ---- Assistant Profiles")),

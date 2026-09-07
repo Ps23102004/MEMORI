@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { ensureNavigationVisible, clickNavigation } from "./web-navigation.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -91,6 +92,8 @@ function staticWebServer() {
     ["/index.html", ["index.html", "text/html; charset=utf-8"]],
     ["/assets/index.js", ["assets/index.js", "text/javascript; charset=utf-8"]],
     ["/assets/index.css", ["assets/index.css", "text/css; charset=utf-8"]],
+    ["/assets/astronaut.glb", ["assets/astronaut.glb", "model/gltf-binary"]],
+    ["/assets/favicon.svg", ["assets/favicon.svg", "image/svg+xml"]],
   ]);
   let expectedHost = "";
   const server = createServer((request, response) => {
@@ -114,6 +117,10 @@ function staticWebServer() {
       pathname = new URL(request.url ?? "", `http://${expectedHost}`).pathname;
     } catch {
       fail(400);
+      return;
+    }
+    if (pathname === "/runtime-config.json") {
+      response.writeHead(204, { "cache-control": "no-store" }).end();
       return;
     }
     const asset = assets.get(pathname);
@@ -362,7 +369,10 @@ function assistantRouteCounters(requests) {
     assistantConnectionTests: 0,
     assistantSimulations: 0,
     assistantCsrfCeremonies: 0,
+    localBrainDiscoveries: 0,
+    memoryMapReads: 0,
     unexpected: 0,
+    unexpectedPaths: [],
   };
   for (const { method, pathname } of requests) {
     if (pathname === "/v1/owner/assistants" && method === "GET")
@@ -405,7 +415,14 @@ function assistantRouteCounters(requests) {
       counters.assistantMutationStatusReads += 1;
     else if (pathname === "/v1/csrf" && method === "GET")
       counters.assistantCsrfCeremonies += 1;
-    else counters.unexpected += 1;
+    else if (pathname === "/local-brain" && method === "GET")
+      counters.localBrainDiscoveries += 1;
+    else if (pathname === "/v1/owner/memory-map" && method === "GET")
+      counters.memoryMapReads += 1;
+    else {
+      counters.unexpected += 1;
+      counters.unexpectedPaths.push(`${method} ${pathname}`);
+    }
   }
   return counters;
 }
@@ -500,11 +517,29 @@ async function waitForRowCount(page, selector, expected, label) {
 }
 
 async function unlockOwnerSession(page, token, daemonUrl) {
+  await clickNavigation(page, "#connection-nav");
   await page.locator("#daemon-address").fill(daemonUrl);
   await page.getByRole("button", { name: "Retry health check" }).click();
   await waitForText(page, "#status-title", "Local route available");
+  await page
+    .locator(
+      '#local-brain-panel[data-state="ready"], #local-brain-panel[data-state="degraded"], #local-brain-panel[data-state="error"]',
+    )
+    .waitFor({ state: "attached" });
+  const memoryMapResponse = page.waitForResponse(
+    (response) =>
+      response.url() === `${daemonUrl}/v1/owner/memory-map` &&
+      response.request().method() === "GET",
+    { timeout: 12_000 },
+  );
   await page.locator("#owner-credential").fill(token);
   await page.getByRole("button", { name: "Unlock session" }).click();
+  const memoryMap = await memoryMapResponse;
+  assert(
+    memoryMap.status() === 200,
+    `owner memory map returned ${memoryMap.status()} after unlock`,
+  );
+  await clickNavigation(page, "#assistant-nav");
   await waitForText(
     page,
     "#assistant-status-title",
@@ -538,11 +573,12 @@ async function lockOwnerSessionFromUi(page) {
 async function runAssistantLightPhase(page, viewport, shots) {
   const label = viewport.label;
   if (viewport.width <= 820) {
+    await ensureNavigationVisible(page, "#assistant-nav");
     assert(
       await page.locator("#assistant-nav").isVisible(),
       `${label} primary navigation missing on the compact layout`,
     );
-    await page.locator("#assistant-nav").click();
+    await clickNavigation(page, "#assistant-nav");
     await page.locator("#assistant-title").scrollIntoViewIfNeeded();
     assert(
       await page.locator("#assistant-title").isVisible(),
@@ -1171,13 +1207,26 @@ async function assertOwnerStorageIsClean(page, daemonUrl, ownerToken, label) {
   );
   const localKeys = Object.keys(surface.local);
   assert(
-    localKeys.every((key) => key === "memori.appearance.v1"),
+    localKeys.every(
+      (key) =>
+        key === "memori.appearance.v1" ||
+        key === "memori.local-brain.preference.v1",
+    ),
     `${label} unexpected localStorage keys: ${localKeys.join(", ")}`,
+  );
+  const localBrainPreference = surface.local["memori.local-brain.preference.v1"];
+  assert(
+    localBrainPreference === undefined ||
+      localBrainPreference === "gemma4:e4b-mlx" ||
+      localBrainPreference === "gemma4:e2b-mlx",
+    `${label} local brain preference was not an approved Gemma tag`,
   );
   assert(surface.session.length === 0, `${label} sessionStorage was not empty`);
   assert(
     surface.search === "" &&
-      (surface.hash === "" || surface.hash === "#assistant-profiles"),
+      (surface.hash === "" ||
+        surface.hash === "#assistant-profiles" ||
+        surface.hash === "#signal-bridge"),
     `${label} document location carries unexpected state`,
   );
 }
@@ -1328,7 +1377,7 @@ async function main() {
       const counters = result.counters;
       assert(
         counters.unexpected === 0,
-        `${result.label} captured unexpected daemon routes: ${counters.unexpected}`,
+        `${result.label} captured unexpected daemon routes: ${counters.unexpected} (${counters.unexpectedPaths.join(", ")})`,
       );
       if (result.label === JOURNEY.label) {
         const expected = {
@@ -1341,6 +1390,8 @@ async function main() {
           assistantConnectionTests: 3,
           assistantSimulations: 1,
           assistantCsrfCeremonies: 13,
+          localBrainDiscoveries: 0,
+          memoryMapReads: 0,
         };
         for (const [key, value] of Object.entries(expected)) {
           assert(
@@ -1359,6 +1410,8 @@ async function main() {
           assistantConnectionTests: 0,
           assistantSimulations: 0,
           assistantCsrfCeremonies: 0,
+          localBrainDiscoveries: 0,
+          memoryMapReads: 0,
         };
         for (const [key, value] of Object.entries(expected)) {
           assert(

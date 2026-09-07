@@ -37,6 +37,9 @@ export function initRecoveryUi({ getSession }: InitRecoveryUiOptions): void {
   const section = document.querySelector<HTMLElement>("#recovery");
   const statusEl = document.querySelector<HTMLElement>("#recovery-status");
   const workspace = document.querySelector<HTMLElement>("#recovery-workspace");
+  const lockedBrief = document.querySelector<HTMLElement>(
+    "#recovery-locked-brief",
+  );
 
   if (!navAnchor || !section || !statusEl || !workspace) {
     throw new Error("Required recovery UI elements missing from DOM");
@@ -106,12 +109,16 @@ export function initRecoveryUi({ getSession }: InitRecoveryUiOptions): void {
     const available = Boolean(session && !session.closed);
 
     if (!available || isLocked) {
-      navAnchor!.textContent = "Recovery \u00B7 locked";
+      navAnchor!.textContent = "Recovery";
+      navAnchor!.setAttribute("aria-label", "Recovery, owner session required");
       workspace!.hidden = true;
+      if (lockedBrief) lockedBrief.hidden = false;
       disableAllControls();
     } else {
       navAnchor!.textContent = "Recovery";
+      navAnchor!.removeAttribute("aria-label");
       workspace!.hidden = false;
+      if (lockedBrief) lockedBrief.hidden = true;
       updateControlStates();
     }
   }

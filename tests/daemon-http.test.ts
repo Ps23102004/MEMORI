@@ -19,6 +19,7 @@ import {
   type CreateDaemonOptions,
   type DaemonServer,
 } from "@memori/daemon";
+import type { LocalInferenceProvider } from "@memori/inference";
 import {
   contentHashOf,
   MAX_MEMORY_RECORD_BYTES,
@@ -512,6 +513,134 @@ async function assertPortReusable(port: number): Promise<void> {
 describe(
   "daemon HTTP boundary",
   () => {
+    it(
+      "exposes only the compact local brain inventory without owner authorization",
+      async () => {
+        const f = await fixture();
+        try {
+          const localBrain = await request(f.daemon, "GET", "/local-brain");
+          assert.eq(localBrain.status, 200);
+          assert.eq(jsonBody(localBrain), {
+            ok: false,
+            provider: "none",
+            activeModel: null,
+            models: [],
+            loopback: true,
+          });
+          const body = localBrain.body.toString("utf8");
+          for (const forbidden of [
+            f.ownerToken,
+            f.assistantToken,
+            "vaultId",
+            "counts",
+            "indexRevision",
+          ])
+            assert.ok(!body.includes(forbidden), `local brain leaked ${forbidden}`);
+
+          const original = f.authority.localBrain.bind(f.authority);
+          f.authority.localBrain = async () => {
+            throw new Error("model-provider-secret-must-not-escape");
+          };
+          const failed = await request(f.daemon, "GET", "/local-brain");
+          assert.eq(failed.status, 500);
+          assert.ok(
+            !failed.body.toString("utf8").includes("model-provider-secret"),
+          );
+          f.authority.localBrain = original;
+        } finally {
+          await f.close();
+        }
+      },
+      ["integration", "security"],
+    );
+
+    it(
+      "canonicalizes provider model aliases before exposing the local brain inventory",
+      async () => {
+        const base = fs.mkdtempSync(path.join(os.tmpdir(), "memori-local-brain-"));
+        const root = path.join(base, "vault");
+        let daemon: DaemonServer | undefined;
+        try {
+          const provider: LocalInferenceProvider & { model: string } = {
+            id: "ollama",
+            model: "gemma4:e4b-mlx",
+            async health() {
+              return { ok: true, provider: "ollama" };
+            },
+            async listModels() {
+              return [
+                {
+                  id: "gemma4:e4b-mlx:latest",
+                  tag: "gemma4:e4b-mlx:latest",
+                  kind: "generation" as const,
+                },
+                {
+                  id: "internal-local-alias",
+                  tag: "gemma4:e2b-mlx:owner-build",
+                  kind: "generation" as const,
+                },
+                {
+                  id: "unrelated-private-model",
+                  tag: "unrelated-private-model",
+                  kind: "generation" as const,
+                },
+              ];
+            },
+            async generateStructured<T>() {
+              throw new Error("not used by public model discovery") as T;
+            },
+          };
+          const authority = new Authority({
+            root,
+            createIfMissing: true,
+            provider,
+            providerHealth: { ok: true, provider: "ollama" },
+          });
+          authority.open();
+          daemon = await createDaemonServer(authority, {
+            host: "127.0.0.1",
+            port: 0,
+          });
+
+          const response = await request(daemon, "GET", "/local-brain");
+          assert.eq(response.status, 200);
+          assert.eq(jsonBody(response), {
+            ok: true,
+            provider: "ollama",
+            activeModel: "gemma4:e4b-mlx",
+            models: [
+              {
+                id: "gemma4:e4b-mlx",
+                tag: "gemma4:e4b-mlx",
+                kind: "generation",
+              },
+              {
+                id: "gemma4:e2b-mlx",
+                tag: "gemma4:e2b-mlx",
+                kind: "generation",
+              },
+            ],
+            loopback: true,
+          });
+          const publicBody = response.body.toString("utf8");
+          for (const forbidden of [
+            ":latest",
+            "owner-build",
+            "internal-local-alias",
+            "unrelated-private-model",
+          ])
+            assert.ok(
+              !publicBody.includes(forbidden),
+              `local brain disclosed provider alias ${forbidden}`,
+            );
+        } finally {
+          if (daemon !== undefined) await daemon.stop();
+          fs.rmSync(base, { recursive: true, force: true });
+        }
+      },
+      ["integration", "security"],
+    );
+
     it(
       "binds only exact loopback hosts and formats IPv6 URLs",
       async () => {

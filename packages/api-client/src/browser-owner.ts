@@ -107,6 +107,8 @@ const OWNER_MEMORY_DETAIL_RESPONSE_BYTES = 512 * 1024;
 const OWNER_MEMORY_MUTATION_RESPONSE_BYTES = 64 * 1024;
 const OWNER_MEMORY_MUTATION_STATUS_RESPONSE_BYTES = 64 * 1024;
 const OWNER_MEMORY_HISTORY_RESPONSE_BYTES = 256 * 1024;
+const OWNER_MEMORY_MAP_RESPONSE_BYTES = 512 * 1024;
+const OWNER_MEMORY_RERANK_RESPONSE_BYTES = 128 * 1024;
 const OWNER_ASSISTANT_LIST_RESPONSE_BYTES = 512 * 1024;
 const OWNER_ASSISTANT_DETAIL_RESPONSE_BYTES = 512 * 1024;
 const OWNER_ASSISTANT_MUTATION_RESPONSE_BYTES = 64 * 1024;
@@ -629,6 +631,9 @@ export interface BrowserOwnerMemorySearchRequest {
   limit?: number;
   cursor?: string;
   query?: string;
+  type?: BrowserOwnerMemoryType;
+  status?: BrowserOwnerMemorySummary["status"];
+  sensitivity?: BrowserOwnerSensitivity;
 }
 
 export interface BrowserOwnerMemoryListResult {
@@ -704,6 +709,79 @@ export interface BrowserOwnerMemoryDetailResult {
   vaultRevision: string;
   memory: BrowserOwnerMemoryDetailRecord;
   contentIncluded: true;
+}
+
+export interface BrowserOwnerMemoryClusterAggregate {
+  clusterId: string;
+  label: string;
+  count: number;
+  typeCounts: Record<string, number>;
+  scopeCounts: Record<string, number>;
+  sensitivityCounts: Record<string, number>;
+  statusCounts: Record<string, number>;
+  recency: {
+    newestCreatedAt: string | null;
+    oldestCreatedAt: string | null;
+    newestUpdatedAt: string | null;
+    oldestUpdatedAt: string | null;
+  };
+  importance: { min: number; max: number; avg: number };
+}
+
+export interface BrowserOwnerMemoryMapResult {
+  kind: "owner_memory_map";
+  schema: "memori-owner-memory-map/1";
+  schemaVersion: 1;
+  vaultId: string;
+  vaultRevision: string;
+  total: number;
+  counts: {
+    byType: Record<string, number>;
+    byScope: Record<string, number>;
+    bySensitivity: Record<string, number>;
+    byStatus: Record<string, number>;
+  };
+  clusters: Record<string, BrowserOwnerMemoryClusterAggregate>;
+}
+
+export interface BrowserOwnerMemoryRerankRequest {
+  query: string;
+  candidateIds?: string[];
+  model?: "gemma4:e4b-mlx" | "gemma4:e2b-mlx";
+}
+
+const LOCAL_BRAIN_MODEL_TAGS = new Set([
+  "gemma4:e4b-mlx",
+  "gemma4:e2b-mlx",
+]);
+
+export interface BrowserOwnerMemoryRerankResult {
+  kind: "owner_memory_rerank";
+  schema: "memori-owner-memory-rerank/1";
+  vaultId: string;
+  vaultRevision: string;
+  query: string;
+  items: Array<{
+    id: string;
+    score: number;
+    deterministicScore: number;
+    relevance?: number;
+    rationaleCode?: string;
+  }>;
+  diagnostic: {
+    applied: boolean;
+    provider: string;
+    model?: string;
+    candidateCount: number;
+    fallbackReason?:
+      | "provider_disabled"
+      | "provider_unavailable"
+      | "model_unavailable"
+      | "provider_error"
+      | "malformed_output"
+      | "input_limit_exceeded";
+    durationMs: number;
+  };
 }
 
 export type BrowserOwnerErrorCode =
@@ -866,6 +944,13 @@ export interface BrowserOwnerSession {
     memoryId: string,
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerMemoryDetailResult>>;
+  ownerMemoryMap(
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMapResult>>;
+  ownerMemoryRerank(
+    request: BrowserOwnerMemoryRerankRequest,
+    options?: BrowserOwnerRequestOptions,
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryRerankResult>>;
   assistantProfiles(
     options?: BrowserOwnerRequestOptions,
   ): Promise<BrowserOwnerResult<BrowserOwnerAssistantProfileListResult>>;
@@ -2742,6 +2827,19 @@ function sensitivity(value: unknown): BrowserOwnerSensitivity | undefined {
     : undefined;
 }
 
+function memoryStatus(
+  value: unknown,
+): BrowserOwnerMemorySummary["status"] | undefined {
+  return value === "proposed" ||
+    value === "active" ||
+    value === "disputed" ||
+    value === "superseded" ||
+    value === "expired" ||
+    value === "deleted"
+    ? value
+    : undefined;
+}
+
 function proposalStatus(
   value: unknown,
 ): BrowserOwnerProposalStatus | undefined {
@@ -3681,6 +3779,316 @@ function parseBrowserOwnerMemoryDetailResult(
     memory: m as unknown as BrowserOwnerMemoryDetailRecord,
     contentIncluded: true,
   };
+}
+
+function parseOwnerMemoryCountMap(
+  value: unknown,
+  maximum: number,
+): Record<string, number> | undefined {
+  if (!isRecord(value) || Object.keys(value).length > 64) return;
+  const counts: Record<string, number> = {};
+  for (const [key, rawCount] of Object.entries(value)) {
+    if (boundedUtf8(key, 128) === undefined) return;
+    const count = nonnegativeInteger(rawCount);
+    if (count === undefined || count > maximum) return;
+    counts[key] = count;
+  }
+  return counts;
+}
+
+function parseBrowserOwnerMemoryMapResult(
+  value: unknown,
+): BrowserOwnerMemoryMapResult | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "schemaVersion",
+    "vaultId",
+    "vaultRevision",
+    "total",
+    "counts",
+    "clusters",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_memory_map" ||
+    row.schema !== "memori-owner-memory-map/1" ||
+    row.schemaVersion !== 1
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 10);
+  const total = nonnegativeInteger(row.total);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    !/^(?:0|[1-9]\d{0,9})$/.test(vaultRevision) ||
+    Number(vaultRevision) > 2_147_483_647 ||
+    total === undefined ||
+    total > 10_000_000 ||
+    !isRecord(row.counts) ||
+    !isRecord(row.clusters)
+  )
+    return;
+  const counts = exactRecord(row.counts, [
+    "byType",
+    "byScope",
+    "bySensitivity",
+    "byStatus",
+  ]);
+  if (counts === undefined) return;
+  const byType = parseOwnerMemoryCountMap(counts.byType, total);
+  const byScope = parseOwnerMemoryCountMap(counts.byScope, total);
+  const bySensitivity = parseOwnerMemoryCountMap(counts.bySensitivity, total);
+  const byStatus = parseOwnerMemoryCountMap(counts.byStatus, total);
+  if (
+    byType === undefined ||
+    byScope === undefined ||
+    bySensitivity === undefined ||
+    byStatus === undefined
+  )
+    return;
+  const sum = (map: Record<string, number>): number =>
+    Object.values(map).reduce((totalCount, count) => totalCount + count, 0);
+  if (
+    sum(byType) !== total ||
+    sum(byScope) !== total ||
+    sum(bySensitivity) !== total ||
+    sum(byStatus) !== total ||
+    Object.keys(row.clusters).length > 64
+  )
+    return;
+  const clusters: Record<string, BrowserOwnerMemoryClusterAggregate> = {};
+  for (const [clusterId, rawCluster] of Object.entries(row.clusters)) {
+    if (!/^type-[a-f0-9]{16}$/.test(clusterId) || !isRecord(rawCluster)) return;
+    const cluster = exactRecord(rawCluster, [
+      "clusterId",
+      "label",
+      "count",
+      "typeCounts",
+      "scopeCounts",
+      "sensitivityCounts",
+      "statusCounts",
+      "recency",
+      "importance",
+    ]);
+    if (cluster === undefined || cluster.clusterId !== clusterId) return;
+    const count = nonnegativeInteger(cluster.count);
+    const label = boundedUtf8(cluster.label, 128);
+    if (
+      count === undefined ||
+      count > total ||
+      label === undefined ||
+      !isRecord(cluster.recency) ||
+      !isRecord(cluster.importance)
+    )
+      return;
+    const typeCounts = parseOwnerMemoryCountMap(cluster.typeCounts, count);
+    const scopeCounts = parseOwnerMemoryCountMap(cluster.scopeCounts, count);
+    const sensitivityCounts = parseOwnerMemoryCountMap(
+      cluster.sensitivityCounts,
+      count,
+    );
+    const statusCounts = parseOwnerMemoryCountMap(cluster.statusCounts, count);
+    if (
+      typeCounts === undefined ||
+      scopeCounts === undefined ||
+      sensitivityCounts === undefined ||
+      statusCounts === undefined ||
+      sum(typeCounts) !== count ||
+      sum(scopeCounts) !== count ||
+      sum(sensitivityCounts) !== count ||
+      sum(statusCounts) !== count
+    )
+      return;
+    const recency = exactRecord(cluster.recency, [
+      "newestCreatedAt",
+      "oldestCreatedAt",
+      "newestUpdatedAt",
+      "oldestUpdatedAt",
+    ]);
+    const importance = exactRecord(cluster.importance, ["min", "max", "avg"]);
+    if (recency === undefined || importance === undefined) return;
+    const recencyValues = [
+      recency.newestCreatedAt,
+      recency.oldestCreatedAt,
+      recency.newestUpdatedAt,
+      recency.oldestUpdatedAt,
+    ];
+    if (
+      recencyValues.some(
+        (stamp) => stamp !== null && canonicalIso(stamp) === undefined,
+      )
+    )
+      return;
+    const min = unit(importance.min);
+    const max = unit(importance.max);
+    const avg = unit(importance.avg);
+    if (min === undefined || max === undefined || avg === undefined) return;
+    if (min > avg || avg > max) return;
+    clusters[clusterId] = {
+      clusterId,
+      label,
+      count,
+      typeCounts,
+      scopeCounts,
+      sensitivityCounts,
+      statusCounts,
+      recency: {
+        newestCreatedAt: recency.newestCreatedAt as string | null,
+        oldestCreatedAt: recency.oldestCreatedAt as string | null,
+        newestUpdatedAt: recency.newestUpdatedAt as string | null,
+        oldestUpdatedAt: recency.oldestUpdatedAt as string | null,
+      },
+      importance: { min, max, avg },
+    };
+  }
+  const result: BrowserOwnerMemoryMapResult = {
+    kind: "owner_memory_map",
+    schema: "memori-owner-memory-map/1",
+    schemaVersion: 1,
+    vaultId,
+    vaultRevision,
+    total,
+    counts: { byType, byScope, bySensitivity, byStatus },
+    clusters,
+  };
+  return new TextEncoder().encode(JSON.stringify(result)).byteLength <=
+    OWNER_MEMORY_MAP_RESPONSE_BYTES
+    ? result
+    : undefined;
+}
+
+function parseBrowserOwnerMemoryRerankResult(
+  value: unknown,
+): BrowserOwnerMemoryRerankResult | undefined {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "query",
+    "items",
+    "diagnostic",
+  ]);
+  if (
+    row === undefined ||
+    row.kind !== "owner_memory_rerank" ||
+    row.schema !== "memori-owner-memory-rerank/1" ||
+    !Array.isArray(row.items) ||
+    row.items.length > 32 ||
+    !isRecord(row.diagnostic)
+  )
+    return;
+  const vaultId = proposalId(row.vaultId);
+  const vaultRevision = boundedUtf8(row.vaultRevision, 10);
+  const query = boundedUtf8(row.query, 2_048);
+  if (
+    vaultId === undefined ||
+    vaultRevision === undefined ||
+    query === undefined
+  )
+    return;
+  const items: BrowserOwnerMemoryRerankResult["items"] = [];
+  for (const rawItem of row.items) {
+    const item = exactRecord(
+      rawItem,
+      ["id", "score", "deterministicScore"],
+      ["relevance", "rationaleCode"],
+    );
+    if (item === undefined) return;
+    const id = proposalId(item.id);
+    const score = unit(item.score);
+    const deterministicScore = unit(item.deterministicScore);
+    if (
+      id === undefined ||
+      score === undefined ||
+      deterministicScore === undefined
+    )
+      return;
+    const parsed: BrowserOwnerMemoryRerankResult["items"][number] = {
+      id,
+      score,
+      deterministicScore,
+    };
+    if (Object.hasOwn(item, "relevance")) {
+      const relevance = unit(item.relevance);
+      if (relevance === undefined) return;
+      parsed.relevance = relevance;
+    }
+    if (Object.hasOwn(item, "rationaleCode")) {
+      if (
+        item.rationaleCode !== "semantic_match" &&
+        item.rationaleCode !== "context_match" &&
+        item.rationaleCode !== "weak_match" &&
+        item.rationaleCode !== "no_match"
+      )
+        return;
+      parsed.rationaleCode = item.rationaleCode;
+    }
+    items.push(parsed);
+  }
+  if (new Set(items.map((item) => item.id)).size !== items.length) return;
+  const diagnostic = exactRecord(
+    row.diagnostic,
+    ["applied", "provider", "candidateCount", "durationMs"],
+    ["model", "fallbackReason"],
+  );
+  if (diagnostic === undefined || typeof diagnostic.applied !== "boolean")
+    return;
+  const provider = boundedUtf8(diagnostic.provider, 64);
+  const candidateCount = nonnegativeInteger(diagnostic.candidateCount);
+  const durationMs = nonnegativeInteger(diagnostic.durationMs);
+  if (
+    provider === undefined ||
+    candidateCount === undefined ||
+    candidateCount > 32 ||
+    durationMs === undefined ||
+    durationMs > 120_000 ||
+    candidateCount !== items.length
+  )
+    return;
+  const parsedDiagnostic: BrowserOwnerMemoryRerankResult["diagnostic"] = {
+    applied: diagnostic.applied,
+    provider,
+    candidateCount,
+    durationMs,
+  };
+  if (Object.hasOwn(diagnostic, "model")) {
+    const model = boundedUtf8(diagnostic.model, 128);
+    if (model === undefined) return;
+    parsedDiagnostic.model = model;
+  }
+  if (Object.hasOwn(diagnostic, "fallbackReason")) {
+    if (
+      diagnostic.fallbackReason !== "provider_disabled" &&
+      diagnostic.fallbackReason !== "provider_unavailable" &&
+      diagnostic.fallbackReason !== "model_unavailable" &&
+      diagnostic.fallbackReason !== "provider_error" &&
+      diagnostic.fallbackReason !== "malformed_output" &&
+      diagnostic.fallbackReason !== "input_limit_exceeded"
+    )
+      return;
+    parsedDiagnostic.fallbackReason = diagnostic.fallbackReason;
+  }
+  if (
+    parsedDiagnostic.applied ===
+    (parsedDiagnostic.fallbackReason !== undefined)
+  )
+    return;
+  const result: BrowserOwnerMemoryRerankResult = {
+    kind: "owner_memory_rerank",
+    schema: "memori-owner-memory-rerank/1",
+    vaultId,
+    vaultRevision,
+    query,
+    items,
+    diagnostic: parsedDiagnostic,
+  };
+  return new TextEncoder().encode(JSON.stringify(result)).byteLength <=
+    OWNER_MEMORY_RERANK_RESPONSE_BYTES
+    ? result
+    : undefined;
 }
 
 const ASSISTANT_SCOPE_KINDS = [
@@ -6887,6 +7295,7 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
   readonly baseUrl: string;
   #token: string | undefined;
   readonly #fetchImpl: typeof fetch;
+  readonly #sendOriginHeader: boolean;
   readonly #defaultTimeoutMs: number;
   readonly #idleTimeoutMs: number;
   readonly #pageOrigin: string;
@@ -6904,8 +7313,9 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
     this.baseUrl = baseUrl;
     this.#token = credential;
     this.#fetchImpl = options.fetchImpl ?? globalThis.fetch;
-    // A real browser attaches Origin automatically; the session sends the
-    // exact page origin explicitly so the daemon CSRF ceremony binds to it.
+    // Browsers own the protected Origin header for CORS requests. The explicit
+    // test adapter needs it because a mocked fetch does not synthesize one.
+    this.#sendOriginHeader = options.fetchImpl !== undefined;
     this.#pageOrigin = options.pageOrigin;
     this.#defaultTimeoutMs =
       options.timeoutMs ?? DEFAULT_BROWSER_OWNER_TIMEOUT_MS;
@@ -7408,6 +7818,21 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
           return failure("invalid_options");
         reqBody.query = request.query;
       }
+      if (request.type !== undefined) {
+        const type = memoryType(request.type);
+        if (type === undefined) return failure("invalid_options");
+        reqBody.type = type;
+      }
+      if (request.status !== undefined) {
+        const status = memoryStatus(request.status);
+        if (status === undefined) return failure("invalid_options");
+        reqBody.status = status;
+      }
+      if (request.sensitivity !== undefined) {
+        const level = sensitivity(request.sensitivity);
+        if (level === undefined) return failure("invalid_options");
+        reqBody.sensitivity = level;
+      }
     }
     const csrf = await this.#request(
       "GET",
@@ -7448,6 +7873,83 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       (value: unknown) => parseBrowserOwnerMemoryDetailResult(value, id),
       options,
       false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async ownerMemoryMap(
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryMapResult>> {
+    if (this.closed) return failure("session_closed");
+    const result = await this.#request(
+      "GET",
+      "/v1/owner/memory-map",
+      undefined,
+      OWNER_MEMORY_MAP_RESPONSE_BYTES,
+      parseBrowserOwnerMemoryMapResult,
+      options,
+      false,
+    );
+    if (result.ok) this.#touch();
+    return result;
+  }
+
+  async ownerMemoryRerank(
+    request: BrowserOwnerMemoryRerankRequest,
+    options: BrowserOwnerRequestOptions = {},
+  ): Promise<BrowserOwnerResult<BrowserOwnerMemoryRerankResult>> {
+    if (this.closed) return failure("session_closed");
+    if (!isRecord(request)) return failure("invalid_options");
+    const query = boundedUtf8(request.query, 2_048);
+    if (query === undefined) return failure("invalid_options");
+    let candidateIds: string[] | undefined;
+    if (request.candidateIds !== undefined) {
+      if (
+        !Array.isArray(request.candidateIds) ||
+        request.candidateIds.length === 0 ||
+        request.candidateIds.length > 32
+      )
+        return failure("invalid_options");
+      const parsedCandidateIds = request.candidateIds.map((id) =>
+        proposalId(id),
+      );
+      if (
+        parsedCandidateIds.some((id) => id === undefined) ||
+        new Set(parsedCandidateIds).size !== parsedCandidateIds.length
+      )
+        return failure("invalid_options");
+      candidateIds = parsedCandidateIds as string[];
+    }
+    const model = request.model;
+    if (model !== undefined && !LOCAL_BRAIN_MODEL_TAGS.has(model))
+      return failure("invalid_options");
+    const csrf = await this.#request(
+      "GET",
+      "/v1/csrf",
+      undefined,
+      CSRF_RESPONSE_BYTES,
+      parseCsrf,
+      options,
+      false,
+    );
+    if (!csrf.ok) return csrf;
+    const body: BrowserOwnerMemoryRerankRequest = {
+      query,
+      ...(candidateIds === undefined
+        ? {}
+        : { candidateIds: candidateIds as string[] }),
+      ...(model === undefined ? {} : { model }),
+    };
+    const result = await this.#request(
+      "POST",
+      "/v1/owner/memory-rerank",
+      body,
+      OWNER_MEMORY_RERANK_RESPONSE_BYTES,
+      parseBrowserOwnerMemoryRerankResult,
+      options,
+      false,
+      csrf.value,
     );
     if (result.ok) this.#touch();
     return result;
@@ -8616,6 +9118,8 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       | `/v1/owner/proposals/${string}/decision`
       | "/v1/owner/memories"
       | `/v1/owner/memories/${string}`
+      | "/v1/owner/memory-map"
+      | "/v1/owner/memory-rerank"
       | "/v1/owner/memories/create"
       | `/v1/owner/memories/${string}/mutation`
       | `/v1/owner/memories/${string}/history`
@@ -8696,7 +9200,7 @@ class BrowserOwnerSessionImpl implements BrowserOwnerSession {
       const headers: Record<string, string> = {
         accept: "application/json",
         authorization: `Bearer ${token}`,
-        origin: this.#pageOrigin,
+        ...(this.#sendOriginHeader ? { origin: this.#pageOrigin } : {}),
       };
       if (this.#cookies.size > 0) {
         const pairs = [...this.#cookies.entries()].map(

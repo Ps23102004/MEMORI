@@ -243,7 +243,8 @@ export function initHandoffUi({ getSession }: Dependencies): void {
       button.disabled = true;
     });
     nav.classList.add("nav-locked");
-    nav.textContent = "Handoffs · locked";
+    nav.textContent = "Handoffs";
+    nav.setAttribute("aria-label", "Handoffs, owner session required");
     status.textContent = "Owner session locked. Handoff data was cleared.";
   };
   const capsuleFields = (
@@ -1331,6 +1332,7 @@ export function initHandoffUi({ getSession }: Dependencies): void {
       workspace.hidden = false;
       nav.classList.remove("nav-locked");
       nav.textContent = "Handoffs";
+      nav.removeAttribute("aria-label");
       refresh.disabled = false;
       create.disabled = pendingOutcome !== undefined || writeActive;
       void load();

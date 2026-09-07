@@ -45,6 +45,12 @@ export {
 } from "./auth.ts";
 export { runDaemon, readDaemonEnv, type DaemonEnv } from "./server.ts";
 export {
+  rerankOwnerMemoryRecords,
+  validateOwnerMemoryRerankRequest,
+  type OwnerMemoryRerankRequest,
+  type OwnerMemoryRerankResult,
+} from "./owner-memory-rerank.ts";
+export {
   probeAssistantConnection,
   EXPECTED_ASSISTANT_TOOL_NAMES,
   CONNECTION_TEST_MIN_TIMEOUT_MS,

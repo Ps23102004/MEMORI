@@ -16,6 +16,20 @@ export interface BrowserHealth {
   loopback: true;
 }
 
+export interface BrowserLocalBrainModel {
+  id: string;
+  tag: string;
+  kind: "generation";
+}
+
+export interface BrowserLocalBrain {
+  ok: boolean;
+  provider: string;
+  activeModel: string | null;
+  models: BrowserLocalBrainModel[];
+  loopback: true;
+}
+
 export type BrowserHealthErrorCode =
   | "invalid_base_url"
   | "invalid_options"
@@ -35,6 +49,10 @@ export interface BrowserHealthError {
 
 export type BrowserHealthResult =
   | { ok: true; health: BrowserHealth }
+  | { ok: false; error: BrowserHealthError };
+
+export type BrowserLocalBrainResult =
+  | { ok: true; localBrain: BrowserLocalBrain }
   | { ok: false; error: BrowserHealthError };
 
 export interface BrowserHealthOptions {
@@ -59,7 +77,10 @@ const ERROR_MESSAGES: Record<BrowserHealthErrorCode, string> = {
   malformed_response: "The health endpoint returned an invalid response.",
 };
 
-function failure(code: BrowserHealthErrorCode): BrowserHealthResult {
+function failure(code: BrowserHealthErrorCode): {
+  ok: false;
+  error: BrowserHealthError;
+} {
   return { ok: false, error: { code, message: ERROR_MESSAGES[code] } };
 }
 
@@ -133,6 +154,68 @@ function parseHealth(value: unknown): BrowserHealth | undefined {
     provider: value.provider,
     vaultState: value.vaultState,
     version: value.version,
+    loopback: true,
+  };
+}
+
+function boundedString(value: unknown, maximum: number): string | undefined {
+  return typeof value === "string" && value.length <= maximum ? value : undefined;
+}
+
+function approvedLocalModel(value: unknown): string | undefined {
+  return value === "gemma4:e4b-mlx" || value === "gemma4:e2b-mlx"
+    ? value
+    : undefined;
+}
+
+function parseLocalBrain(value: unknown): BrowserLocalBrain | undefined {
+  if (!isRecord(value)) return;
+  const keys = Object.keys(value).sort();
+  const expected = ["activeModel", "loopback", "models", "ok", "provider"];
+  if (
+    keys.length !== expected.length ||
+    keys.some((key, index) => key !== expected[index]) ||
+    typeof value.ok !== "boolean" ||
+    boundedString(value.provider, 64) === undefined ||
+    (value.activeModel !== null && approvedLocalModel(value.activeModel) === undefined) ||
+    value.loopback !== true ||
+    !Array.isArray(value.models) ||
+    value.models.length > 8
+  )
+    return;
+
+  const models: BrowserLocalBrainModel[] = [];
+  for (const raw of value.models) {
+    if (!isRecord(raw)) return;
+    const modelKeys = Object.keys(raw).sort();
+    const expectedModelKeys = ["id", "kind", "tag"];
+    if (
+      modelKeys.length !== expectedModelKeys.length ||
+      modelKeys.some((key, index) => key !== expectedModelKeys[index]) ||
+      approvedLocalModel(raw.id) === undefined ||
+      approvedLocalModel(raw.tag) === undefined ||
+      raw.kind !== "generation"
+    )
+      return;
+    models.push({
+      id: approvedLocalModel(raw.id)!,
+      tag: approvedLocalModel(raw.tag)!,
+      kind: "generation",
+    });
+  }
+
+  const activeModel = value.activeModel as string | null;
+  if (
+    activeModel !== null &&
+    !models.some((model) => model.id === activeModel || model.tag === activeModel)
+  )
+    return;
+
+  return {
+    ok: value.ok,
+    provider: value.provider as string,
+    activeModel,
+    models,
     loopback: true,
   };
 }
@@ -255,6 +338,77 @@ export async function fetchBrowserHealth(
     return health === undefined
       ? failure("malformed_response")
       : { ok: true, health };
+  } finally {
+    globalThis.clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
+/**
+ * Reads the daemon's compact local-model inventory. Like health, this is a
+ * bodyless credential-free loopback GET and never invokes inference.
+ */
+export async function fetchBrowserLocalBrain(
+  baseUrl: string,
+  options: BrowserHealthOptions = {},
+): Promise<BrowserLocalBrainResult> {
+  const base = normalizeBrowserLoopbackBaseUrl(baseUrl);
+  if (base === undefined) return failure("invalid_base_url");
+
+  const timeoutMs = options.timeoutMs ?? DEFAULT_BROWSER_HEALTH_TIMEOUT_MS;
+  const maximum =
+    options.maxResponseBytes ?? DEFAULT_BROWSER_HEALTH_MAX_RESPONSE_BYTES;
+  if (!positiveSafeInteger(timeoutMs) || !positiveSafeInteger(maximum))
+    return failure("invalid_options");
+  if (options.signal?.aborted) return failure("aborted");
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const onCallerAbort = () => controller.abort();
+  options.signal?.addEventListener("abort", onCallerAbort, { once: true });
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const localBrainUrl = `${base}/local-brain`;
+  try {
+    let response: Response;
+    try {
+      response = await (options.fetchImpl ?? globalThis.fetch)(localBrainUrl, {
+        method: "GET",
+        credentials: "omit",
+        redirect: "error",
+        signal: controller.signal,
+      });
+    } catch {
+      if (timedOut) return failure("timeout");
+      if (options.signal?.aborted) return failure("aborted");
+      return failure("unreachable_or_origin_not_configured");
+    }
+
+    if (response.redirected || response.type === "opaqueredirect")
+      return failure("redirect_rejected");
+    if (response.url !== "" && response.url !== localBrainUrl)
+      return failure("redirect_rejected");
+    if (!response.ok) return failure("http_error");
+
+    const body = await readBoundedBody(response, maximum);
+    if (timedOut) return failure("timeout");
+    if (options.signal?.aborted) return failure("aborted");
+    if (body === "too_large") return failure("response_too_large");
+    if (body === "invalid") return failure("malformed_response");
+
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) as unknown;
+    } catch {
+      return failure("malformed_response");
+    }
+    const localBrain = parseLocalBrain(decoded);
+    return localBrain === undefined
+      ? failure("malformed_response")
+      : { ok: true, localBrain };
   } finally {
     globalThis.clearTimeout(timer);
     options.signal?.removeEventListener("abort", onCallerAbort);

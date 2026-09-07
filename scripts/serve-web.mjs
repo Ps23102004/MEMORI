@@ -23,6 +23,43 @@ if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
   process.exit(2);
 }
 
+function configuredLoopbackDaemonUrl(value) {
+  if (value === undefined || value === "") return undefined;
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return undefined;
+  }
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
+  if (
+    parsed.protocol !== "http:" ||
+    !loopbackHosts.has(hostname) ||
+    parsed.port === "" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.pathname !== "/" ||
+    parsed.search !== "" ||
+    parsed.hash !== ""
+  )
+    return undefined;
+  return parsed.href.slice(0, -1);
+}
+
+const configuredDaemonUrl = configuredLoopbackDaemonUrl(
+  process.env.MEMORI_WEB_DAEMON_URL,
+);
+if (process.env.MEMORI_WEB_DAEMON_URL !== undefined && configuredDaemonUrl === undefined) {
+  process.stderr.write(
+    "web failed: MEMORI_WEB_DAEMON_URL must be an exact HTTP loopback URL with an explicit port\n",
+  );
+  process.exit(2);
+}
+const runtimeConfig = Buffer.from(
+  JSON.stringify({ daemonUrl: configuredDaemonUrl ?? null }),
+  "utf8",
+);
+
 const build = spawnSync(
   process.execPath,
   [join(repositoryRoot, "scripts/build.mjs"), "web"],
@@ -40,6 +77,8 @@ const assets = new Map([
   ["/index.html", ["index.html", "text/html; charset=utf-8"]],
   ["/assets/index.js", ["assets/index.js", "text/javascript; charset=utf-8"]],
   ["/assets/index.css", ["assets/index.css", "text/css; charset=utf-8"]],
+  ["/assets/astronaut.glb", ["assets/astronaut.glb", "model/gltf-binary"]],
+  ["/assets/favicon.svg", ["assets/favicon.svg", "image/svg+xml"]],
 ]);
 // Chromium rejects bracketed IPv6 literals in connect-src. When the listener
 // is explicitly bound to ::1, expose it through localhost so the browser can
@@ -64,6 +103,24 @@ const server = createServer((request, response) => {
     pathname = parsed.pathname;
   } catch {
     return fail(400);
+  }
+  if (pathname === "/runtime-config.json") {
+    response.writeHead(200, {
+      "cache-control": "no-store",
+      "content-length": String(runtimeConfig.byteLength),
+      "content-security-policy":
+        "default-src 'none'; script-src 'self'; style-src 'self'; " +
+        "img-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; " +
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "content-type": "application/json; charset=utf-8",
+      "cross-origin-opener-policy": "same-origin",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+    });
+    if (request.method === "HEAD") response.end();
+    else response.end(runtimeConfig);
+    return;
   }
   const asset = assets.get(pathname);
   if (asset === undefined) return fail(404);

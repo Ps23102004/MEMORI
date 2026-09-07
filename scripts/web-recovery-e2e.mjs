@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
+import { ensureNavigationVisible, clickNavigation } from "./web-navigation.mjs";
 import { AxeBuilder } from "@axe-core/playwright";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -83,6 +84,8 @@ function webServer() {
     ["/index.html", ["index.html", "text/html; charset=utf-8"]],
     ["/assets/index.js", ["assets/index.js", "text/javascript; charset=utf-8"]],
     ["/assets/index.css", ["assets/index.css", "text/css; charset=utf-8"]],
+    ["/assets/astronaut.glb", ["assets/astronaut.glb", "model/gltf-binary"]],
+    ["/assets/favicon.svg", ["assets/favicon.svg", "image/svg+xml"]],
   ]);
   let authority = "";
   const server = createServer((req, res) => {
@@ -94,7 +97,12 @@ function webServer() {
       return fail(400);
     }
     const url = new URL(req.url ?? "/", `http://${authority}`);
-    if (url.search || url.hash || !assets.has(url.pathname)) return fail(404);
+    if (url.search || url.hash) return fail(404);
+    if (url.pathname === "/runtime-config.json") {
+      res.writeHead(204, { "cache-control": "no-store" }).end();
+      return;
+    }
+    if (!assets.has(url.pathname)) return fail(404);
     const [file, type] = assets.get(url.pathname);
     const body = readFileSync(join(webDist, file));
     res.writeHead(200, {
@@ -369,9 +377,9 @@ async function unlockRecoverySession(page, webOrigin, daemonUrl, token) {
   await navAnchor.waitFor({ state: "attached", timeout: 10000 });
   const initialNav = await navAnchor.innerText();
   assert(
-    initialNav.includes("Recovery \u00B7 locked") ||
-      initialNav.includes("locked"),
-    `Nav must be locked initially, got: ${initialNav}`,
+    initialNav.trim() === "Recovery" &&
+      ((await navAnchor.getAttribute("class")) ?? "").includes("nav-locked"),
+    `Nav must retain its locked state without changing its visible label, got: ${initialNav}`,
   );
   await assert(
     await page.locator("#recovery-workspace").isHidden(),
@@ -379,6 +387,9 @@ async function unlockRecoverySession(page, webOrigin, daemonUrl, token) {
   );
 
   const addressInput = page.locator("#daemon-address");
+  if (await addressInput.isHidden()) {
+    await clickNavigation(page, "#connection-nav");
+  }
   await addressInput.fill(daemonUrl);
   await addressInput.dispatchEvent("change");
 
@@ -396,6 +407,9 @@ async function unlockRecoverySession(page, webOrigin, daemonUrl, token) {
   await waitForText(statusTitle, "Local route available", 15000);
 
   const credInput = page.locator("#owner-credential");
+  if (await credInput.isHidden()) {
+    await clickNavigation(page, "#connection-nav");
+  }
   await credInput.fill(token);
 
   const unlockBtn = page.locator(
@@ -403,8 +417,10 @@ async function unlockRecoverySession(page, webOrigin, daemonUrl, token) {
   );
   await unlockBtn.first().click();
 
+  await ensureNavigationVisible(page, navAnchor);
+  assert(await navAnchor.isVisible(), "Recovery nav anchor must be visible");
   await waitForText(navAnchor, "Recovery", 10000);
-  await navAnchor.click();
+  await clickNavigation(page, navAnchor);
 
   const workspace = page.locator("#recovery-workspace");
   await workspace.waitFor({ state: "visible", timeout: 10000 });
@@ -412,6 +428,7 @@ async function unlockRecoverySession(page, webOrigin, daemonUrl, token) {
 
 async function applyAppearanceMode(page, mode) {
   if (["highcontrast", "reducedtransparency", "reducedmotion"].includes(mode)) {
+    await clickNavigation(page, "#settings-nav");
     const details = page.locator(".appearance-menu");
     const summary = details.locator("> summary");
     const isOpen = await details.evaluate((el) => el.hasAttribute("open"));
@@ -435,14 +452,7 @@ async function applyAppearanceMode(page, mode) {
       `Appearance checkbox ${selector} must be checked`,
     );
 
-    const stillOpen = await details.evaluate((el) => el.hasAttribute("open"));
-    if (stillOpen) {
-      await summary.click();
-    }
-    assert(
-      !(await details.evaluate((el) => el.hasAttribute("open"))),
-      "Appearance menu must be closed",
-    );
+    await clickNavigation(page, "#recovery-nav");
 
     const attrCorresponds = await page.evaluate((m) => {
       const root = document.documentElement;
@@ -477,7 +487,18 @@ async function runAxeAudit(page, contextLabel) {
   );
   if (seriousOrCritical.length > 0) {
     const serialized = seriousOrCritical
-      .map((v) => `${v.id} [${v.impact}]: ${v.help}`)
+      .map((v) => {
+        const nodes = (v.nodes || [])
+          .map((n) => {
+            const target = Array.isArray(n.target)
+              ? n.target.flat(Infinity).join(" ")
+              : String(n.target || "unknown");
+            const summary = n.failureSummary ? ` | ${n.failureSummary}` : "";
+            return `target: ${target}${summary}`;
+          })
+          .join("; ");
+        return `${v.id} [${v.impact}]: ${v.help}${nodes ? ` -> nodes: ${nodes}` : ""}`;
+      })
       .join("; ");
     throw new Error(
       `Axe accessibility violation in ${contextLabel}: ${serialized}`,

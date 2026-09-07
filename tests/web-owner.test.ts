@@ -860,6 +860,16 @@ describe(
           memoryListCalls++;
           const headers = init.headers as Record<string, string>;
           assert.eq(headers["x-csrf-token"], CSRF_TOKEN);
+          assert.eq(
+            String(init.body),
+            JSON.stringify({
+              limit: 10,
+              query: "Test",
+              type: "preference",
+              status: "active",
+              sensitivity: "normal",
+            }),
+          );
           return jsonResponse(MEMORY_LIST);
         }
         if (
@@ -872,7 +882,13 @@ describe(
         throw new Error(`unexpected fetch: ${url}`);
       });
 
-      const listRes = await session.memoryList({ limit: 10, query: "Test" });
+      const listRes = await session.memoryList({
+        limit: 10,
+        query: "Test",
+        type: "preference",
+        status: "active",
+        sensitivity: "normal",
+      });
       assert.ok(listRes.ok);
       if (!listRes.ok) throw new Error("memoryList failed");
       assert.eq(listRes.value.total, 1);

@@ -47,6 +47,9 @@ import {
   renderMemoryReviewMetadata,
   createSelectedMemoryComparison,
 } from "./review-enhancements.js";
+import { initMemoryLens } from "./memory-lens.js";
+import { initAppShell } from "./app-shell.js";
+import { initObservatoryDetails } from "./observatory-details.js";
 
 type HealthViewState =
   | "loading"
@@ -80,6 +83,9 @@ type OwnerSessionState =
   | "malformed"
   | "cancelled"
   | "unknown";
+
+type LocalBrainPreference = "gemma4:e4b-mlx" | "gemma4:e2b-mlx";
+type BrowserOwnerMemoryStatus = BrowserOwnerMemorySummary["status"];
 
 type ReviewFailureState =
   | "authentication-rejected"
@@ -182,6 +188,9 @@ const libraryQuickCaptureBtn = required<HTMLButtonElement>(
 const libraryStatus = required<HTMLElement>("#library-status");
 const libraryStatusTitle = required<HTMLElement>("#library-status-title");
 const libraryStatusDetail = required<HTMLElement>("#library-status-detail");
+const libraryUnlockSearch = required<HTMLButtonElement>(
+  "#library-unlock-search",
+);
 const ownerLibrarySession = required<HTMLElement>("#owner-library-session");
 const memorySearchInput = required<HTMLInputElement>("#memory-search-input");
 const memorySearchClear = required<HTMLButtonElement>("#memory-search-clear");
@@ -530,6 +539,7 @@ const deleteSubmit = required<HTMLButtonElement>("#delete-submit");
 const deleteCancel = required<HTMLButtonElement>("#delete-cancel");
 
 let libraryEpoch = 0;
+const MEMORY_LIBRARY_PAGE_SIZE = 100;
 let activeLibraryListRequest: AbortController | undefined;
 let activeLibraryDetailRequest: AbortController | undefined;
 let activeLibraryHistoryRequest: AbortController | undefined;
@@ -548,9 +558,167 @@ let selectedMemoryId: string | undefined;
 let selectedMemoryRecord: BrowserOwnerMemoryDetailRecord | undefined;
 let selectedMemoryButton: HTMLButtonElement | undefined;
 let currentSearchQuery = "";
+let libraryPageIndex = 0;
+let libraryPageCursors: Array<string | undefined> = [undefined];
+let libraryHasNextPage = false;
+let libraryControlsReady = false;
 let searchDebounceTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
+let restoreSearchFocusAfterList = false;
+let activeLibraryRerankRequest: AbortController | undefined;
+let librarySemanticStatus: "idle" | "ranking" | "applied" | "deterministic" =
+  "idle";
 let activeModal: HTMLElement | undefined;
 let modalReturnFocus: HTMLElement | undefined;
+
+const MEMORY_FILTER_TYPES: readonly BrowserOwnerMemoryType[] = [
+  "identity",
+  "preference",
+  "boundary",
+  "project",
+  "decision",
+  "procedure",
+  "commitment",
+  "relationship",
+  "correction",
+  "temporary",
+  "handoff",
+  "reference",
+];
+const MEMORY_FILTER_STATUSES: readonly BrowserOwnerMemoryStatus[] = [
+  "proposed",
+  "active",
+  "disputed",
+  "superseded",
+  "expired",
+  "deleted",
+];
+const MEMORY_FILTER_SENSITIVITIES: readonly BrowserOwnerSensitivity[] = [
+  "normal",
+  "personal",
+  "private",
+  "highly_sensitive",
+];
+
+/**
+ * The Lens receives aggregate-only memory field information. Keeping this
+ * adapter local to the web app means the 3D scene never needs record ids,
+ * titles, or canonical text for its density pass.
+ */
+interface MemoryLensFieldDetail {
+  mode: "owner-map" | "representative-page";
+  total: number;
+  loaded: number;
+  knownTotal: number;
+  truncated: boolean;
+  clusters: Array<{ clusterId: string; label: string; count: number }>;
+  byType: Record<string, number>;
+}
+
+function publishMemoryLensField(detail: MemoryLensFieldDetail | null): void {
+  window.dispatchEvent(
+    new CustomEvent<MemoryLensFieldDetail | null>("memori-memory-map", {
+      detail,
+    }),
+  );
+}
+
+function representativeMemoryLensField(
+  list: BrowserOwnerMemoryListResult,
+): MemoryLensFieldDetail {
+  const byType: Record<string, number> = {};
+  for (const memory of list.memories) {
+    byType[memory.type] = (byType[memory.type] ?? 0) + 1;
+  }
+  return {
+    mode: "representative-page",
+    total: list.memories.length,
+    loaded: list.memories.length,
+    knownTotal: list.total,
+    truncated: list.truncated,
+    clusters: Object.entries(byType).map(([label, count]) => ({
+      clusterId: `type:${label}`,
+      label,
+      count,
+    })),
+    byType,
+  };
+}
+
+function normalizeMemoryLensMap(
+  value: unknown,
+  loaded: number,
+): MemoryLensFieldDetail | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (
+    candidate.kind !== "owner_memory_map" ||
+    typeof candidate.total !== "number" ||
+    !Number.isSafeInteger(candidate.total) ||
+    candidate.total < 0 ||
+    candidate.total > 10_000_000 ||
+    typeof candidate.clusters !== "object" ||
+    candidate.clusters === null ||
+    Array.isArray(candidate.clusters)
+  )
+    return undefined;
+  const clusterRecord = candidate.clusters as Record<string, unknown>;
+  const clusters: MemoryLensFieldDetail["clusters"] = [];
+  for (const [clusterId, raw] of Object.entries(clusterRecord).slice(0, 128)) {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const cluster = raw as Record<string, unknown>;
+    if (
+      typeof cluster.label !== "string" ||
+      typeof cluster.count !== "number" ||
+      !Number.isSafeInteger(cluster.count) ||
+      cluster.count < 0
+    )
+      continue;
+    clusters.push({
+      clusterId,
+      label: cluster.label.slice(0, 96),
+      count: cluster.count,
+    });
+  }
+  const counts = candidate.counts;
+  const byType =
+    counts !== null &&
+    typeof counts === "object" &&
+    !Array.isArray(counts) &&
+    (counts as Record<string, unknown>).byType !== null &&
+    typeof (counts as Record<string, unknown>).byType === "object" &&
+    !Array.isArray((counts as Record<string, unknown>).byType)
+      ? ((counts as Record<string, unknown>).byType as Record<string, number>)
+      : {};
+  return {
+    mode: "owner-map",
+    total: candidate.total,
+    loaded,
+    knownTotal: candidate.total,
+    truncated: false,
+    clusters,
+    byType,
+  };
+}
+
+async function loadMemoryLensMap(
+  session: BrowserOwnerSession,
+  fallback: BrowserOwnerMemoryListResult,
+): Promise<void> {
+  const fallbackDetail = representativeMemoryLensField(fallback);
+  publishMemoryLensField(fallbackDetail);
+  try {
+    const result = await session.ownerMemoryMap();
+    if (ownerSession !== session || session.closed || !result.ok) return;
+    const normalized = normalizeMemoryLensMap(
+      result.value,
+      fallback.memories.length,
+    );
+    if (normalized) publishMemoryLensField(normalized);
+  } catch {
+    // The representative page remains visible and truthfully labeled.
+  }
+}
 
 const theme = required<HTMLSelectElement>("#theme");
 const highContrast = required<HTMLInputElement>("#high-contrast");
@@ -560,11 +728,20 @@ const reducedMotion = required<HTMLInputElement>("#reduced-motion");
 let activeRequest: AbortController | undefined;
 let activeOwnerRequest: AbortController | undefined;
 let ownerSession: BrowserOwnerSession | undefined;
+let preferredLocalBrainModel: LocalBrainPreference | undefined;
 let ownerSessionCloseUnsubscribe: (() => void) | undefined;
 let lastVerifiedHealthBase: string | undefined;
+let healthIntentEpoch = 0;
 let activeReviewListRequest: AbortController | undefined;
 let activeReviewDetailRequest: AbortController | undefined;
 let reviewListSnapshot: BrowserOwnerProposalList | undefined;
+
+window.addEventListener("memori-local-brain-preference", (event) => {
+  const detail = (event as CustomEvent<{ model?: unknown }>).detail;
+  if (detail?.model === "gemma4:e4b-mlx" || detail?.model === "gemma4:e2b-mlx")
+    preferredLocalBrainModel = detail.model;
+  else if (detail?.model === undefined) preferredLocalBrainModel = undefined;
+});
 let selectedProposalId: string | undefined;
 let selectedProposalButton: HTMLButtonElement | undefined;
 let reviewEpoch = 0;
@@ -759,14 +936,27 @@ function renderOwnerState(
   status?: BrowserOwnerStatus,
 ): void {
   const copy = ownerSessionCopy(state, status);
+  document.body.dataset.ownerState = state;
   ownerForm.dataset.sessionState = state;
   ownerSessionSummary.textContent = copy.title;
   ownerSessionStatus.textContent = copy.detail;
   ownerWorkflowSession.textContent = copy.workflow;
   ownerLibrarySession.textContent = copy.workflow;
+  window.dispatchEvent(new CustomEvent("memori-owner-state", { detail: { state } }));
 
-  const opening = state === "opening";
+ const opening = state === "opening";
   const unlocked = state === "unlocked";
+  for (const action of document.querySelectorAll<HTMLAnchorElement>(
+    "[data-locked-label][data-unlocked-label]",
+  )) {
+    action.setAttribute(
+      "href",
+      unlocked ? "#assistant-profiles" : "#signal-bridge",
+    );
+    action.textContent = unlocked
+      ? (action.dataset.unlockedLabel ?? action.textContent)
+      : (action.dataset.lockedLabel ?? action.textContent);
+  }
   ownerCredential.disabled = opening || unlocked;
   ownerUnlock.disabled = opening || unlocked;
   ownerUnlock.setAttribute("aria-busy", String(opening));
@@ -775,10 +965,7 @@ function renderOwnerState(
 
   quickCaptureNavBtn.disabled = !unlocked;
   libraryQuickCaptureBtn.disabled = !unlocked;
-  memorySearchInput.disabled = !unlocked;
-  memoryTypeFilter.disabled = !unlocked;
-  memoryStatusFilter.disabled = !unlocked;
-  memorySensitivityFilter.disabled = !unlocked;
+  setLibraryControlsEnabled(unlocked && libraryControlsReady);
   libraryRefreshBtn.disabled = !unlocked;
   assistantCreateBtn.disabled = !unlocked;
   assistantRefreshBtn.disabled = !unlocked;
@@ -786,24 +973,36 @@ function renderOwnerState(
 
   if (unlocked) {
     memoryNav.classList.remove("nav-locked");
-    memoryNav.textContent = "Memory Library";
+    memoryNav.textContent = "Library";
+    memoryNav.removeAttribute("aria-label");
   } else {
     memoryNav.classList.add("nav-locked");
-    memoryNav.textContent = "Memory Library · locked";
+    memoryNav.textContent = "Library";
+    memoryNav.setAttribute("aria-label", "Library, owner session required");
   }
   if (unlocked) {
     contextPassportNav.classList.remove("nav-locked");
     contextPassportNav.textContent = "Context Passport";
+    contextPassportNav.removeAttribute("aria-label");
   } else {
     contextPassportNav.classList.add("nav-locked");
-    contextPassportNav.textContent = "Context Passport · locked";
+    contextPassportNav.textContent = "Context Passport";
+    contextPassportNav.setAttribute(
+      "aria-label",
+      "Context Passport, owner session required",
+    );
   }
   if (unlocked) {
     assistantNav.classList.remove("nav-locked");
-    assistantNav.textContent = "Assistant Profiles";
+    assistantNav.textContent = "Assistants";
+    assistantNav.removeAttribute("aria-label");
   } else {
     assistantNav.classList.add("nav-locked");
-    assistantNav.textContent = "Assistant Profiles · locked";
+    assistantNav.textContent = "Assistants";
+    assistantNav.setAttribute(
+      "aria-label",
+      "Assistants, owner session required",
+    );
   }
   ownerAssistantSession.textContent = copy.workflow;
 }
@@ -1286,7 +1485,7 @@ function reviewStateCopy(state: ReviewInboxState): {
       return {
         title: "Owner session required",
         detail:
-          "Unlock the private owner session above to load real proposal summaries. This interface does not persist proposal data.",
+          "Open Connection to unlock your owner session. This interface does not persist proposal data.",
       };
   }
 }
@@ -1299,16 +1498,18 @@ function renderReviewState(state: ReviewInboxState): void {
   reviewStatusDetail.textContent = copy.detail;
   reviewStatus.setAttribute("aria-busy", String(state === "loading"));
   reviewQueue.setAttribute("aria-busy", String(state === "loading"));
-  reviewNav.textContent =
-    state === "ready" || state === "empty"
-      ? "Review Inbox · read-only"
-      : state === "loading"
-        ? "Review Inbox · loading"
-        : state === "vault-unavailable"
-          ? "Review Inbox · unavailable"
-          : state === "locked" || state === "authentication-rejected"
-            ? "Review Inbox · locked"
-            : "Review Inbox · retry required";
+  reviewNav.textContent = "Review";
+  if (state === "ready" || state === "empty") {
+    reviewNav.removeAttribute("aria-label");
+  } else if (state === "loading") {
+    reviewNav.setAttribute("aria-label", "Review, loading");
+  } else if (state === "vault-unavailable") {
+    reviewNav.setAttribute("aria-label", "Review, unavailable");
+  } else if (state === "locked" || state === "authentication-rejected") {
+    reviewNav.setAttribute("aria-label", "Review, owner session required");
+  } else {
+    reviewNav.setAttribute("aria-label", "Review, retry required");
+  }
   const retryable =
     state === "request-rejected" ||
     state === "unreachable" ||
@@ -1840,6 +2041,11 @@ type LibraryState =
 type MemoryDetailViewState =
   "idle" | "loading" | "ready" | "stale" | ReviewFailureState;
 
+interface MemoryListPageRequest {
+  index: number;
+  cursor?: string;
+}
+
 function libraryStateCopy(state: LibraryState): {
   title: string;
   detail: string;
@@ -1848,8 +2054,7 @@ function libraryStateCopy(state: LibraryState): {
     case "locked":
       return {
         title: "Owner session required",
-        detail:
-          "Unlock the private owner session above to inspect your vault's memory records.",
+        detail: "Open Connection to unlock your owner session.",
       };
     case "vault-unavailable":
       return {
@@ -1938,6 +2143,9 @@ function renderLibraryState(state: LibraryState): void {
     state === "malformed";
   libraryListRetry.hidden = !retryable;
   libraryListRetry.disabled = !retryable || ownerSession === undefined;
+  const requiresOwnerSession = state === "locked";
+  libraryUnlockSearch.hidden = !requiresOwnerSession;
+  libraryUnlockSearch.disabled = !requiresOwnerSession;
 
   if (state === "locked" || state === "vault-unavailable") {
     libraryListMeta.textContent = "No owner data loaded";
@@ -1948,6 +2156,7 @@ function renderLibraryState(state: LibraryState): void {
   } else if (retryable || state === "cancelled") {
     libraryListMeta.textContent = "No memory data retained";
   }
+  renderMemoryPagination();
 }
 
 function renderMemoryDetailState(state: MemoryDetailViewState): void {
@@ -2003,22 +2212,73 @@ function renderMemoryDetailState(state: MemoryDetailViewState): void {
   memoryDetailBack.hidden = state === "idle";
 }
 
+function resetMemoryPagination(): void {
+  libraryPageIndex = 0;
+  libraryPageCursors = [undefined];
+  libraryHasNextPage = false;
+  memoryPagination.hidden = true;
+  memoryPrevPage.disabled = true;
+  memoryNextPage.disabled = true;
+  memoryPageInfo.textContent = "Page 1";
+}
+
+function renderMemoryPagination(): void {
+  const total = libraryListSnapshot?.total;
+  const hasMoreThanOnePage = libraryPageIndex > 0 || libraryHasNextPage;
+  const visible = total !== undefined && hasMoreThanOnePage;
+  memoryPagination.hidden = !visible;
+
+  if (!visible || total === undefined) {
+    memoryPrevPage.disabled = true;
+    memoryNextPage.disabled = true;
+    memoryPageInfo.textContent = "Page 1";
+    return;
+  }
+
+  const pageNumber = libraryPageIndex + 1;
+  const first = libraryPageIndex * MEMORY_LIBRARY_PAGE_SIZE + 1;
+  const last = Math.min(first + loadedMemories.length - 1, total);
+  memoryPageInfo.textContent =
+    loadedMemories.length > 0
+      ? `Page ${pageNumber} · ${first}–${last} of ${total}`
+      : `Page ${pageNumber} of ${total}`;
+
+  const loading = activeLibraryListRequest !== undefined;
+  memoryPrevPage.disabled = loading || libraryPageIndex === 0;
+  memoryNextPage.disabled = loading || !libraryHasNextPage;
+}
+
+function setLibraryControlsEnabled(enabled: boolean): void {
+  memorySearchInput.disabled = !enabled;
+  memorySearchClear.disabled = !enabled;
+  memoryTypeFilter.disabled = !enabled;
+  memoryStatusFilter.disabled = !enabled;
+  memorySensitivityFilter.disabled = !enabled;
+}
+
 function clearMemoryLibrary(state: LibraryState = "locked"): void {
   libraryEpoch += 1;
   activeLibraryListRequest?.abort();
+  activeLibraryRerankRequest?.abort();
   activeLibraryDetailRequest?.abort();
   activeLibraryHistoryRequest?.abort();
   activeMutationRequest?.abort();
   activeLibraryListRequest = undefined;
+  activeLibraryRerankRequest = undefined;
   activeLibraryDetailRequest = undefined;
   activeLibraryHistoryRequest = undefined;
   activeMutationRequest = undefined;
   libraryListSnapshot = undefined;
   loadedMemories = [];
+  libraryControlsReady = false;
+  setLibraryControlsEnabled(false);
+  publishMemoryLensField(null);
   selectedMemoryId = undefined;
   selectedMemoryRecord = undefined;
   selectedMemoryButton = undefined;
   currentSearchQuery = "";
+  librarySemanticStatus = "idle";
+  restoreSearchFocusAfterList = false;
   if (searchDebounceTimer !== undefined) {
     globalThis.clearTimeout(searchDebounceTimer);
     searchDebounceTimer = undefined;
@@ -2040,7 +2300,7 @@ function clearMemoryLibrary(state: LibraryState = "locked"): void {
   memoryHistoryList.replaceChildren();
   memoryHistoryPanel.hidden = true;
   memoryHistoryToggle.textContent = "Version History";
-  memoryPagination.hidden = true;
+  resetMemoryPagination();
   closeActiveModal();
   renderMemoryDetailState("idle");
   renderLibraryState(state);
@@ -2064,9 +2324,37 @@ function discardMemoryDetail(
   }
 }
 
+function selectedMemoryListFilters(): {
+  type?: BrowserOwnerMemoryType;
+  status?: BrowserOwnerMemoryStatus;
+  sensitivity?: BrowserOwnerSensitivity;
+} {
+  const typeValue = memoryTypeFilter.value;
+  const statusValue = memoryStatusFilter.value;
+  const sensitivityValue = memorySensitivityFilter.value;
+  return {
+    ...(MEMORY_FILTER_TYPES.includes(typeValue as BrowserOwnerMemoryType)
+      ? { type: typeValue as BrowserOwnerMemoryType }
+      : {}),
+    ...(MEMORY_FILTER_STATUSES.includes(statusValue as BrowserOwnerMemoryStatus)
+      ? { status: statusValue as BrowserOwnerMemoryStatus }
+      : {}),
+    ...(MEMORY_FILTER_SENSITIVITIES.includes(
+      sensitivityValue as BrowserOwnerSensitivity,
+    )
+      ? { sensitivity: sensitivityValue as BrowserOwnerSensitivity }
+      : {}),
+  };
+}
+
+function memoryListFiltersActive(): boolean {
+  return Object.keys(selectedMemoryListFilters()).length > 0;
+}
+
 async function loadMemoryList(
   query?: string,
   selectMemoryId?: string,
+  page?: MemoryListPageRequest,
 ): Promise<void> {
   const session = ownerSession;
   if (session === undefined || session.closed) {
@@ -2074,13 +2362,21 @@ async function loadMemoryList(
     return;
   }
 
+  const requestedPageIndex = page?.index ?? 0;
+  const requestedCursor = page?.cursor;
+  if (page === undefined) resetMemoryPagination();
+  libraryControlsReady = false;
+  setLibraryControlsEnabled(false);
+
   const epoch = libraryEpoch + 1;
   libraryEpoch = epoch;
   activeLibraryListRequest?.abort();
+  activeLibraryRerankRequest?.abort();
   activeLibraryDetailRequest?.abort();
   const request = new AbortController();
   activeLibraryListRequest = request;
   activeLibraryDetailRequest = undefined;
+  activeLibraryRerankRequest = undefined;
   selectedMemoryId = selectMemoryId;
   selectedMemoryButton = undefined;
   selectedMemoryRecord = undefined;
@@ -2090,11 +2386,14 @@ async function loadMemoryList(
 
   const trimmedQuery = query?.trim();
   currentSearchQuery = trimmedQuery || "";
+  librarySemanticStatus = trimmedQuery ? "ranking" : "idle";
   memorySearchClear.hidden = !trimmedQuery;
 
   const searchReq = {
-    limit: 100,
+    limit: MEMORY_LIBRARY_PAGE_SIZE,
+    ...selectedMemoryListFilters(),
     ...(trimmedQuery ? { query: trimmedQuery } : {}),
+    ...(requestedCursor ? { cursor: requestedCursor } : {}),
   };
 
   const result = await session.memoryList(searchReq, {
@@ -2117,11 +2416,27 @@ async function loadMemoryList(
       return;
     }
     const failState = reviewFailureFromError(result.error.code);
+    libraryListSnapshot = undefined;
+    loadedMemories = [];
+    publishMemoryLensField(null);
+    setLibraryControlsEnabled(false);
+    resetMemoryPagination();
     renderLibraryState(failState);
     return;
   }
 
   const list = result.value;
+  libraryPageIndex = requestedPageIndex;
+  libraryPageCursors = libraryPageCursors.slice(0, requestedPageIndex + 1);
+  libraryPageCursors[requestedPageIndex] = requestedCursor;
+  if (list.nextCursor !== undefined) {
+    libraryPageCursors[requestedPageIndex + 1] = list.nextCursor;
+  } else {
+    libraryPageCursors.length = requestedPageIndex + 1;
+  }
+  libraryHasNextPage = list.nextCursor !== undefined;
+  libraryControlsReady = true;
+  setLibraryControlsEnabled(true);
   libraryListSnapshot = {
     vaultId: list.vaultId,
     vaultRevision: list.vaultRevision,
@@ -2132,26 +2447,93 @@ async function loadMemoryList(
   loadedMemories = list.memories;
 
   renderFilteredMemoryList();
+  renderMemoryPagination();
+  if (restoreSearchFocusAfterList) {
+    restoreSearchFocusAfterList = false;
+    memorySearchInput.focus({ preventScroll: true });
+  }
+  void loadMemoryLensMap(session, list);
+  if (trimmedQuery !== undefined && trimmedQuery.length > 0) {
+    void refineMemoryListWithLocalBrain(session, trimmedQuery, epoch);
+  }
+}
+
+async function refineMemoryListWithLocalBrain(
+  session: BrowserOwnerSession,
+  query: string,
+  epoch: number,
+): Promise<void> {
+  const request = new AbortController();
+  activeLibraryRerankRequest?.abort();
+  activeLibraryRerankRequest = request;
+  const candidateIds = visibleMemorySummaries()
+    .slice(0, 32)
+    .map((memory) => memory.id);
+  if (candidateIds.length === 0) {
+    activeLibraryRerankRequest = undefined;
+    librarySemanticStatus = "deterministic";
+    return;
+  }
+  let result:
+    Awaited<ReturnType<BrowserOwnerSession["ownerMemoryRerank"]>> | undefined;
+  try {
+    result = await session.ownerMemoryRerank(
+      {
+        query,
+        candidateIds,
+        ...(preferredLocalBrainModel === undefined
+          ? {}
+          : { model: preferredLocalBrainModel }),
+      },
+      { signal: request.signal },
+    );
+  } catch {
+    result = undefined;
+  }
+  if (
+    activeLibraryRerankRequest !== request ||
+    libraryEpoch !== epoch ||
+    ownerSession !== session ||
+    session.closed ||
+    request.signal.aborted
+  )
+    return;
+  activeLibraryRerankRequest = undefined;
+  if (result === undefined || !result.ok || !result.value.diagnostic.applied) {
+    librarySemanticStatus = "deterministic";
+    renderFilteredMemoryList();
+    return;
+  }
+  const order = new Map(
+    result.value.items.map((item, index) => [item.id, index]),
+  );
+  loadedMemories = [...loadedMemories].sort((left, right) => {
+    const leftRank = order.get(left.id) ?? Number.MAX_SAFE_INTEGER;
+    const rightRank = order.get(right.id) ?? Number.MAX_SAFE_INTEGER;
+    return leftRank - rightRank;
+  });
+  librarySemanticStatus = "applied";
+  renderFilteredMemoryList();
+}
+
+function visibleMemorySummaries(): BrowserOwnerMemorySummary[] {
+  // Filters travel with the authenticated list request, so the page and total
+  // describe matching records across the vault rather than just this page.
+  return loadedMemories;
 }
 
 function renderFilteredMemoryList(): void {
-  const typeFilter = memoryTypeFilter.value;
-  const statusFilter = memoryStatusFilter.value;
-  const sensFilter = memorySensitivityFilter.value;
-
-  const filtered = loadedMemories.filter((m) => {
-    if (typeFilter && m.type !== typeFilter) return false;
-    if (statusFilter && m.status !== statusFilter) return false;
-    if (sensFilter && m.sensitivity !== sensFilter) return false;
-    return true;
-  });
+  const filtered = visibleMemorySummaries();
+  const filtersActive = memoryListFiltersActive();
 
   memoryList.replaceChildren();
 
   if (loadedMemories.length === 0) {
-    if (currentSearchQuery) {
+    if (currentSearchQuery || filtersActive) {
       renderLibraryState("no-results");
-      libraryListMeta.textContent = `0 results for "${currentSearchQuery}"`;
+      libraryListMeta.textContent = currentSearchQuery
+        ? `0 results for "${currentSearchQuery}" with the selected filters`
+        : "0 records match the selected filters";
     } else {
       renderLibraryState("empty");
       libraryListMeta.textContent = "0 memory records in vault";
@@ -2159,20 +2541,26 @@ function renderFilteredMemoryList(): void {
     return;
   }
 
-  if (filtered.length === 0) {
-    renderLibraryState("no-results");
-    libraryListMeta.textContent = "0 records matching filters";
-    return;
-  }
-
   renderLibraryState("ready");
   const totalCount = libraryListSnapshot?.total ?? loadedMemories.length;
+  const pageSuffix =
+    libraryPageIndex > 0 || libraryHasNextPage
+      ? ` · page ${libraryPageIndex + 1} (${loadedMemories.length} loaded)`
+      : "";
+  const semanticStatus =
+    currentSearchQuery.length === 0
+      ? ""
+      : librarySemanticStatus === "ranking"
+        ? " · local brain refining"
+        : librarySemanticStatus === "applied"
+          ? " · local semantic ranking"
+          : " · deterministic ranking · local brain unavailable";
   if (currentSearchQuery) {
-    libraryListMeta.textContent = `${filtered.length} matching "${currentSearchQuery}" (${totalCount} total)`;
-  } else if (filtered.length !== loadedMemories.length) {
-    libraryListMeta.textContent = `${filtered.length} filtered records (${totalCount} total)`;
+    libraryListMeta.textContent = `${totalCount} matching "${currentSearchQuery}"${filtersActive ? " with filters" : ""}${pageSuffix}${semanticStatus}`;
+  } else if (filtersActive) {
+    libraryListMeta.textContent = `${totalCount} memory record${totalCount === 1 ? "" : "s"} matching filters${pageSuffix}`;
   } else {
-    libraryListMeta.textContent = `${totalCount} memory record${totalCount === 1 ? "" : "s"}${libraryListSnapshot?.truncated ? " (truncated)" : ""}`;
+    libraryListMeta.textContent = `${totalCount} memory record${totalCount === 1 ? "" : "s"}${pageSuffix}`;
   }
 
   const fragment = document.createDocumentFragment();
@@ -2331,8 +2719,9 @@ function renderMemoryDetail(record: BrowserOwnerMemoryDetailRecord): void {
   const card = document.createElement("div");
   card.className = "memory-canonical-card";
   const label = document.createElement("div");
-  label.style.fontSize = "0.76rem";
-  label.style.fontWeight = "700";
+  label.className = "memory-canonical-label";
+  label.style.fontSize = "0.75rem";
+  label.style.fontWeight = "600";
   label.style.textTransform = "uppercase";
   label.style.letterSpacing = "0.04em";
   label.style.color = "var(--muted)";
@@ -2387,11 +2776,39 @@ function renderMemoryDetail(record: BrowserOwnerMemoryDetailRecord): void {
     addMeta("Confidence", String(record.confidence));
   }
   if (record.provenance && record.provenance.length > 0) {
-    const prov = record.provenance[0]!;
-    addMeta(
-      "Provenance",
-      `${prov.source}${prov.agentId ? ` (${prov.agentId})` : ""}`,
-    );
+    const rawProv = record.provenance[0] as unknown;
+    let sourceStr = "Not recorded";
+    let agentStr: string | undefined;
+    if (typeof rawProv === "object" && rawProv !== null) {
+      const p = rawProv as Record<string, unknown>;
+      const cand =
+        (typeof p.source === "string" &&
+          p.source.trim().length > 0 &&
+          p.source.trim()) ||
+        (typeof p.sourceType === "string" &&
+          p.sourceType.trim().length > 0 &&
+          p.sourceType.trim()) ||
+        (typeof p.kind === "string" &&
+          p.kind.trim().length > 0 &&
+          p.kind.trim()) ||
+        (typeof p.type === "string" &&
+          p.type.trim().length > 0 &&
+          p.type.trim()) ||
+        undefined;
+      if (cand) sourceStr = cand;
+      const agent =
+        (typeof p.agentId === "string" &&
+          p.agentId.trim().length > 0 &&
+          p.agentId.trim()) ||
+        (typeof p.assistantId === "string" &&
+          p.assistantId.trim().length > 0 &&
+          p.assistantId.trim()) ||
+        undefined;
+      if (agent) agentStr = agent;
+    } else if (typeof rawProv === "string" && rawProv.trim().length > 0) {
+      sourceStr = rawProv.trim();
+    }
+    addMeta("Provenance", agentStr ? `${sourceStr} (${agentStr})` : sourceStr);
   }
 
   fragment.appendChild(dl);
@@ -2624,6 +3041,8 @@ async function submitQuickCapture(event: Event): Promise<void> {
         const newId = statusRes.value.memoryId;
         closeActiveModal();
         quickCaptureForm.reset();
+        memorySearchInput.value = "";
+        memorySearchClear.hidden = true;
         await loadMemoryList(undefined, newId);
         await loadMemoryDetail(newId);
         return;
@@ -2637,6 +3056,8 @@ async function submitQuickCapture(event: Event): Promise<void> {
   const createdId = result.value.memoryId;
   closeActiveModal();
   quickCaptureForm.reset();
+  memorySearchInput.value = "";
+  memorySearchClear.hidden = true;
   await loadMemoryList(undefined, createdId);
   if (createdId) {
     await loadMemoryDetail(createdId);
@@ -2837,7 +3258,26 @@ async function submitMemoryDelete(event: Event): Promise<void> {
 }
 
 function wireMemoryLibraryControls(): void {
+  libraryUnlockSearch.addEventListener("click", () => {
+    if (window.location.hash !== "#signal-bridge")
+      window.location.hash = "#signal-bridge";
+    globalThis.requestAnimationFrame(() => {
+      globalThis.requestAnimationFrame(() => {
+        if (document.body.dataset.page !== "signal-bridge") return;
+        const verifiedBase = normalizeBrowserLoopbackBaseUrl(address.value);
+        const target =
+          verifiedBase !== undefined && lastVerifiedHealthBase === verifiedBase
+            ? ownerCredential
+            : !retry.disabled
+              ? retry
+              : address;
+        target.focus({ preventScroll: true });
+      });
+    });
+  });
+
   memorySearchInput.addEventListener("input", () => {
+    restoreSearchFocusAfterList = false;
     if (searchDebounceTimer !== undefined) {
       globalThis.clearTimeout(searchDebounceTimer);
     }
@@ -2867,19 +3307,44 @@ function wireMemoryLibraryControls(): void {
       globalThis.clearTimeout(searchDebounceTimer);
       searchDebounceTimer = undefined;
     }
+    restoreSearchFocusAfterList = true;
     void loadMemoryList();
-    memorySearchInput.focus();
   });
 
-  memoryTypeFilter.addEventListener("change", renderFilteredMemoryList);
-  memoryStatusFilter.addEventListener("change", renderFilteredMemoryList);
-  memorySensitivityFilter.addEventListener("change", renderFilteredMemoryList);
+  const reloadMemoryListForFilters = () => {
+    restoreSearchFocusAfterList = false;
+    if (searchDebounceTimer !== undefined) {
+      globalThis.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = undefined;
+    }
+    void loadMemoryList(memorySearchInput.value.trim());
+  };
+  memoryTypeFilter.addEventListener("change", reloadMemoryListForFilters);
+  memoryStatusFilter.addEventListener("change", reloadMemoryListForFilters);
+  memorySensitivityFilter.addEventListener(
+    "change",
+    reloadMemoryListForFilters,
+  );
 
   libraryRefreshBtn.addEventListener("click", () => {
     void loadMemoryList(memorySearchInput.value.trim());
   });
   libraryListRetry.addEventListener("click", () => {
     void loadMemoryList(memorySearchInput.value.trim());
+  });
+  memoryPrevPage.addEventListener("click", () => {
+    const index = libraryPageIndex - 1;
+    if (index < 0) return;
+    void loadMemoryList(currentSearchQuery, undefined, {
+      index,
+      cursor: libraryPageCursors[index],
+    });
+  });
+  memoryNextPage.addEventListener("click", () => {
+    const index = libraryPageIndex + 1;
+    const cursor = libraryPageCursors[index];
+    if (cursor === undefined) return;
+    void loadMemoryList(currentSearchQuery, undefined, { index, cursor });
   });
   memoryDetailRetry.addEventListener("click", () => {
     if (selectedMemoryId !== undefined) {
@@ -3136,6 +3601,7 @@ function renderState(
 }
 
 async function checkHealth(): Promise<void> {
+  healthIntentEpoch += 1;
   activeRequest?.abort();
   if (ownerSession !== undefined || activeOwnerRequest !== undefined)
     lockOwnerSession("health-required");
@@ -3158,6 +3624,10 @@ async function checkHealth(): Promise<void> {
     renderState(classifyHealthRecord(result.health), result.health);
     if (ownerSession === undefined && activeOwnerRequest === undefined)
       renderOwnerState("ready");
+    if (submittedBase !== undefined)
+      window.dispatchEvent(
+        new CustomEvent("memori-health-ready", { detail: { base: submittedBase } }),
+      );
     return;
   }
 
@@ -3188,6 +3658,9 @@ async function checkHealth(): Promise<void> {
 }
 
 async function openOwnerSession(): Promise<void> {
+  // Owner entry is an explicit user intent. A delayed optional runtime-config
+  // probe must not begin another health cycle and tear this session down.
+  healthIntentEpoch += 1;
   const credential = ownerCredential.value;
   ownerCredential.value = "";
 
@@ -3327,6 +3800,68 @@ function saveAppearance(): void {
   }
 }
 
+/**
+ * A local preview may publish one explicit loopback daemon address from the
+ * same static server. This never probes ports, carries no credential, and
+ * falls back to the documented input value when the server does not opt in.
+ */
+async function loadRuntimeDaemonUrl(): Promise<void> {
+  const addressAtStart = address.value;
+  const intentAtStart = healthIntentEpoch;
+  const controller = new AbortController();
+  // The first Three.js frame can take longer than a tight network-only budget
+  // on a cold device. Keep this bounded, but leave enough time for the
+  // same-origin response to settle before falling back to the editable default.
+  const timeout = window.setTimeout(() => controller.abort(), 6_000);
+  try {
+    const response = await fetch("/runtime-config.json", {
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      signal: controller.signal,
+    });
+    if (!response.ok) return;
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.startsWith("application/json")) return;
+    const text = await response.text();
+    if (text.length > 512) return;
+    const decoded = JSON.parse(text) as unknown;
+    if (
+      decoded === null ||
+      typeof decoded !== "object" ||
+      Array.isArray(decoded) ||
+      Object.keys(decoded).length !== 1
+    )
+      return;
+    const candidate = decoded as Record<string, unknown>;
+    if (typeof candidate.daemonUrl !== "string") return;
+    const configured = normalizeBrowserLoopbackBaseUrl(candidate.daemonUrl);
+    if (
+      configured !== undefined &&
+      healthIntentEpoch === intentAtStart &&
+      address.value === addressAtStart
+    )
+      address.value = configured;
+  } catch {
+    // The static page remains usable with its documented loopback default.
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+async function startInitialHealthCheck(): Promise<void> {
+  const intentAtStart = healthIntentEpoch;
+  await loadRuntimeDaemonUrl();
+  if (
+    healthIntentEpoch !== intentAtStart ||
+    ownerSession !== undefined ||
+    activeOwnerRequest !== undefined ||
+    lastVerifiedHealthBase !== undefined
+  )
+    return;
+  void checkHealth();
+}
+
 document.title = `Vault status — ${BRAND.name}`;
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -3368,6 +3903,7 @@ proposalDetailPanel.addEventListener("keydown", (event) => {
   discardProposalDetail("idle", true);
 });
 address.addEventListener("input", () => {
+  healthIntentEpoch += 1;
   activeRequest?.abort();
   activeRequest = undefined;
   lastVerifiedHealthBase = undefined;
@@ -3402,7 +3938,7 @@ if (
   address.value = "http://localhost:8787";
 }
 renderOwnerState("locked");
-void checkHealth();
+void startInitialHealthCheck();
 
 // ---- Assistant Profiles (P0-POLICY-UI-B) --------------------------------
 
@@ -3424,8 +3960,7 @@ function assistantStateCopy(state: AssistantLibraryState): {
     case "locked":
       return {
         title: "Owner session required",
-        detail:
-          "Unlock the private owner session above to administer assistant profiles and policy versions.",
+        detail: "Open Connection to unlock your owner session.",
       };
     case "loading":
       return {
@@ -5294,8 +5829,11 @@ function setActivityStatus(state: string, title: string, detail: string): void {
       : state === "loading"
         ? "Activity · loading"
         : state === "locked"
-          ? "Activity · locked"
+          ? "Activity"
           : "Activity · refresh";
+  if (state === "locked")
+    activityNav.setAttribute("aria-label", "Activity, owner session required");
+  else activityNav.removeAttribute("aria-label");
 }
 
 function clearActivityDetail(restoreFocus = false): void {
@@ -5933,3 +6471,6 @@ activityDetail.addEventListener("keydown", (event) => {
 clearActivity();
 initHandoffUi({ getSession: () => ownerSession });
 initRecoveryUi({ getSession: () => ownerSession });
+initMemoryLens();
+initAppShell();
+initObservatoryDetails();

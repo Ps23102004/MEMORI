@@ -24,7 +24,11 @@ describe("Context Passport owner composer UI", () => {
   it("is reachable from the explicit assistant profile workflow", () => {
     assert.ok(html.includes('id="context-passport-nav"'));
     assert.ok(html.includes('aria-describedby="context-passport-nav-note"'));
-    assert.ok(html.includes('id="assistant-queue-title" tabindex="-1"'));
+    assert.ok(
+      /id="assistant-queue-title"[^>]*tabindex="-1"|tabindex="-1"[^>]*id="assistant-queue-title"/s.test(
+        html,
+      ),
+    );
     assert.ok(html.includes('id="assistant-context-preview-btn"'));
     assert.ok(html.includes('id="assistant-context-preview-modal"'));
     assert.ok(html.includes('id="assistant-context-preview-form"'));

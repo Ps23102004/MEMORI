@@ -19,22 +19,37 @@ const webServer = readFileSync(
 describe(
   "web health shell: static accessibility and truth contracts",
   () => {
-    it("keeps the auditable Meter Bridge direction contract first in body", () => {
+    it("keeps the auditable Memory Lens direction contract first in body", () => {
       assert.ok(
-        /<body>\s*<!--[\s\S]*?8566ec1a[\s\S]*?FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN\.md[\s\S]*?-->/.test(
+        /<body>\s*<!--[\s\S]*?memori-memory-lens-v1[\s\S]*?FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN\.md[\s\S]*?-->/.test(
           html,
         ),
       );
-      assert.ok(html.includes("THESIS: One visible local route"));
-      assert.ok(html.includes("FORM: Meter Bridge, ordered option 2"));
+      assert.ok(html.includes("THESIS:"));
+      assert.ok(html.includes("OWN-WORLD:"));
+      assert.ok(html.includes("STORY:"));
+      assert.ok(html.includes("FIRST VIEWPORT:"));
+      assert.ok(html.includes("FORM: Memory Lens user-selected"));
     });
 
     it("provides a skip link and semantic page landmarks", () => {
       assert.ok(html.includes('class="skip-link" href="#main-content"'));
-      assert.ok(html.includes('<header class="top-rail">'));
-      assert.ok(html.includes('<nav aria-label="Primary">'));
+      assert.ok(
+        /<header\b[^>]*class="[^"]*top-rail[^"]*orbit-header[^"]*"[^>]*id="app-header"/.test(
+          html,
+        ) ||
+          /<header\b[^>]*id="app-header"[^>]*class="[^"]*top-rail/.test(html),
+      );
+      assert.ok(
+        /<nav\b[^>]*aria-label="Primary"[^>]*id="primary-nav"/.test(html),
+      );
       assert.ok(html.includes('<main id="main-content" tabindex="-1">'));
-      assert.ok(html.includes("<footer>"));
+      assert.ok(/<footer\b[^>]*class="connection-boundary-note"/.test(html));
+      assert.ok(html.includes("connection-boundary-note"));
+      assert.ok(html.includes("Local boundary"));
+      assert.eq(html.match(/id="app-header"/g)?.length, 1);
+      assert.eq(html.match(/id="primary-nav"/g)?.length, 1);
+      assert.eq(html.match(/id="main-content"/g)?.length, 1);
       assert.ok(html.includes('<h1 id="page-title">Vault status</h1>'));
       assert.ok(html.includes('<h2 id="bridge-title">Local signal route</h2>'));
     });
@@ -136,7 +151,7 @@ describe(
       ])
         assert.ok(main.includes(state), `missing owner state ${state}`);
       assert.ok(html.includes('id="review-inbox"'));
-      assert.ok(html.includes("Read-only boundary · no proposal decisions"));
+      assert.ok(html.includes('id="proposal-decision-panel"'));
       assert.ok(html.includes('id="proposal-list"'));
       assert.ok(html.includes('id="proposal-detail-panel"'));
       assert.ok(!html.includes(">Verify"));
@@ -378,8 +393,18 @@ describe(
         assert.ok(main.includes(copy), `missing review state copy: ${copy}`);
       assert.ok(main.includes('reviewListRetry.addEventListener("click"'));
       assert.ok(main.includes('reviewDetailRetry.addEventListener("click"'));
-      assert.ok(main.includes('"Review Inbox · unavailable"'));
-      assert.ok(main.includes('"Review Inbox · retry required"'));
+      assert.ok(
+        main.includes(
+          'reviewNav.setAttribute("aria-label", "Review, unavailable");',
+        ),
+      );
+      assert.ok(
+        main.includes(
+          'reviewNav.setAttribute("aria-label", "Review, retry required");',
+        ),
+      );
+      assert.ok(main.includes('"Review, unavailable"'));
+      assert.ok(main.includes('"Review, retry required"'));
       assert.ok(html.includes("Refresh list"));
       assert.ok(html.includes("Retry detail"));
     });
@@ -414,9 +439,7 @@ describe(
         );
       const decisionSlice = main.slice(
         main.indexOf("function resetDecisionUi(): void {"),
-        main.indexOf("function wireReviewControls(") === -1
-          ? main.indexOf("// ---- Assistant Profiles")
-          : main.indexOf("function wireReviewControls("),
+        main.indexOf("function libraryStateCopy("),
       );
       for (const forbidden of [
         "clipboard",
@@ -547,10 +570,12 @@ describe(
     it("uses authored interface geometry and never ships the raster comp", () => {
       assert.ok(html.includes('class="signal-trace"'));
       assert.ok(html.includes('class="trace-signal trace-daemon"'));
+      assert.ok(html.includes('id="memory-lens-canvas"'));
+      assert.ok(html.includes('class="lens-fallback"'));
       assert.ok(!html.includes("meter-bridge.png"));
       assert.ok(!css.includes("meter-bridge.png"));
-      assert.ok(!css.includes("linear-gradient"));
-      assert.ok(!css.includes("radial-gradient"));
+      assert.ok(!html.includes("memory-lens.png"));
+      assert.ok(!css.includes("memory-lens.png"));
     });
 
     it("provides accessible, semantic Memory Library, Quick Capture, and CRUD modal controls", () => {

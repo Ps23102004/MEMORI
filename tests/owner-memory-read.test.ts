@@ -588,14 +588,153 @@ describe("owner memory read: strict Node client parsers", () => {
     assert.eq(opened.ok, true);
     if (!opened.ok) return;
     const session = opened.value.session;
-    assert.eq(
-      "ownerMemoryLibraryList" in session,
-      false,
-      "the browser memory-library transport lands with the UI slice",
-    );
+    assert.eq("ownerMemoryLibraryList" in session, false);
     assert.eq("ownerMemoryLibraryDetail" in session, false);
+    assert.eq(typeof session.ownerMemoryMap, "function");
+    assert.eq(typeof session.ownerMemoryRerank, "function");
     assert.eq(typeof session.proposalList, "function");
     session.close();
+  });
+
+  it("exposes the authenticated owner memory map and rerank methods", async () => {
+    const calls: Array<{ method: string; path: string; body?: string }> = [];
+    const map = {
+      kind: "owner_memory_map",
+      schema: "memori-owner-memory-map/1",
+      schemaVersion: 1,
+      vaultId: VAULT,
+      vaultRevision: "3",
+      total: 1,
+      counts: {
+        byType: { preference: 1 },
+        byScope: { global: 1 },
+        bySensitivity: { normal: 1 },
+        byStatus: { active: 1 },
+      },
+      clusters: {
+        "type-0123456789abcdef": {
+          clusterId: "type-0123456789abcdef",
+          label: "Preferences",
+          count: 1,
+          typeCounts: { preference: 1 },
+          scopeCounts: { global: 1 },
+          sensitivityCounts: { normal: 1 },
+          statusCounts: { active: 1 },
+          recency: {
+            newestCreatedAt: null,
+            oldestCreatedAt: null,
+            newestUpdatedAt: null,
+            oldestUpdatedAt: null,
+          },
+          importance: { min: 0.2, max: 0.8, avg: 0.5 },
+        },
+      },
+    };
+    const rerank = {
+      kind: "owner_memory_rerank",
+      schema: "memori-owner-memory-rerank/1",
+      vaultId: VAULT,
+      vaultRevision: "3",
+      query: "Test",
+      items: [
+        {
+          id: "mem_row_001",
+          score: 0.5,
+          deterministicScore: 0.5,
+        },
+      ],
+      diagnostic: {
+        applied: false,
+        provider: "none",
+        candidateCount: 1,
+        fallbackReason: "provider_disabled",
+        durationMs: 0,
+      },
+    };
+    const fetchImpl = async (
+      input: unknown,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url = new URL(String(input));
+      calls.push({
+        method: init?.method ?? "GET",
+        path: url.pathname,
+        ...(init?.body === undefined ? {} : { body: String(init.body) }),
+      });
+      if (url.pathname === "/status")
+        return new Response(
+          JSON.stringify({
+            vault: { id: VAULT, indexRevision: 3, available: true },
+            counts: {
+              records: 1,
+              policies: 0,
+              handoffs: 0,
+              tombstones: 0,
+              proposals: 0,
+              receipts: 0,
+            },
+            provider: { id: "none", ok: true },
+            loopback: true,
+          }),
+          { status: 200 },
+        );
+      if (url.pathname === "/v1/csrf")
+        return new Response(JSON.stringify({ csrfToken: "a".repeat(64) }), {
+          status: 200,
+        });
+      if (url.pathname === "/v1/owner/memory-map")
+        return new Response(JSON.stringify(map), { status: 200 });
+      if (url.pathname === "/v1/owner/memory-rerank")
+        return new Response(JSON.stringify(rerank), { status: 200 });
+      return new Response("{}", { status: 404 });
+    };
+    const opened = await openBrowserOwnerSession(
+      "http://127.0.0.1:8787",
+      "credential-for-browser-memory-methods",
+      {
+        pageOrigin: "http://127.0.0.1:4173",
+        serviceWorkerControlled: false,
+        fetchImpl,
+      },
+    );
+    assert.eq(opened.ok, true);
+    if (!opened.ok) return;
+    try {
+      const mapResult = await opened.value.session.ownerMemoryMap();
+      assert.eq(mapResult.ok, true);
+      if (!mapResult.ok) return;
+      assert.eq(mapResult.value.total, 1);
+      const rerankResult = await opened.value.session.ownerMemoryRerank({
+        query: "Test",
+        candidateIds: ["mem_row_001"],
+        model: "gemma4:e2b-mlx",
+      });
+      assert.eq(rerankResult.ok, true);
+      if (!rerankResult.ok) return;
+      assert.eq(rerankResult.value.items[0]?.id, "mem_row_001");
+      assert.eq(
+        JSON.stringify(calls.map(({ method, path }) => ({ method, path }))),
+        JSON.stringify([
+          { method: "GET", path: "/status" },
+          { method: "GET", path: "/v1/owner/memory-map" },
+          { method: "GET", path: "/v1/csrf" },
+          { method: "POST", path: "/v1/owner/memory-rerank" },
+        ]),
+      );
+      const rerankCall = calls.find(
+        (call) => call.path === "/v1/owner/memory-rerank",
+      );
+      assert.eq(
+        rerankCall?.body,
+        JSON.stringify({
+          query: "Test",
+          candidateIds: ["mem_row_001"],
+          model: "gemma4:e2b-mlx",
+        }),
+      );
+    } finally {
+      opened.value.session.close();
+    }
   });
 });
 
@@ -980,7 +1119,9 @@ describe(
           f.daemon,
           "GET",
           `/v1/owner/memories/${secret.id}`,
-          { authorization: "Bearer wrong-token" },
+          {
+            authorization: "Bearer wrong-token",
+          },
         );
         assert.eq(invalidAuth.status, 401);
         const assistantDetail = await request(
@@ -1150,7 +1291,9 @@ describe(
           f.daemon,
           "GET",
           `/v1/owner/memories/${record.id}`,
-          { authorization: `Bearer ${f.ownerToken}` },
+          {
+            authorization: `Bearer ${f.ownerToken}`,
+          },
         );
         assert.eq(response.status, 503);
         assert.eq(errorCodeOf(jsonOf(response)), "memory_unavailable");

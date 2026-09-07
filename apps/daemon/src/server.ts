@@ -15,7 +15,7 @@ import {
   tokensDir,
 } from "./auth.ts";
 import { defaultVaultPath } from "@memori/config";
-import { noneProvider } from "@memori/inference";
+import { localInferenceConfig } from "@memori/inference";
 import { BRAND } from "@memori/brand";
 
 export interface DaemonEnv {
@@ -162,9 +162,17 @@ export async function runDaemon(
     throw new Error("daemon configuration is invalid");
   }
 
+  const localInference = localInferenceConfig();
+
   const authority = new Authority({
     root: cfg.vaultDir,
     createIfMissing: cfg.createVault,
+    provider: localInference.provider,
+    localInferenceTimeoutMs: localInference.timeoutMs,
+    providerHealth: {
+      ok: localInference.mode === "off",
+      provider: localInference.provider.id,
+    },
   });
   try {
     authority.open();
@@ -191,6 +199,14 @@ export async function runDaemon(
     throw new Error("daemon startup failed");
   }
 
+  if (localInference.mode === "rerank") {
+    try {
+      authority.setProviderHealth(await localInference.provider.health());
+    } catch {
+      // Availability is diagnostic; local brain failure must leave deterministic mode usable.
+    }
+  }
+
   let daemon: DaemonServer;
   try {
     daemon = await createDaemonServer(authority, {
@@ -212,14 +228,22 @@ export async function runDaemon(
     throw new Error("daemon startup failed");
   }
 
-  log(`${BRAND.name} daemon ready loopback=true provider=${noneProvider.id}`);
+  log(
+    `${BRAND.name} daemon ready loopback=true provider=${authority.status().provider.id}`,
+  );
 
   const baseStop = daemon.stop;
   let stopPromise: Promise<void> | undefined;
   const onSignal = (): void => {
-    void stop().catch(() => {
-      process.exitCode = 1;
-    });
+    // A CLI daemon owns its process lifetime. `baseStop()` has already waited
+    // for the listener, in-flight dispatches, and the bounded clean-shutdown
+    // marker, so terminate only after that orderly work has settled. This also
+    // avoids leaving an otherwise idle IPC handle alive when launched by a
+    // process supervisor or a test harness.
+    void stop().then(
+      () => process.exit(0),
+      () => process.exit(1),
+    );
   };
   const removeSignalListeners = (): void => {
     process.removeListener("SIGINT", onSignal);
@@ -231,6 +255,11 @@ export async function runDaemon(
     stopPromise = baseStop().then(
       () => {
         removeSignalListeners();
+        // A forked daemon has completed its orderly shutdown once the HTTP
+        // listener and dispatches are closed. Releasing the optional parent
+        // IPC channel lets the child process exit instead of retaining an
+        // otherwise idle event-loop handle after SIGTERM.
+        if (process.connected) process.disconnect();
       },
       () => {
         removeSignalListeners();

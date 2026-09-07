@@ -118,6 +118,12 @@ import {
   type OwnerMemoryListResult,
   type OwnerMemoryDetailResult,
   type OwnerMemorySummary,
+  type OwnerMemoryMapResult,
+  type MemoryClusterAggregate,
+  type OwnerRerankDiagnostic,
+  type OwnerMemoryRerankRequest,
+  type OwnerMemoryRerankResult,
+  type OwnerMemoryRerankItem,
   type ProposalResult,
   type ProposeRequest,
   type PortableActionSummary,
@@ -1241,6 +1247,325 @@ function ownerMemoryDetail(
   if (
     Buffer.byteLength(JSON.stringify(result), "utf8") >
     OWNER_MEMORY_DETAIL_RESPONSE_BYTES
+  )
+    fail("invalid_response", "daemon response is invalid");
+  return result;
+}
+
+export const OWNER_MEMORY_MAP_RESPONSE_BYTES = 512 * 1024;
+export const OWNER_MEMORY_RERANK_RESPONSE_BYTES = 128 * 1024;
+
+function ownerMemoryMapCounts(
+  value: unknown,
+  maximum: number,
+): Record<string, number> {
+  if (!isRecord(value) || Object.keys(value).length > 64)
+    fail("invalid_response", "daemon response is invalid");
+  const out: Record<string, number> = {};
+  for (const [key, count] of Object.entries(value)) {
+    if (key.length === 0 || key.length > 128)
+      fail("invalid_response", "daemon response is invalid");
+    out[key] = responseInteger(count, maximum);
+  }
+  return out;
+}
+
+export function validateOwnerMemoryMapResult(
+  value: unknown,
+): OwnerMemoryMapResult {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "schemaVersion",
+    "vaultId",
+    "vaultRevision",
+    "total",
+    "counts",
+    "clusters",
+  ]);
+  if (
+    row.kind !== "owner_memory_map" ||
+    row.schema !== "memori-owner-memory-map/1" ||
+    row.schemaVersion !== 1
+  ) {
+    fail("invalid_response", "daemon response is invalid");
+  }
+  const vaultId = responseOwnerId(row.vaultId);
+  const vaultRevision = ownerMemoryVaultRevision(row.vaultRevision);
+  const total = responseInteger(row.total, 10_000_000);
+
+  if (!isRecord(row.counts))
+    fail("invalid_response", "daemon response is invalid");
+  const countsObj = exactRecord(row.counts, [
+    "byType",
+    "byScope",
+    "bySensitivity",
+    "byStatus",
+  ]);
+  const byType = ownerMemoryMapCounts(countsObj.byType, total);
+  const byScope = ownerMemoryMapCounts(countsObj.byScope, total);
+  const bySensitivity = ownerMemoryMapCounts(countsObj.bySensitivity, total);
+  const byStatus = ownerMemoryMapCounts(countsObj.byStatus, total);
+  const sum = (counts: Record<string, number>): number =>
+    Object.values(counts).reduce((value, count) => value + count, 0);
+  if (
+    sum(byType) !== total ||
+    sum(byScope) !== total ||
+    sum(bySensitivity) !== total ||
+    sum(byStatus) !== total
+  )
+    fail("invalid_response", "daemon response is invalid");
+
+  if (!isRecord(row.clusters))
+    fail("invalid_response", "daemon response is invalid");
+  if (Object.keys(row.clusters).length > 64)
+    fail("invalid_response", "daemon response is invalid");
+  const clusters: Record<string, MemoryClusterAggregate> = {};
+  for (const [clusterKey, clusterVal] of Object.entries(row.clusters)) {
+    if (
+      typeof clusterKey !== "string" ||
+      clusterKey.length === 0 ||
+      clusterKey.length > 128
+    ) {
+      fail("invalid_response", "daemon response is invalid");
+    }
+    const c = exactRecord(clusterVal, [
+      "clusterId",
+      "label",
+      "count",
+      "typeCounts",
+      "scopeCounts",
+      "sensitivityCounts",
+      "statusCounts",
+      "recency",
+      "importance",
+    ]);
+    if (
+      typeof c.clusterId !== "string" ||
+      c.clusterId !== clusterKey ||
+      !/^type-[a-f0-9]{16}$/.test(c.clusterId) ||
+      typeof c.label !== "string" ||
+      c.label.length === 0 ||
+      Buffer.byteLength(c.label, "utf8") > 128 ||
+      typeof c.count !== "number" ||
+      !Number.isSafeInteger(c.count) ||
+      c.count < 0 ||
+      c.count > total ||
+      !isRecord(c.typeCounts) ||
+      !isRecord(c.scopeCounts) ||
+      !isRecord(c.sensitivityCounts) ||
+      !isRecord(c.statusCounts) ||
+      !isRecord(c.recency) ||
+      !isRecord(c.importance)
+    ) {
+      fail("invalid_response", "daemon response is invalid");
+    }
+    const rec = exactRecord(c.recency, [
+      "newestCreatedAt",
+      "oldestCreatedAt",
+      "newestUpdatedAt",
+      "oldestUpdatedAt",
+    ]);
+    for (const stamp of [
+      rec.newestCreatedAt,
+      rec.oldestCreatedAt,
+      rec.newestUpdatedAt,
+      rec.oldestUpdatedAt,
+    ]) {
+      if (stamp !== null) responseCanonicalIso(stamp);
+    }
+    const typeCounts = ownerMemoryMapCounts(c.typeCounts, c.count);
+    const scopeCounts = ownerMemoryMapCounts(c.scopeCounts, c.count);
+    const sensitivityCounts = ownerMemoryMapCounts(
+      c.sensitivityCounts,
+      c.count,
+    );
+    const statusCounts = ownerMemoryMapCounts(c.statusCounts, c.count);
+    if (
+      sum(typeCounts) !== c.count ||
+      sum(scopeCounts) !== c.count ||
+      sum(sensitivityCounts) !== c.count ||
+      sum(statusCounts) !== c.count
+    )
+      fail("invalid_response", "daemon response is invalid");
+    const imp = exactRecord(c.importance, ["min", "max", "avg"]);
+    if (
+      typeof imp.min !== "number" ||
+      typeof imp.max !== "number" ||
+      typeof imp.avg !== "number" ||
+      !Number.isFinite(imp.min) ||
+      !Number.isFinite(imp.max) ||
+      !Number.isFinite(imp.avg) ||
+      imp.min < 0 ||
+      imp.max > 1 ||
+      imp.min > imp.avg ||
+      imp.avg > imp.max
+    ) {
+      fail("invalid_response", "daemon response is invalid");
+    }
+    const forbidden = [
+      "canonicalText",
+      "title",
+      "id",
+      "provenance",
+      "records",
+      "sourcePath",
+      "secrets",
+    ];
+    for (const f of forbidden) {
+      if (Object.hasOwn(c, f)) {
+        fail(
+          "invalid_response",
+          "daemon response contains forbidden record details",
+        );
+      }
+    }
+    clusters[clusterKey] = {
+      clusterId: c.clusterId,
+      label: c.label,
+      count: c.count,
+      typeCounts,
+      scopeCounts,
+      sensitivityCounts,
+      statusCounts,
+      recency: {
+        newestCreatedAt: rec.newestCreatedAt as string | null,
+        oldestCreatedAt: rec.oldestCreatedAt as string | null,
+        newestUpdatedAt: rec.newestUpdatedAt as string | null,
+        oldestUpdatedAt: rec.oldestUpdatedAt as string | null,
+      },
+      importance: {
+        min: imp.min,
+        max: imp.max,
+        avg: imp.avg,
+      },
+    };
+  }
+
+  const result: OwnerMemoryMapResult = {
+    kind: "owner_memory_map",
+    schema: "memori-owner-memory-map/1",
+    schemaVersion: 1,
+    vaultId,
+    vaultRevision,
+    total,
+    counts: {
+      byType,
+      byScope,
+      bySensitivity,
+      byStatus,
+    },
+    clusters,
+  };
+
+  if (
+    Buffer.byteLength(JSON.stringify(result), "utf8") >
+    OWNER_MEMORY_MAP_RESPONSE_BYTES
+  ) {
+    fail("invalid_response", "daemon response is invalid");
+  }
+  return result;
+}
+
+function ownerMemoryRerankItem(value: unknown): OwnerMemoryRerankItem {
+  const row = exactRecord(
+    value,
+    ["id", "score", "deterministicScore"],
+    ["relevance", "rationaleCode"],
+  );
+  const item: OwnerMemoryRerankItem = {
+    id: responseOwnerId(row.id),
+    score: responseUnit(row.score),
+    deterministicScore: responseUnit(row.deterministicScore),
+  };
+  if (Object.hasOwn(row, "relevance"))
+    item.relevance = responseUnit(row.relevance);
+  if (Object.hasOwn(row, "rationaleCode")) {
+    const code = responseString(row.rationaleCode, 32);
+    if (
+      !["semantic_match", "context_match", "weak_match", "no_match"].includes(
+        code,
+      )
+    )
+      fail("invalid_response", "daemon response is invalid");
+    item.rationaleCode = code;
+  }
+  return item;
+}
+
+export function validateOwnerMemoryRerankResult(
+  value: unknown,
+): OwnerMemoryRerankResult {
+  const row = exactRecord(value, [
+    "kind",
+    "schema",
+    "vaultId",
+    "vaultRevision",
+    "query",
+    "items",
+    "diagnostic",
+  ]);
+  if (
+    row.kind !== "owner_memory_rerank" ||
+    row.schema !== "memori-owner-memory-rerank/1" ||
+    !Array.isArray(row.items) ||
+    row.items.length > 32
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const items = row.items.map(ownerMemoryRerankItem);
+  if (new Set(items.map((item) => item.id)).size !== items.length)
+    fail("invalid_response", "daemon response is invalid");
+  const diagnostic = exactRecord(
+    row.diagnostic,
+    ["applied", "provider", "candidateCount", "durationMs"],
+    ["model", "fallbackReason"],
+  );
+  if (typeof diagnostic.applied !== "boolean")
+    fail("invalid_response", "daemon response is invalid");
+  const fallbackReasons = [
+    "provider_disabled",
+    "provider_unavailable",
+    "model_unavailable",
+    "provider_error",
+    "malformed_output",
+    "input_limit_exceeded",
+  ];
+  const resultDiagnostic: OwnerMemoryRerankResult["diagnostic"] = {
+    applied: diagnostic.applied,
+    provider: responseString(diagnostic.provider, 64),
+    candidateCount: responseInteger(diagnostic.candidateCount, 32),
+    durationMs: responseInteger(diagnostic.durationMs, 120_000),
+  };
+  if (Object.hasOwn(diagnostic, "model"))
+    resultDiagnostic.model = responseString(diagnostic.model, 128);
+  if (Object.hasOwn(diagnostic, "fallbackReason")) {
+    if (
+      typeof diagnostic.fallbackReason !== "string" ||
+      !fallbackReasons.includes(diagnostic.fallbackReason)
+    )
+      fail("invalid_response", "daemon response is invalid");
+    resultDiagnostic.fallbackReason =
+      diagnostic.fallbackReason as OwnerMemoryRerankResult["diagnostic"]["fallbackReason"];
+  }
+  if (
+    resultDiagnostic.applied ===
+    (resultDiagnostic.fallbackReason !== undefined)
+  )
+    fail("invalid_response", "daemon response is invalid");
+  const result: OwnerMemoryRerankResult = {
+    kind: "owner_memory_rerank",
+    schema: "memori-owner-memory-rerank/1",
+    vaultId: responseOwnerId(row.vaultId),
+    vaultRevision: responseBoundedUtf8(row.vaultRevision, 32),
+    query: responseBoundedUtf8(row.query, 2048),
+    items,
+    diagnostic: resultDiagnostic,
+  };
+  if (resultDiagnostic.candidateCount !== items.length)
+    fail("invalid_response", "daemon response is invalid");
+  if (
+    Buffer.byteLength(JSON.stringify(result), "utf8") >
+    OWNER_MEMORY_RERANK_RESPONSE_BYTES
   )
     fail("invalid_response", "daemon response is invalid");
   return result;
@@ -2728,6 +3053,41 @@ export class LoopbackDaemonClient implements OwnerReviewDaemonClient {
       },
       payload,
     );
+  }
+
+  async ownerMemoryMap(
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryMapResult> {
+    const payload = await this.request<unknown>(
+      "GET",
+      "/v1/owner/memory-map",
+      undefined,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_MEMORY_MAP_RESPONSE_BYTES),
+    );
+    try {
+      return validateOwnerMemoryMapResult(payload);
+    } catch {
+      return fail("invalid_response", "owner memory map is invalid");
+    }
+  }
+
+  async ownerMemoryRerank(
+    request: OwnerMemoryRerankRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryRerankResult> {
+    const payload = await this.request<unknown>(
+      "POST",
+      "/v1/owner/memory-rerank",
+      request,
+      options,
+      "record",
+      false,
+      Math.min(this.maxResponseBytes, OWNER_MEMORY_RERANK_RESPONSE_BYTES),
+    );
+    return validateOwnerMemoryRerankResult(payload);
   }
 
   async ownerMemoryLibraryDetail(

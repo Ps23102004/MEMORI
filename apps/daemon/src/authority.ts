@@ -178,7 +178,17 @@ import {
   type Tombstone,
   type OwnerOperationalTransitionV1,
 } from "@memori/audit";
-import { noneProvider } from "@memori/inference";
+import {
+  noneProvider,
+  type LocalInferenceProvider,
+  type ProviderHealth,
+} from "@memori/inference";
+import {
+  rerankOwnerMemoryRecords,
+  validateOwnerMemoryRerankRequest,
+  type OwnerMemoryRerankRequest,
+  type OwnerMemoryRerankResult,
+} from "./owner-memory-rerank.ts";
 import { COPY } from "@memori/brand";
 import {
   toSummary,
@@ -193,6 +203,7 @@ import {
   type ProposalResult,
   type DaemonStatus,
   type VerifyReport,
+  type LocalBrain,
 } from "./response.ts";
 import type {
   BackupStatusResult,
@@ -256,6 +267,10 @@ import {
   MAX_OWNER_PROPOSAL_COUNT,
 } from "./proposal-loader-protocol.ts";
 import { selectHandoff } from "./handoff-selection.ts";
+import type {
+  MemoryClusterAggregate,
+  OwnerMemoryMapResult,
+} from "./response.ts";
 import {
   assertPortableApproval,
   commitPreparedPortableImport,
@@ -299,6 +314,7 @@ export const MAX_PROPOSAL_MERGE_DUPLICATES = 16;
 export const MAX_OWNER_MEMORY_LIST_ITEMS = 128;
 export const MAX_OWNER_MEMORY_LIST_TAG_ITEMS = 8;
 export const DEFAULT_OWNER_MEMORY_LIST_LIMIT = 50;
+const OWNER_MEMORY_MAP_MAX_CLUSTERS = 64;
 const OWNER_MEMORY_QUERY_BYTES = 8_000;
 const OWNER_MEMORY_TYPE_FILTERS: ReadonlySet<string> = new Set([
   "identity",
@@ -665,6 +681,9 @@ export interface AuthorityOptions {
   createIfMissing?: boolean;
   now?: () => string;
   failureHooks?: AuthorityFailureHooks;
+  provider?: LocalInferenceProvider;
+  providerHealth?: ProviderHealth;
+  localInferenceTimeoutMs?: number;
 }
 
 interface DurableMutationRecord {
@@ -1166,6 +1185,9 @@ export class Authority {
   private memoryMutations = new Map<string, DurableMutationRecord>();
   private assistantMutations = new Map<string, AssistantMutationRecord>();
   private failureHooks?: AuthorityFailureHooks;
+  private readonly provider: LocalInferenceProvider;
+  private providerHealth: ProviderHealth;
+  private readonly localInferenceTimeoutMs: number;
   private preparedPortablePlans = new Map<string, IssuedPortablePlan>();
   private preparedPortablePlanBytes = 0;
   private portableAdmissionClosed = false;
@@ -1186,6 +1208,12 @@ export class Authority {
     this.createIfMissing = opts.createIfMissing ?? false;
     this.clock = opts.now ?? (() => new Date().toISOString());
     this.failureHooks = opts.failureHooks;
+    this.provider = opts.provider ?? noneProvider;
+    this.localInferenceTimeoutMs = opts.localInferenceTimeoutMs ?? 10_000;
+    this.providerHealth = opts.providerHealth ?? {
+      ok: this.provider.id === noneProvider.id,
+      provider: this.provider.id,
+    };
     this.manifest = {
       schemaVersion: 1,
       vaultId: this.vaultId,
@@ -1201,6 +1229,11 @@ export class Authority {
         "mcp-stdio",
       ],
     };
+  }
+
+  setProviderHealth(health: ProviderHealth): void {
+    if (health.provider !== this.provider.id) return;
+    this.providerHealth = health;
   }
 
   open(): void {
@@ -1545,7 +1578,9 @@ export class Authority {
     };
   }
 
-  private activeRecords(s: Snapshot): MemoryRecordV1[] {
+  private activeRecords(
+    s: Pick<Snapshot, "records" | "tombstones">,
+  ): MemoryRecordV1[] {
     const tombs = new Set(
       s.tombstones.filter((t) => t.kind === "memory").map((t) => t.targetId),
     );
@@ -2810,6 +2845,132 @@ export class Authority {
         "index_unavailable",
         "lexical index is unavailable",
       );
+    });
+  }
+
+  /** Owner-only aggregate projection for the visual memory map. */
+  async ownerMemoryMap(caller: Caller): Promise<OwnerMemoryMapResult> {
+    this.assertOwner(caller);
+    return this.withPortableRead(async () => {
+      const state = await this.strictIndexProjectionState();
+      const byType: Record<string, number> = {};
+      const byScope: Record<string, number> = {};
+      const bySensitivity: Record<string, number> = {};
+      const byStatus: Record<string, number> = {};
+      const grouped = new Map<string, MemoryRecordV1[]>();
+
+      for (const record of state.records) {
+        byType[record.type] = (byType[record.type] ?? 0) + 1;
+        byScope[record.scope.kind] = (byScope[record.scope.kind] ?? 0) + 1;
+        bySensitivity[record.sensitivity] =
+          (bySensitivity[record.sensitivity] ?? 0) + 1;
+        byStatus[record.status] = (byStatus[record.status] ?? 0) + 1;
+        const rows = grouped.get(record.type) ?? [];
+        rows.push(record);
+        grouped.set(record.type, rows);
+      }
+
+      const clusters: Record<string, MemoryClusterAggregate> = {};
+      for (const [type, records] of [...grouped.entries()].sort(([a], [b]) =>
+        a.localeCompare(b),
+      )) {
+        const scopeCounts: Record<string, number> = {};
+        const sensitivityCounts: Record<string, number> = {};
+        const statusCounts: Record<string, number> = {};
+        let newestCreatedAt: string | null = null;
+        let oldestCreatedAt: string | null = null;
+        let newestUpdatedAt: string | null = null;
+        let oldestUpdatedAt: string | null = null;
+        let minImportance = 1;
+        let maxImportance = 0;
+        let importanceTotal = 0;
+        for (const record of records) {
+          scopeCounts[record.scope.kind] =
+            (scopeCounts[record.scope.kind] ?? 0) + 1;
+          sensitivityCounts[record.sensitivity] =
+            (sensitivityCounts[record.sensitivity] ?? 0) + 1;
+          statusCounts[record.status] = (statusCounts[record.status] ?? 0) + 1;
+          if (newestCreatedAt === null || record.createdAt > newestCreatedAt)
+            newestCreatedAt = record.createdAt;
+          if (oldestCreatedAt === null || record.createdAt < oldestCreatedAt)
+            oldestCreatedAt = record.createdAt;
+          if (newestUpdatedAt === null || record.updatedAt > newestUpdatedAt)
+            newestUpdatedAt = record.updatedAt;
+          if (oldestUpdatedAt === null || record.updatedAt < oldestUpdatedAt)
+            oldestUpdatedAt = record.updatedAt;
+          minImportance = Math.min(minImportance, record.importance);
+          maxImportance = Math.max(maxImportance, record.importance);
+          importanceTotal += record.importance;
+        }
+        const clusterId = `type-${sha256(`memory-map:${type}`).slice(0, 16)}`;
+        clusters[clusterId] = {
+          clusterId,
+          label: type.replace(/_/g, " "),
+          count: records.length,
+          typeCounts: { [type]: records.length },
+          scopeCounts,
+          sensitivityCounts,
+          statusCounts,
+          recency: {
+            newestCreatedAt,
+            oldestCreatedAt,
+            newestUpdatedAt,
+            oldestUpdatedAt,
+          },
+          importance: {
+            min: minImportance,
+            max: maxImportance,
+            avg: importanceTotal / records.length,
+          },
+        };
+      }
+      if (Object.keys(clusters).length > OWNER_MEMORY_MAP_MAX_CLUSTERS)
+        throw new AuthorityError("projection_limit", "memory map is too large");
+      return {
+        kind: "owner_memory_map",
+        schema: "memori-owner-memory-map/1",
+        schemaVersion: 1,
+        vaultId: this.vaultId,
+        vaultRevision: String(state.manifest.indexRevision),
+        total: state.records.length,
+        counts: { byType, byScope, bySensitivity, byStatus },
+        clusters,
+      };
+    });
+  }
+
+  /**
+   * Owner-only local semantic rerank. Candidate IDs are merely narrowing
+   * hints: active, non-tombstoned records are selected from this authority's
+   * snapshot before any metadata reaches the loopback model.
+   */
+  async ownerMemoryRerank(
+    caller: Caller,
+    req: OwnerMemoryRerankRequest,
+  ): Promise<OwnerMemoryRerankResult> {
+    this.assertOwner(caller);
+    const request = validateOwnerMemoryRerankRequest(req);
+    return this.withPortableRead(async () => {
+      const state = await this.strictIndexProjectionState();
+      const requestedIds =
+        request.candidateIds === undefined
+          ? undefined
+          : new Set(request.candidateIds);
+      let selected = this.activeRecords(state).filter(
+        (record) => requestedIds === undefined || requestedIds.has(record.id),
+      );
+      // FTS is the same deterministic candidate gate used by owner search;
+      // the local model can only rerank records that already matched it.
+      selected = this.lexicalCandidates(state, selected, request.query);
+      return rerankOwnerMemoryRecords({
+        vaultId: this.vaultId,
+        vaultRevision: String(state.manifest.indexRevision),
+        records: selected,
+        request,
+        provider: this.provider,
+        providerHealth: this.providerHealth,
+        timeoutMs: this.localInferenceTimeoutMs,
+      });
     });
   }
 
@@ -8231,9 +8392,85 @@ export class Authority {
         proposals: count(dirs.proposals, ".json"),
         receipts: receiptLog(this.root).count(),
       },
-      provider: { id: noneProvider.id, ok: true },
+      provider: { id: this.provider.id, ok: this.providerHealth.ok },
       loopback: true,
     };
+  }
+
+  /**
+   * Probe the configured local inference provider without opening the vault.
+   * The public route that exposes this result intentionally receives only this
+   * compact, allowlisted model inventory.
+   */
+  async localBrain(): Promise<LocalBrain> {
+    if (this.provider.id === "none") {
+      return {
+        ok: false,
+        provider: "none",
+        activeModel: null,
+        models: [],
+        loopback: true,
+      };
+    }
+
+    try {
+      const health = await this.provider.health();
+      if (!health.ok)
+        return {
+          ok: false,
+          provider: this.provider.id,
+          activeModel: null,
+          models: [],
+          loopback: true,
+        };
+      const approvedTags = ["gemma4:e4b-mlx", "gemma4:e2b-mlx"] as const;
+      const models = new Map<
+        string,
+        { id: string; tag: string; kind: "generation" }
+      >();
+      for (const model of await this.provider.listModels()) {
+        if (model.kind !== "generation") continue;
+        const canonical = approvedTags.find(
+          (tag) =>
+            model.id === tag ||
+            model.tag === tag ||
+            model.id.startsWith(`${tag}:`) ||
+            model.tag.startsWith(`${tag}:`),
+        );
+        if (canonical !== undefined)
+          models.set(canonical, {
+            id: canonical,
+            tag: canonical,
+            kind: "generation",
+          });
+      }
+      const safeModels = [...models.values()].slice(0, 8);
+      const configuredModel = (
+        this.provider as LocalInferenceProvider & { model?: unknown }
+      ).model;
+      const active =
+        typeof configuredModel === "string"
+          ? safeModels.find(
+              (model) =>
+                model.id === configuredModel || model.tag === configuredModel,
+            )
+          : undefined;
+      return {
+        ok: true,
+        provider: this.provider.id,
+        activeModel: active?.tag ?? safeModels[0]?.tag ?? null,
+        models: safeModels,
+        loopback: true,
+      };
+    } catch {
+      return {
+        ok: false,
+        provider: this.provider.id,
+        activeModel: null,
+        models: [],
+        loopback: true,
+      };
+    }
   }
 
   async verify(): Promise<VerifyReport> {

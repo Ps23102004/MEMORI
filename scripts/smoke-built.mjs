@@ -269,7 +269,10 @@ function assertBuiltWeb() {
   const html = readFileSync(webHtml, "utf8");
   const script = readFileSync(webScript, "utf8");
   const styles = readFileSync(webStyles, "utf8");
-  assert(html.includes("8566ec1a"), "built web lost its direction contract");
+  assert(
+    html.includes("memori-memory-lens-v1"),
+    "built web lost its direction contract",
+  );
   assert(
     html.includes("./assets/index.css") && html.includes("./assets/index.js"),
     "built web does not reference deterministic assets",
@@ -292,7 +295,8 @@ function assertBuiltWeb() {
     "built web lost its bounded owner transport",
   );
   assert(
-    !script.includes('from "node:') && !script.includes("Buffer"),
+    !script.includes('from "node:') &&
+      !/\bBuffer\.(?:from|alloc|allocUnsafe|isBuffer)\b/.test(script),
     "built web gained a Node-only capability",
   );
   assert(

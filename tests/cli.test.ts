@@ -32,6 +32,7 @@ import {
   type OwnerAssistantConfigResult,
   type OwnerAssistantProfileMutationResult,
   type OwnerMemorySearchRequest,
+  type OwnerMemoryMapResult,
   type OwnerMemoryCreateRequest,
   type OwnerMemoryMutationRequest,
   type OwnerMemoryHistoryRequest,
@@ -452,6 +453,19 @@ function makeFakeClient(tokenPath = "/unavailable/token"): {
     async ownerMemoryLibraryDetail(memoryId: string) {
       calls.push({ tool: "ownerMemoryLibraryDetail", args: memoryId });
       throw new Error("unreachable in CLI tests");
+    },
+    async ownerMemoryMap(): Promise<OwnerMemoryMapResult> {
+      calls.push({ tool: "ownerMemoryMap" });
+      return {
+        kind: "owner_memory_map",
+        schema: "memori-owner-memory-map/1",
+        schemaVersion: 1,
+        vaultId: "vault_fake",
+        vaultRevision: "0",
+        total: 0,
+        counts: { byType: {}, byScope: {}, bySensitivity: {}, byStatus: {} },
+        clusters: {},
+      };
     },
     async ownerCreateMemory(request: OwnerMemoryCreateRequest) {
       calls.push({ tool: "ownerCreateMemory", args: request });

@@ -157,6 +157,89 @@ export interface Health {
   loopback: true;
 }
 
+export interface MemoryClusterAggregate {
+  clusterId: string;
+  label: string;
+  count: number;
+  typeCounts: Record<string, number>;
+  scopeCounts: Record<string, number>;
+  sensitivityCounts: Record<string, number>;
+  statusCounts: Record<string, number>;
+  recency: {
+    newestCreatedAt: string | null;
+    oldestCreatedAt: string | null;
+    newestUpdatedAt: string | null;
+    oldestUpdatedAt: string | null;
+  };
+  importance: {
+    min: number;
+    max: number;
+    avg: number;
+  };
+}
+
+export interface OwnerMemoryMapResult {
+  kind: "owner_memory_map";
+  schema: "memori-owner-memory-map/1";
+  schemaVersion: 1;
+  vaultId: string;
+  vaultRevision: string;
+  total: number;
+  counts: {
+    byType: Record<string, number>;
+    byScope: Record<string, number>;
+    bySensitivity: Record<string, number>;
+    byStatus: Record<string, number>;
+  };
+  clusters: Record<string, MemoryClusterAggregate>;
+}
+
+export interface OwnerMemoryRerankRequest {
+  query: string;
+  candidateIds?: string[];
+  model?: "gemma4:e4b-mlx" | "gemma4:e2b-mlx";
+}
+
+export interface OwnerMemoryRerankItem {
+  id: string;
+  score: number;
+  deterministicScore: number;
+  relevance?: number;
+  rationaleCode?: string;
+}
+
+export interface OwnerMemoryRerankResult {
+  kind: "owner_memory_rerank";
+  schema: "memori-owner-memory-rerank/1";
+  vaultId: string;
+  vaultRevision: string;
+  query: string;
+  items: OwnerMemoryRerankItem[];
+  diagnostic: {
+    applied: boolean;
+    provider: string;
+    model?: string;
+    candidateCount: number;
+    fallbackReason?:
+      | "provider_disabled"
+      | "provider_unavailable"
+      | "model_unavailable"
+      | "provider_error"
+      | "malformed_output"
+      | "input_limit_exceeded";
+    durationMs: number;
+  };
+}
+
+export interface OwnerRerankDiagnostic {
+  reranked: boolean;
+  provider: string;
+  model?: string;
+  candidateCount?: number;
+  fallbackReason?: string;
+  durationMs?: number;
+}
+
 export interface DaemonStatus {
   vault: { id: string; indexRevision: number; available: boolean };
   counts: {
@@ -356,6 +439,11 @@ export interface DaemonClient {
     mutationId: string,
     options?: RequestOptions,
   ): Promise<OwnerMemoryMutationStatusResult>;
+  ownerMemoryMap(options?: RequestOptions): Promise<OwnerMemoryMapResult>;
+  ownerMemoryRerank?(
+    request: OwnerMemoryRerankRequest,
+    options?: RequestOptions,
+  ): Promise<OwnerMemoryRerankResult>;
 }
 
 /**
